@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -40,8 +39,7 @@ public static class Herdr
     /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not the pinned one.</summary>
     public static string? Place(byte[] bytes, string asset, string dir)
     {
-        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        if (sha != Settings.Value(asset)) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        if (Pin.Refusal(bytes, asset, Settings.Value(asset)) is { } refusal) return refusal;
         var partial = dir + ".partial";
         if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
         Directory.CreateDirectory(partial);
