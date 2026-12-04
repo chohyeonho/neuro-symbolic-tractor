@@ -95,6 +95,12 @@ no local generative model. The model and its tokenizer are pinned like Herdr, to
 dotnet run --project src/nst -c Release -- model-install
 ```
 
+## Retrieval
+
+The Consumer retrieves the knowledge a problem needs: keyword and relation features on the CPU, semantic cosines and the
+score of every strategy on the GPU. A strategy is three weights (semantic, keyword, relation); the store keeps the one
+every run starts from, with a record of every verified change.
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
