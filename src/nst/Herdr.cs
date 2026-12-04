@@ -185,14 +185,11 @@ public sealed class Herdr(string exe, int timeoutMs)
 
     (string Out, string Err) Call(string session, params string[] args)
     {
-        using var p = Start(new ProcessStartInfo(exe, ["--session", session, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true });
-        var o = p.StandardOutput.ReadToEndAsync();
-        var e = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(timeoutMs)) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"herdr {string.Join(' ', args)}: timed out"); }
-        return p.ExitCode == 0 ? (o.Result, e.Result) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {p.ExitCode} {e.Result}{o.Result}".Trim());
+        var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, timeoutMs);
+        return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {e}{o}".Trim());
     }
 
-    /// <summary>Starts a process, naming a missing or unrunnable herdr as the reason.</summary>
+    /// <summary>Starts the session's server, naming a missing or unrunnable herdr as the reason.</summary>
     Process Start(ProcessStartInfo start)
     {
         try { return Process.Start(start) ?? throw new InvalidOperationException($"herdr at {exe} did not start"); }
