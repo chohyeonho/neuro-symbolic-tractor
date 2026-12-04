@@ -53,6 +53,8 @@
     <NstSetting Include="JevUrl" Value="https://api.typesafe.ai/v1/systemone" />
     <NstSetting Include="JevModel" Value="jev-1.14.0" />
     <NstSetting Include="JevFitFloor" Value="0.5" />
+    <!-- How many of the Producer's best candidates one loop verifies before it keeps the current strategy. -->
+    <NstSetting Include="CandidatesVerified" Value="3" />
     <!-- The persistent store: the active strategy and the history of every verified change. -->
     <NstSetting Include="StoreDir" Value="~/.nst/store" />
     <!-- The embedding model for semantic search: multilingual-e5-small as quantized ONNX, and its sentencepiece tokenizer,

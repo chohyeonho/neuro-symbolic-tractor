@@ -18,6 +18,8 @@ public sealed record Strategy(params float[] Weights)
     public bool Equals(Strategy? other) => other is not null && Weights.AsSpan().SequenceEqual(other.Weights);
 
     public override int GetHashCode() => Weights.Aggregate(0, (hash, weight) => HashCode.Combine(hash, weight));
+
+    public override string ToString() => $"semantic {Weights[0]} keyword {Weights[1]} relation {Weights[2]}";
 }
 
 /// <summary>Uses the current capability: retrieves the knowledge a problem needs under a strategy.</summary>
