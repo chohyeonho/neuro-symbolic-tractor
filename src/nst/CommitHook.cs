@@ -1,0 +1,65 @@
+using System.Text.RegularExpressions;
+
+namespace Nst;
+
+/// <summary>nst's git commit-msg hook: git hands it the message it is about to store, and a message matching an AiCredit
+/// pattern of the machine file stops the commit.</summary>
+public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string machineFile)
+{
+    /// <summary>The line that marks a commit-msg hook as nst's own.</summary>
+    const string Marker = "# nst commit-msg hook";
+
+    /// <summary>Why message may not be stored, or null when it may.</summary>
+    public string? Reason(string message)
+    {
+        if (!machine.TryGetValue("AiCredit", out var credit))
+            return $"This machine's file ({machineFile}) has no AiCredit list, so nst refuses every commit.";
+        return credit.Any(p => Regex.IsMatch(message, p, RegexOptions.IgnoreCase | RegexOptions.Multiline))
+            ? "A commit does not carry an AI co-author trailer or credit line. Drop it and commit again." : null;
+    }
+
+    [NstAction("commit-msg", "check the commit message file git hands its commit-msg hook for AI credit lines")]
+    public static int Check(TextWriter output, string file, string machineFile = "")
+    {
+        var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
+        if (new CommitHook(Settings.Machine(path), path).Reason(File.ReadAllText(file)) is not { } reason) return 0;
+        output.WriteLine(reason);
+        return 1;
+    }
+
+    [NstAction("commit-hook", "install nst's commit-msg hook into the git repository of the current folder")]
+    public static int Install(TextWriter output)
+    {
+        if (Hooks(Environment.CurrentDirectory) is not { } hooks) { output.WriteLine("The current folder is not in a git repository."); return 1; }
+        // Run as dotnet nst.dll, the hook calls dotnet the same way; otherwise it calls this nst executable.
+        var exe = Environment.ProcessPath!.Replace('\\', '/');
+        var run = Path.GetFileNameWithoutExtension(exe) == "dotnet"
+            ? $"\"{exe}\" \"{typeof(CommitHook).Assembly.Location.Replace('\\', '/')}\""
+            : $"\"{exe}\"";
+        var refusal = Write(hooks, $"exec {run} commit-msg \"$1\"");
+        output.WriteLine(refusal ?? Path.Combine(hooks, "commit-msg"));
+        return refusal is null ? 0 : 1;
+    }
+
+    /// <summary>Writes the hook into the hooks folder with line as its command, or returns why not: a hook that is not nst's.</summary>
+    public static string? Write(string hooks, string line)
+    {
+        var file = Path.Combine(hooks, "commit-msg");
+        if (File.Exists(file) && !File.ReadAllText(file).Contains(Marker)) return $"{file} is another commit-msg hook; nst does not replace it.";
+        Directory.CreateDirectory(hooks);
+        File.WriteAllText(file, $"#!/bin/sh\n{Marker}\n{line}\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return null;
+    }
+
+    /// <summary>Whether the git repository of folder has nst's commit-msg hook.</summary>
+    public static bool Installed(string folder) =>
+        Hooks(folder) is { } hooks && File.Exists(Path.Combine(hooks, "commit-msg")) && File.ReadAllText(Path.Combine(hooks, "commit-msg")).Contains(Marker);
+
+    /// <summary>The hooks folder git uses for the repository of folder, or null when folder is in none.</summary>
+    static string? Hooks(string folder)
+    {
+        var (code, output, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--git-path", "hooks"], null);
+        return code == 0 && output.Trim().Length > 0 ? Path.GetFullPath(Path.Combine(folder, output.Trim())) : null;
+    }
+}

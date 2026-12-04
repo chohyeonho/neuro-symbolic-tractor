@@ -14,9 +14,12 @@ public static class Settings
 
     /// <summary>The machine file the MachineFile setting names: each key holds a list of strings. Empty when the file is missing.</summary>
     /// <remarks>What only this machine knows, such as its private paths, lives there and never in this repository.</remarks>
-    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Machine()
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Machine() => Machine(Value("MachineFile"));
+
+    /// <summary>The machine file at path, read the same way.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Machine(string path)
     {
-        var file = Full(Value("MachineFile"));
+        var file = Full(path);
         if (!File.Exists(file)) return new Dictionary<string, IReadOnlyList<string>>();
         return JsonNode.Parse(File.ReadAllText(file))!.AsObject()
             .ToDictionary(p => p.Key, p => (IReadOnlyList<string>)p.Value!.AsArray().Select(v => (string)v!).ToList());

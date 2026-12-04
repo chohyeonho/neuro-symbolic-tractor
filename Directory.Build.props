@@ -17,8 +17,16 @@
   </ItemGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>
-    <!-- What only this machine knows, such as the program a consumer session runs, lives in this file. -->
+    <!-- What only this machine knows (the program a consumer session runs, its protected repositories, the AI credit patterns
+         a commit may not carry) lives in this file. -->
     <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
+    <!-- The guard's allowlist: Allow.<program> lists, split by |, the shapes of that program's calls nst lets run; any other
+         call is refused. {name} is a branch or file name, {path} a path, {deleted} a path the call deletes, which may not hold
+         a protected repository, {text} a word that is not a flag, {any} any word; ... after one matches one or more words.
+         It holds what the harness and the consumer run today: building and testing nst, running its actions, committing. -->
+    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test --project {path} | test --project {path} -c Release | run --project {path} -c Release -- {any}..." />
+    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch" />
+    <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
     <!-- Herdr, the terminal layer nst drives. Pinned to v0.9.5, released 2026-10-14, the latest stable tag on 2026-12-04.
          Each asset row holds the SHA-256 that release publishes for it; nst herdr-install refuses any other bytes. -->
     <NstSetting Include="HerdrVersion" Value="0.9.5" />
