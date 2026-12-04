@@ -61,6 +61,7 @@ public class ActionTests
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"a\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"actions\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.WriteLine(1); return 0; }")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"say \\\"hi\\\"\", \"h\")] public static int B(TextWriter o) => 0;")]
     public void Refuses_an_action_written_wrong(string id, string member, string? cap = "5")
     {
         var source = $"using System; using System.IO; using Nst; static class C {{ [NstAction(\"a\", \"h\")] {member} }}";

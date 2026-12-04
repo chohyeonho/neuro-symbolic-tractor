@@ -20,6 +20,17 @@ public sealed class ActionGenerator : IIncrementalGenerator
     static readonly DiagnosticDescriptor ConsoleUse = Rule("NST003", "An [NstAction] method writes to its TextWriter, never to Console, so the output cap holds");
     static readonly DiagnosticDescriptor NoCap = Rule("NST004", "The trusted limit " + CapProperty + " is not set in Directory.Build.props");
 
+    static readonly DiagnosticDescriptor BadName = Rule("NST005", "The [NstAction] name '{0}' is not lower-case words of letters and digits joined by single dashes");
+
+    /// <summary>Whether name is a command word: lower-case letters and digits in words joined by single dashes, starting with a letter.</summary>
+    static bool IsName(string name)
+    {
+        if (name.Length == 0 || name[0] is < 'a' or > 'z' || name[name.Length - 1] == '-') return false;
+        for (var i = 0; i < name.Length; i++)
+            if (!(name[i] is >= 'a' and <= 'z' or >= '0' and <= '9' || name[i] == '-' && name[i - 1] != '-')) return false;
+        return true;
+    }
+
     static DiagnosticDescriptor Rule(string id, string message) => new(id, message, message, "Nst", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     const string Runtime = """
@@ -93,6 +104,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
             && ps.Length > 0 && ps[0].Type.ToDisplayString() == "System.IO.TextWriter"
             && ps.Skip(1).All(p => p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
         if (!shaped) action.Problems.Add(Diagnostic.Create(Shape, action.Where));
+        if (!IsName(action.Name)) action.Problems.Add(Diagnostic.Create(BadName, action.Where, action.Name));
         foreach (var p in ps.Skip(1))
             action.Parameters.Add(new Parameter
             {
@@ -129,7 +141,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
         foreach (var a in actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()))
         {
             var required = a.Parameters.Count(p => p.Default is null);
-            cases.Append($"                case \"{a.Name}\" when args.Length >= {1 + required} && args.Length <= {1 + a.Parameters.Count}:\n                {{\n");
+            cases.Append($"                case {SymbolDisplay.FormatLiteral(a.Name, quote: true)} when args.Length >= {1 + required} && args.Length <= {1 + a.Parameters.Count}:\n                {{\n");
             for (var i = 0; i < a.Parameters.Count; i++)
             {
                 var p = a.Parameters[i];
