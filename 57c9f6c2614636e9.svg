@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 770" width="720" height="770" font-family="Pretendard, 'Malgun Gothic', 'Segoe UI', sans-serif" fill="currentColor" style="color:#1F2F27">
+  <defs>
+    <marker id="u" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2E739A"/></marker>
+    <marker id="k" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71867A"/></marker>
+    <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#417C5C"/></marker>
+  </defs>
+  <rect x="24" y="8" width="310" height="80" rx="6" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="179" y="32" font-size="16" font-weight="700" text-anchor="middle">기능 모델 하나</text>
+  <text x="179" y="54" font-size="13.5" text-anchor="middle">소스 생성기가 빌드 때 만든다</text>
+  <text x="179" y="74" font-size="13.5" text-anchor="middle">잘못 쓴 기능은 빌드가 거부한다</text>
+  <rect x="386" y="8" width="310" height="80" rx="6" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="541" y="32" font-size="16" font-weight="700" text-anchor="middle">Directory.Build.props</text>
+  <text x="541" y="54" font-size="13.5" text-anchor="middle">설정 값은 이 파일에만</text>
+  <text x="541" y="74" font-size="13.5" text-anchor="middle">다른 파일이 다시 적으면 시험이 실패한다</text>
+  <rect x="8" y="140" width="704" height="200" rx="8" fill="#EDF3EC" stroke="#578F71"/>
+  <text x="360" y="168" font-size="18" font-weight="700" text-anchor="middle">nst 하네스</text>
+  <rect x="24" y="186" width="310" height="54" rx="5" fill="#DBEDDB" stroke="#417C5C"/>
+  <text x="179" y="208" font-size="16" font-weight="700" text-anchor="middle">사용법과 기능 목록</text>
+  <text x="179" y="229" font-size="13.5" text-anchor="middle">--help, actions --json</text>
+  <rect x="24" y="256" width="310" height="68" rx="5" fill="#DBEDDB" stroke="#417C5C"/>
+  <text x="179" y="282" font-size="16" font-weight="700" text-anchor="middle">nst herdr-install</text>
+  <text x="179" y="306" font-size="13.5" text-anchor="middle">지문이 맞을 때만 설치한다</text>
+  <rect x="386" y="256" width="310" height="68" rx="5" fill="#DBEDDB" stroke="#417C5C"/>
+  <text x="541" y="278" font-size="16" font-weight="700" text-anchor="middle">nst consumer</text>
+  <text x="541" y="298" font-size="13.5" text-anchor="middle">세션을 열고 창의 셸에 맞게</text>
+  <text x="541" y="316" font-size="13.5" text-anchor="middle">따옴표를 쳐서 소비를 보낸다</text>
+  <path d="M179 88V100 M179 126V186" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <text x="179" y="118" font-size="13" text-anchor="middle">같은 모델에서 나온다</text>
+  <path d="M541 88V100 M541 126V140" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <text x="541" y="118" font-size="13" text-anchor="middle">설정 값</text>
+  <rect x="195" y="420" width="330" height="86" rx="5" fill="#FBE3E0" stroke="#A8483C"/>
+  <text x="360" y="444" font-size="16" font-weight="700" text-anchor="middle">거절</text>
+  <text x="360" y="466" font-size="13.5" text-anchor="middle">지문이 다른 파일, 받을 빌드가 없는 컴퓨터</text>
+  <text x="360" y="486" font-size="13.5" text-anchor="middle">따옴표 규칙을 모르는 셸, 셸이 바꿀 인자</text>
+  <path d="M275 324V420" stroke="#417C5C" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M445 324V420" stroke="#417C5C" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M90 324V394 M90 420V540H280V570" stroke="#417C5C" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="90" y="412" font-size="13" text-anchor="middle">깐다</text>
+  <path d="M630 324V370 M630 442V540H440V570" stroke="#417C5C" fill="none" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="630" y="388" font-size="13" text-anchor="middle">세션을 열고</text>
+  <text x="630" y="406" font-size="13" text-anchor="middle">읽고 닫는다</text>
+  <text x="630" y="424" font-size="13" text-anchor="middle">종료 코드와 JSON</text>
+  <rect x="180" y="570" width="360" height="56" rx="5" fill="#D3E5EF" stroke="#2E739A"/>
+  <text x="360" y="593" font-size="16" font-weight="700" text-anchor="middle">Herdr v0.9.5</text>
+  <text x="360" y="614" font-size="13.5" text-anchor="middle">세션마다 자기 서버</text>
+  <rect x="164" y="664" width="392" height="98" rx="7" fill="#EEF7FA" stroke="#4187AF"/>
+  <text x="360" y="690" font-size="18" font-weight="700" text-anchor="middle">Herdr 세션</text>
+  <rect x="180" y="704" width="360" height="46" rx="5" fill="#D3E5EF" stroke="#2E739A"/>
+  <text x="360" y="725" font-size="16" font-weight="700" text-anchor="middle">소비</text>
+  <text x="360" y="743" font-size="13.5" text-anchor="middle">이 컴퓨터의 세션 프로그램</text>
+  <path d="M500 626V636 M500 656V704" stroke="#2E739A" fill="none" stroke-width="1.5" marker-end="url(#u)"/>
+  <text x="500" y="651" font-size="13" text-anchor="middle">창에 띄운다</text>
+</svg>
