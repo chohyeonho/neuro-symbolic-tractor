@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 714" width="720" height="714" font-family="Pretendard, 'Malgun Gothic', 'Segoe UI', sans-serif" fill="currentColor" style="color:#1F2F27">
+  <defs>
+    <marker id="n" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4E5C55"/></marker>
+    <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#417C5C"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A7590A"/></marker>
+  </defs>
+  
+  <rect x="8" y="8" width="200" height="76" rx="5" fill="#FADEC9" stroke="#A7590A" stroke-width="2.5"/>
+  <text x="108" y="32" font-size="16" font-weight="700" text-anchor="middle">knowledge.md</text>
+  <text x="108" y="54" font-size="13.5" text-anchor="middle">사람이 읽기 편한</text>
+  <text x="108" y="74" font-size="13.5" text-anchor="middle">Markdown 지식과 문제</text>
+  <rect x="260" y="8" width="200" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="360" y="32" font-size="16" font-weight="700" text-anchor="middle">nst bake</text>
+  <text x="360" y="54" font-size="13.5" text-anchor="middle">없는 지식 이름을</text>
+  <text x="360" y="74" font-size="13.5" text-anchor="middle">부르면 거부한다</text>
+  <rect x="512" y="8" width="200" height="76" rx="5" fill="#FADEC9" stroke="#A7590A" stroke-width="2.5"/>
+  <text x="612" y="32" font-size="16" font-weight="700" text-anchor="middle">baked.json</text>
+  <text x="612" y="54" font-size="13.5" text-anchor="middle">실행이 읽는 JSON</text>
+  <text x="612" y="74" font-size="13.5" text-anchor="middle">어긋나면 시험이 실패</text>
+  <path d="M209 46H260" stroke="#A7590A" fill="none" stroke-width="1.5" marker-end="url(#o)"/>
+  <path d="M461 46H512" stroke="#417C5C" fill="none" stroke-width="1.5" marker-end="url(#a)"/>
+  
+  <rect x="24" y="120" width="440" height="56" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="244" y="144" font-size="16" font-weight="700" text-anchor="middle">문제와 지식 줄</text>
+  <text x="244" y="165" font-size="13.5" text-anchor="middle">풀 문제 하나와 구운 JSON의 모든 지식 줄</text>
+  <path d="M612 85V98 M612 120V148H464" stroke="#A7590A" fill="none" stroke-width="1.5" marker-end="url(#o)"/>
+  <text x="612" y="114" font-size="13" text-anchor="middle">지식 줄</text>
+  
+  <rect x="8" y="206" width="472" height="398" rx="8" fill="#EDF3EC" stroke="#578F71"/>
+  <text x="244" y="233" font-size="18" font-weight="700" text-anchor="middle">소비</text>
+  <rect x="24" y="250" width="212" height="96" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="130" y="288" font-size="16" font-weight="700" text-anchor="middle">낱말과 관계</text>
+  <text x="130" y="310" font-size="13.5" text-anchor="middle">CPU가 본다</text>
+  <rect x="252" y="250" width="212" height="96" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="358" y="274" font-size="16" font-weight="700" text-anchor="middle">임베딩</text>
+  <text x="358" y="296" font-size="13.5" text-anchor="middle">작은 임베딩 모델</text>
+  <text x="358" y="316" font-size="13.5" text-anchor="middle">ONNX Runtime, DirectML</text>
+  <text x="358" y="336" font-size="13.5" text-anchor="middle">GPU에서, 없으면 CPU에서</text>
+  <path d="M130 176V182 M130 202V250" stroke="#4E5C55" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#n)"/>
+  <text x="130" y="196" font-size="13" text-anchor="middle">낱말과 관계</text>
+  <path d="M358 176V182 M358 202V250" stroke="#4E5C55" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#n)"/>
+  <text x="358" y="196" font-size="13" text-anchor="middle">글</text>
+  <rect x="24" y="406" width="440" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="244" y="430" font-size="16" font-weight="700" text-anchor="middle">GPU 점수</text>
+  <text x="244" y="452" font-size="13.5" text-anchor="middle">CUDA 커널 하나를 P/Invoke 한 번으로</text>
+  <text x="244" y="472" font-size="13.5" text-anchor="middle">모든 지식 줄을 모든 방법으로 한꺼번에</text>
+  <path d="M130 346V364 M130 386V406" stroke="#417C5C" fill="none" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="130" y="380" font-size="13" text-anchor="middle">낱말과 관계 점수</text>
+  <path d="M358 346V364 M358 386V406" stroke="#417C5C" fill="none" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="358" y="380" font-size="13" text-anchor="middle">뜻이 얼마나 가까운지</text>
+  <rect x="24" y="532" width="440" height="56" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="244" y="556" font-size="16" font-weight="700" text-anchor="middle">꺼낸 지식</text>
+  <text x="244" y="577" font-size="13.5" text-anchor="middle">점수가 가장 높은 줄</text>
+  <path d="M244 482V494 M244 516V532" stroke="#417C5C" fill="none" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="244" y="509" font-size="13" text-anchor="middle">높은 차례로</text>
+  
+  <rect x="512" y="560" width="200" height="100" rx="5" fill="#FADEC9" stroke="#A7590A" stroke-width="2.5"/>
+  <text x="612" y="584" font-size="16" font-weight="700" text-anchor="middle">영속 저장소</text>
+  <text x="612" y="606" font-size="13.5" text-anchor="middle">승인된 방법</text>
+  <text x="612" y="626" font-size="13.5" text-anchor="middle">뜻, 낱말, 관계의 세 가중치</text>
+  <text x="612" y="646" font-size="13.5" text-anchor="middle">검증을 통과한 고침의 기록</text>
+  <path d="M612 560V528 M612 504V444H464" stroke="#A7590A" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#o)"/>
+  <text x="612" y="521" font-size="13" text-anchor="middle">이번 실행의 방법</text>
+  
+  <g font-size="13" fill="#4E5C55">
+    <path d="M240 692H268" stroke="#4E5C55" fill="none" stroke-width="1.5" marker-end="url(#n)"/>
+    <text x="274" y="696.5">넘김</text>
+    <path d="M330 692H358" stroke="#4E5C55" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#n)"/>
+    <text x="364" y="696.5">묶음 안팎으로 넘김</text>
+  </g>
+</svg>
