@@ -27,6 +27,27 @@ It downloads this machine's asset of the pinned release, refuses it unless its S
 into the install folder under the version. `herdr-session` then opens a Herdr session with its own server, prints what its
 pane shows, and closes it.
 
+## Adding an action
+
+An action is one method, and nothing else is written by hand:
+
+```csharp
+[NstAction("say", "print a word some times")]
+public static int Say(TextWriter output, string word, int times = 2) { ... }
+```
+
+At build time the action generator (`src/Nst.Generators`) bakes every `[NstAction]` into `Nst.Actions`:
+registration, argument parsing (`string` and `int`, a default makes an argument optional), usage, and the output cap.
+Every call prints through the cap, the trusted limit `NstMaxOutputLines` in `Directory.Build.props`, so no action can print
+more lines than it allows. The build refuses an action written wrong:
+
+| Rule | Refuses |
+| --- | --- |
+| NST001 | a method that is not static, does not return `int`, or does not take a `TextWriter` first and then only `string` or `int` |
+| NST002 | two actions with one name |
+| NST003 | an action that writes to `Console` instead of its `TextWriter`, around the cap |
+| NST004 | a build with no `NstMaxOutputLines` |
+
 ## Build and test
 
 ```sh

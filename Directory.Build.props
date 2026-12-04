@@ -2,10 +2,19 @@
   <!-- The one settings source: every project and every nst action reads its settings from here. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- The compiler loads source generators as .NET Standard 2.0 assemblies. -->
+    <TargetFramework Condition="'$(MSBuildProjectName)' == 'Nst.Generators'">netstandard2.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <!-- Trusted limits: baked into the generated action runtime, out of reach of the code of any one action. -->
+  <PropertyGroup>
+    <NstMaxOutputLines>120</NstMaxOutputLines>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="NstMaxOutputLines" />
+  </ItemGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>
     <!-- Herdr, the terminal layer nst drives. Pinned to v0.9.5, released 2026-10-14, the latest stable tag on 2026-12-04.

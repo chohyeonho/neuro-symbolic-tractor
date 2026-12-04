@@ -24,6 +24,7 @@ public static class Herdr
         + (OperatingSystem.IsWindows() ? ".zip" : "");
 
     /// <summary>Installs the pinned release for this machine, unless it is already there.</summary>
+    [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
     public static int Install(TextWriter output)
     {
         if (!File.Exists(Exe))
@@ -92,6 +93,7 @@ public static class Herdr
         Json(name, "session", "list", "--json")["sessions"]!.AsArray().Any(s => (string?)s!["name"] == name && s["running"]!.GetValue<bool>());
 
     /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
+    [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]
     public static int Probe(TextWriter output)
     {
         try

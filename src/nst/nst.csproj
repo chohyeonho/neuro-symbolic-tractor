@@ -4,4 +4,7 @@
     <AssemblyName>nst</AssemblyName>
     <RootNamespace>Nst</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nst.Generators/Nst.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
 </Project>
