@@ -87,6 +87,14 @@ call fails the score with its CUDA error code. The build compiles the kernel wit
 `nst`, so building needs the CUDA 12.6 toolkit and, on Windows, the Visual Studio MSVC toolset named in
 `Directory.Build.props` (nvcc of CUDA 12.6 accepts the toolsets of Visual Studio 2017 to 2022 only).
 
+Semantic search runs a small embedding model (multilingual-e5-small) on ONNX Runtime, on the GPU through DirectML when
+it opens and on the CPU otherwise. An embedding model turns text into a vector and generates nothing, so nst still runs
+no local generative model. The model and its tokenizer are pinned like Herdr, to a revision and a SHA-256 each:
+
+```sh
+dotnet run --project src/nst -c Release -- model-install
+```
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
