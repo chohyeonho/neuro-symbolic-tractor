@@ -104,6 +104,17 @@ The Consumer retrieves the knowledge a problem needs: keyword and relation featu
 score of every strategy on the GPU. A strategy is three weights (semantic, keyword, relation); the store keeps the one
 every run starts from, with a record of every verified change.
 
+Knowledge is written in Markdown, in `knowledge/knowledge.md`: under `# Knowledge`, one `## id` heading per piece with
+its `Keywords:` and `Related:` lines and its text; under `# Problems`, one `- problem -> id, id` line per problem with the
+ids that solve it. A run reads the baked JSON, never the Markdown, and `BakedTests` fails when the two drift apart:
+
+```sh
+dotnet run --project src/nst -c Release -- bake knowledge/knowledge.md knowledge/baked.json
+dotnet run --project src/nst -c Release -- retrieve knowledge/baked.json "what language should a warning be in"
+```
+
+`retrieve` prints the ids of what it retrieved for the problem, under the stored strategy.
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
