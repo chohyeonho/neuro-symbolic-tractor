@@ -52,17 +52,9 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
     [NstAction("bake", "bake the knowledge written in Markdown at source into the JSON a run reads, at target")]
     public static int Bake(TextWriter output, string source, string target)
     {
-        try
-        {
-            var baked = Parse(File.ReadAllText(source));
-            File.WriteAllText(target, baked.Json());
-            output.WriteLine($"{baked.Knowledge.Length} knowledge, {baked.Problems.Length} problems: {target}");
-            return 0;
-        }
-        catch (Exception e) when (e is FormatException or IOException)
-        {
-            output.WriteLine(e.Message);
-            return 1;
-        }
+        var baked = Parse(File.ReadAllText(source));
+        File.WriteAllText(target, baked.Json());
+        output.WriteLine($"{baked.Knowledge.Length} knowledge, {baked.Problems.Length} problems: {target}");
+        return 0;
     }
 }
