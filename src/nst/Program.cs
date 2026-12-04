@@ -1,2 +1,1 @@
-Console.WriteLine("usage: nst <action>");
-return args.Length == 0 ? 0 : 1;
+return Nst.Actions.Run(args, Console.Out);

@@ -2,7 +2,17 @@
   <!-- The one settings source: every project and every nst action reads its settings from here. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- The compiler loads source generators as .NET Standard 2.0 assemblies. -->
+    <TargetFramework Condition="'$(MSBuildProjectName)' == 'Nst.Generators'">netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <!-- Trusted limits: baked into the generated action runtime, out of reach of the code of any one action. -->
+  <PropertyGroup>
+    <NstMaxOutputLines>120</NstMaxOutputLines>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="NstMaxOutputLines" />
+  </ItemGroup>
 </Project>
