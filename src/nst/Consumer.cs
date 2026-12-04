@@ -57,6 +57,16 @@ public sealed class Consumer(IReadOnlyList<Knowledge> knowledge, Embedder embedd
             Enumerable.Range(0, n).Where(i => scores[(s * problems + p) * n + i] > 0).OrderByDescending(i => scores[(s * problems + p) * n + i]).Take(Top).Select(i => knowledge[i].Id).ToArray()).ToArray())];
     }
 
+    /// <summary>Prints the ids retrieved for problem from the baked knowledge, under the stored strategy.</summary>
+    [NstAction("retrieve", "retrieve the knowledge a problem needs from the baked knowledge file, under the stored strategy")]
+    public static int Retrieve(TextWriter output, string baked, string problem)
+    {
+        using var embedder = new Embedder();
+        var consumer = new Consumer(Baked.Load(baked).Knowledge, embedder);
+        foreach (var id in consumer.Retrieve(consumer.Features([new Problem(problem, [])]), [new Store().Strategy()])[0][0]) output.WriteLine(id);
+        return 0;
+    }
+
     /// <summary>Whether each strategy solves each problem: every relevant id is among what it retrieved.</summary>
     public bool[][] Solved(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
         [.. Retrieve(Features(problems), strategies).Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
