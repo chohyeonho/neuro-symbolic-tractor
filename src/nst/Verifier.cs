@@ -5,7 +5,7 @@ namespace Nst;
 
 /// <summary>Verifies a Producer's candidate on its own, apart from the Producer: Lean proof, C# regression gate, and Jev.</summary>
 /// <remarks>The criteria live here and in lean/Article0.lean; a candidate is only weights, so it cannot carry criteria of its own.</remarks>
-public sealed class Verifier(Consumer consumer, Jev judge, string leanDir, double fitFloor)
+public sealed class Verifier(Consumer consumer, IJudge judge, string leanDir, double fitFloor)
 {
     /// <summary>Article 0's approval rule for a weights change: no regression, strictly more solved, and a fit.</summary>
     /// <remarks>Lean proves its properties for `verify` in lean/Article0.lean, not for this code; VerifierTests runs this on the cases Lean checks there.</remarks>
@@ -28,7 +28,7 @@ public sealed class Verifier(Consumer consumer, Jev judge, string leanDir, doubl
         catch (Exception e) { return $"could not run Lean: {e.Message}"; }
     }
 
-    /// <summary>Judges candidate against current on every problem and returns the verdict with its evidence.</summary>
+    /// <summary>Judges candidate against current on the given problems, which the loop keeps from the Producer, and returns the verdict with its evidence.</summary>
     public (bool Approved, JsonObject Evidence) Verify(IReadOnlyList<Problem> problems, IReadOnlyList<Knowledge> knowledge, Strategy current, Strategy candidate)
     {
         var proof = Proved(leanDir);

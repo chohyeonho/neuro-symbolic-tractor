@@ -6,14 +6,14 @@ namespace Nst;
 
 /// <summary>Jev, the independent semantic judge: a web API that answers whether retrieved knowledge fits a problem.</summary>
 /// <remarks>A reply body is never printed, so no text leaks into logs.</remarks>
-public sealed class Jev(string url, string model, string? key)
+public sealed class Jev(string url, string model, string? key) : IJudge
 {
     /// <summary>The key from JEV_API_KEY, else from the file at path, else null.</summary>
     public static string? Key(string path) =>
         Environment.GetEnvironmentVariable("JEV_API_KEY") is { Length: > 0 } key ? key.Trim()
         : File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } saved ? saved : null;
 
-    /// <summary>The probability Jev gives that each problem's retrieved knowledge answers it, or why it could not ask.</summary>
+    /// <inheritdoc/>
     public (double[]? Fit, string? Error) Fits(IReadOnlyList<(string Problem, string[] Retrieved)> cases)
     {
         if (key is null) return (null, "no Jev key: set JEV_API_KEY or ~/.config/typesafe/api_key");
