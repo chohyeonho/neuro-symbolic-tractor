@@ -6,25 +6,61 @@ namespace Nst;
 /// <remarks>Reads bash and PowerShell alike. Text inside a heredoc becomes commands too, which only makes the guard stricter.</remarks>
 public static class Shell
 {
-    public static List<List<string>> Commands(string command)
+    /// <summary>A simple command: its words, the separator before it (empty, ;, newline, &amp;, |, &amp;&amp; or ||), and how many ( ) it sits in.</summary>
+    public sealed record Command(List<string> Words, string Before, int Depth);
+
+    public static List<Command> Commands(string command)
     {
-        var commands = new List<List<string>>();
+        var commands = new List<Command>();
         var words = new List<string>();
         var word = new StringBuilder();
         var inWord = false;
         var quote = '\0';
+        var (depth, start, before) = (0, 0, "");
         void EndWord() { if (inWord) words.Add(word.ToString()); word.Clear(); inWord = false; }
-        void EndCommand() { EndWord(); if (words.Count > 0) commands.Add(words); words = []; }
-        foreach (var c in command)
+        void EndCommand(string next)
         {
+            EndWord();
+            if (words.Count > 0) { commands.Add(new(words, before, start)); before = next; }
+            // Separators with no command between them: the first command keeps none, and mixed ones read as ;.
+            else if (before.Length > 0 && before != next) before = ";";
+            words = [];
+            start = depth;
+        }
+        for (var i = 0; i < command.Length; i++)
+        {
+            var c = command[i];
+            var pair = i + 1 < command.Length && command[i + 1] == c;
             if (quote != '\0') { if (c == quote) quote = '\0'; else word.Append(c); }
             else if (c is '\'' or '"') { quote = c; inWord = true; }
-            else if (c is ';' or '&' or '|' or '\n' or '(' or ')' or '{' or '}') EndCommand();
+            else if (c == '(') { EndCommand(";"); start = ++depth; }
+            else if (c == ')') { EndCommand(";"); start = depth = Math.Max(0, depth - 1); }
+            else if (c is '&' or '|' && pair) { EndCommand(new string(c, 2)); i++; }
+            else if (c is ';' or '&' or '|' or '\n' or '{' or '}') EndCommand(c.ToString());
             else if (char.IsWhiteSpace(c)) EndWord();
             else { word.Append(c); inWord = true; }
         }
-        EndCommand();
+        EndCommand("");
         return commands;
+    }
+
+    /// <summary>The ways a shell may read words: as written, with bash's backslash escapes, and with PowerShell's backtick escapes.</summary>
+    /// <remarks>The guard judges every reading, so an escape cannot hide a program or a path from it.</remarks>
+    public static IEnumerable<List<string>> Readings(List<string> words)
+    {
+        yield return words;
+        foreach (var escape in new[] { '\\', '`' })
+            if (words.Any(w => w.Contains(escape)))
+                yield return [.. words.Select(w => Unescape(w, escape))];
+    }
+
+    static string Unescape(string word, char escape)
+    {
+        var plain = new StringBuilder();
+        for (var i = 0; i < word.Length; i++)
+            if (word[i] == escape && i + 1 < word.Length) plain.Append(word[++i]);
+            else plain.Append(word[i]);
+        return plain.ToString();
     }
 
     /// <summary>The commands inside $(...) and backticks outside single quotes, which a shell runs before the command around them.</summary>

@@ -10,14 +10,25 @@ public class GuardTests
     static readonly Dictionary<string, IReadOnlyList<string>> Machine = new()
     {
         ["ProtectedRepos"] = [Repo, "~/nst-fake-home-repo"],
-        ["AiCredit"] = [@"Co-Authored-By:[^\n]*ExampleBot", @"Made by \[ExampleBot\]"],
+        ["AiCredit"] = [@"Co-Authored-By:[^\n]*ExampleBot", @"Made by \[ExampleBot\]", @"Generated with\s+ExampleBot"],
     };
+
+    /// <summary>A commit message file that carries a credit line, for git commit -F.</summary>
+    static readonly string Message = Write(Path.Combine(Cwd, "nst-fake-message.txt"), "fix\n\nCo-Authored-By: ExampleBot <bot@example.com>\n");
+
+    static string Write(string path, string text)
+    {
+        File.WriteAllText(path, text);
+        return path.Replace('\\', '/');
+    }
 
     static string Fill(string command) => command
         .Replace("{repo}", Repo)
         .Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/'))
         .Replace("{name}", Path.GetFileName(Repo))
-        .Replace("{bash}", "/" + char.ToLowerInvariant(Repo[0]) + Repo[2..]);
+        .Replace("{message}", Message)
+        // A Git Bash path to the repository: /c/... for C:/... on Windows; elsewhere the path is already one.
+        .Replace("{bash}", OperatingSystem.IsWindows() ? "/" + char.ToLowerInvariant(Repo[0]) + Repo[2..] : Repo);
 
     [Theory]
     [InlineData("git reset --hard HEAD~1")]
@@ -52,6 +63,16 @@ public class GuardTests
     [InlineData("echo `git reset --hard`")]
     [InlineData("echo \"$(git reset --hard)\"")]
     [InlineData("cd - && rm -rf bin")]
+    [InlineData("(cd /) ; rm -rf nst-fake-parent")]
+    [InlineData("cd /nst-no-such-folder; rm -rf nst-fake-parent")]
+    [InlineData("git checkout src/a.cs")]
+    [InlineData("git commit -m \"Generated with\" -m \"ExampleBot\"")]
+    [InlineData("git commit -F {message}")]
+    [InlineData("git commit -C HEAD")]
+    [InlineData("r\\m -rf {repo}")]
+    [InlineData("r`m -rf {repo}")]
+    [InlineData("$X -rf {repo}")]
+    [InlineData("rm -rf $REPO")]
     public void Refuses(string command) => Assert.NotNull(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
 
     [Theory]
@@ -67,6 +88,8 @@ public class GuardTests
     [InlineData("git commit -m fix; echo \"Co-Authored-By: ExampleBot <bot@example.com>\"")]
     [InlineData("bash -c \"git status\"")]
     [InlineData("cd - && git status")]
+    [InlineData("git switch main")]
+    [InlineData("cd sub && rm -rf bin")]
     [InlineData("rm -rf {repo}/bin")]
     [InlineData("rm -rf bin obj")]
     public void Lets_through(string command) => Assert.Null(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
