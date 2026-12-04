@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The CUDA kernel scores every row under every strategy exactly as a dot product would.</summary>
 public class GpuTests
 {
     [Fact]
