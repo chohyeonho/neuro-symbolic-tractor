@@ -6,12 +6,13 @@ using Xunit;
 
 namespace Nst.Tests;
 
-/// <summary>Sample actions, written the one way an action is written.</summary>
+/// <summary>Sample actions, written the one way an action is written: a failure is thrown, never caught.</summary>
 static class SampleActions
 {
     [NstAction("say", "print a word some times")]
     public static int Say(TextWriter output, string word, int times = 2)
     {
+        if (times < 0) throw new InvalidOperationException("times is negative");
         for (var i = 0; i < times; i++) output.WriteLine(word);
         return 0;
     }
@@ -48,6 +49,9 @@ public class ActionTests
 
     [Fact]
     public void Prints_usage_and_passes_when_asked_for_help() => Assert.StartsWith("0:usage:\n", Run("--help"));
+
+    [Fact]
+    public void Prints_the_message_and_fails_when_an_action_throws() => Assert.Equal("1:times is negative\n", Run("say", "a", "-1"));
 
     [Fact]
     public void Lists_every_action_as_json_from_the_model_that_runs_it() =>

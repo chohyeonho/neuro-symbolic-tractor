@@ -177,7 +177,8 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     /// <summary>Every action, its help and its parameters, as one JSON array: what nst actions --json prints.</summary>
                     public const string Model = {{SymbolDisplay.FormatLiteral(model, quote: true)}};
 
-                    /// <summary>Runs the action args name, printing through the line cap; unknown or ill-formed calls print usage and return 1.</summary>
+                    /// <summary>Runs the action args name, printing through the line cap; unknown or ill-formed calls print usage and return 1,
+                    /// and an action that throws prints the exception's message and returns 1, so no action catches for itself.</summary>
                     public static int Run(string[] args, global::System.IO.TextWriter writer)
                     {
                         var output = new global::Nst.NstCappedWriter(writer, MaxOutputLines);
@@ -195,6 +196,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             output.WriteLine("  nst actions --json  every action as JSON");
                             return args.Length == 1 && args[0] == "--help" ? 0 : 1;
                         }
+                        catch (global::System.Exception e) { output.WriteLine(e.Message); return 1; }
                         finally { output.Flush(); }
                     }
                 }

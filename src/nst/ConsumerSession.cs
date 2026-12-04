@@ -50,21 +50,13 @@ public sealed class ConsumerSession(Herdr herdr)
     [NstAction("consumer", "open a Herdr session here, send this machine's SessionProgram to its pane, and print the session as JSON")]
     public static int Launch(TextWriter output)
     {
-        try
+        if (!Settings.Machine().TryGetValue("SessionProgram", out var program) || program.Count == 0)
         {
-            if (!Settings.Machine().TryGetValue("SessionProgram", out var program) || program.Count == 0)
-            {
-                output.WriteLine($"nst needs SessionProgram in this machine's file ({Settings.Value("MachineFile")}).");
-                return 1;
-            }
-            var (session, line) = new ConsumerSession(Herdr.Pinned()).Start(program, Environment.CurrentDirectory);
-            output.WriteLine(new JsonObject { ["session"] = session.Name, ["pane"] = session.Pane, ["sent"] = line }.ToJsonString());
-            return 0;
-        }
-        catch (Exception e)
-        {
-            output.WriteLine($"nst consumer failed ({e.GetType().Name}): {e.Message}");
+            output.WriteLine($"nst needs SessionProgram in this machine's file ({Settings.Value("MachineFile")}).");
             return 1;
         }
+        var (session, line) = new ConsumerSession(Herdr.Pinned()).Start(program, Environment.CurrentDirectory);
+        output.WriteLine(new JsonObject { ["session"] = session.Name, ["pane"] = session.Pane, ["sent"] = line }.ToJsonString());
+        return 0;
     }
 }

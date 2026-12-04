@@ -46,16 +46,8 @@ public sealed class Herdr(string exe, int timeoutMs)
             output.WriteLine($"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture}), so nst does not install it.");
             return 1;
         }
-        string? refusal;
-        try
-        {
-            using var http = new HttpClient();
-            refusal = Repair(Home, asset, pinned, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}").GetAwaiter().GetResult());
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
-        {
-            refusal = $"could not install {asset}: {e.GetType().Name}: {e.Message}";
-        }
+        using var http = new HttpClient();
+        var refusal = Repair(Home, asset, pinned, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}").GetAwaiter().GetResult());
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(PinnedExe);
         return 0;
@@ -172,19 +164,11 @@ public sealed class Herdr(string exe, int timeoutMs)
     [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]
     public static int Probe(TextWriter output)
     {
-        try
-        {
-            var herdr = Pinned();
-            var session = herdr.Open(Environment.CurrentDirectory);
-            try { output.Write(herdr.Read(session)); }
-            finally { herdr.Close(session); }
-            return 0;
-        }
-        catch (InvalidOperationException e)
-        {
-            output.WriteLine(e.Message);
-            return 1;
-        }
+        var herdr = Pinned();
+        var session = herdr.Open(Environment.CurrentDirectory);
+        try { output.Write(herdr.Read(session)); }
+        finally { herdr.Close(session); }
+        return 0;
     }
 
     /// <summary>A herdr call that answers JSON; an error object, an exit code other than 0 or no JSON fails it.</summary>
