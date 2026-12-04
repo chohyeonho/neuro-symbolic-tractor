@@ -2,6 +2,14 @@
 
 `nst` is the tractor an AI session rides. This tree is the rebuild, started from an empty commit.
 
+## Rules for this repository
+
+- C# only. No Python anywhere, not even one-off scripts.
+- Settings live in one place, `Directory.Build.props`. Every project and every nst action reads them from there.
+  `SettingsTests` fails when a setting is written a second time in another file.
+- One test per behavior that no other test guards.
+- One purpose per pull request, into `develop-v2`. Run the tests before opening it.
+
 ## Herdr, the terminal layer
 
 nst is the operator; [Herdr](https://github.com/herdrdev/herdr) is the terminal layer it drives. nst calls the Herdr CLI
