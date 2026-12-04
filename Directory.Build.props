@@ -1,0 +1,24 @@
+<Project>
+  <!-- The one settings source: every project and every nst action reads its settings from here. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
+  <ItemGroup>
+    <!-- Herdr, the terminal layer nst drives. Pinned to v0.9.5, released 2026-10-14, the latest stable tag on 2026-12-04.
+         Each asset row holds the SHA-256 that release publishes for it; nst herdr-install refuses any other bytes. -->
+    <NstSetting Include="HerdrVersion" Value="0.9.5" />
+    <NstSetting Include="HerdrReleases" Value="https://github.com/herdrdev/herdr/releases/download" />
+    <NstSetting Include="HerdrHome" Value="~/.nst/herdr" />
+    <NstSetting Include="HerdrTimeoutMs" Value="15000" />
+    <NstSetting Include="herdr-windows-x86_64.zip" Value="d2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf" />
+    <NstSetting Include="herdr-linux-x86_64" Value="14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d" />
+    <NstSetting Include="herdr-linux-aarch64" Value="17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c" />
+    <NstSetting Include="herdr-macos-x86_64" Value="5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369" />
+    <NstSetting Include="herdr-macos-aarch64" Value="fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2" />
+    <AssemblyMetadata Include="@(NstSetting)" />
+  </ItemGroup>
+</Project>
