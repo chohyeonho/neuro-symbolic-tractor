@@ -5,4 +5,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
+  <ItemGroup>
+    <NstSetting Include="PermissionMode" Value="bypassPermissions" />
+    <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
+    <AssemblyMetadata Include="@(NstSetting)" />
+  </ItemGroup>
 </Project>

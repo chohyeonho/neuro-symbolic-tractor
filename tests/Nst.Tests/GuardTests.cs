@@ -1,0 +1,68 @@
+using Xunit;
+
+namespace Nst.Tests;
+
+public class GuardTests
+{
+    static readonly string Cwd = Path.GetTempPath();
+    static readonly string Repo = Path.Combine(Cwd, "nst-fake-parent", "repo").Replace('\\', '/');
+    static readonly Dictionary<string, IReadOnlyList<string>> Machine = new()
+    {
+        ["ProtectedRepos"] = [Repo, "~/nst-fake-home-repo"],
+        ["AiCredit"] = [@"Co-Authored-By:[^\n]*ExampleBot", @"Made by \[ExampleBot\]"],
+    };
+
+    static string Fill(string command) => command
+        .Replace("{repo}", Repo)
+        .Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/'))
+        .Replace("{name}", Path.GetFileName(Repo))
+        .Replace("{bash}", "/" + char.ToLowerInvariant(Repo[0]) + Repo[2..]);
+
+    [Theory]
+    [InlineData("git reset --hard HEAD~1")]
+    [InlineData("git clean -fdx")]
+    [InlineData("git push --force origin main")]
+    [InlineData("git push -fu origin feature/x")]
+    [InlineData("git push origin +HEAD:main")]
+    [InlineData("git push --force-with-lease")]
+    [InlineData("git checkout -- src/a.cs")]
+    [InlineData("git checkout .")]
+    [InlineData("git switch --discard-changes main")]
+    [InlineData("git restore src/a.cs")]
+    [InlineData("git stash drop")]
+    [InlineData("git stash clear")]
+    [InlineData("git branch -D feature/x")]
+    [InlineData("git -C ../other reset --hard")]
+    [InlineData("git status && git reset --hard")]
+    [InlineData("rm -rf {repo}")]
+    [InlineData("rm -rf {repo}/")]
+    [InlineData("rm -rf {bash}")]
+    [InlineData("rm -rf {parent}")]
+    [InlineData("rm -rf {parent}/*")]
+    [InlineData("cd {parent} && rm -rf {name}")]
+    [InlineData("Remove-Item -Recurse -Force \"{repo}\"")]
+    [InlineData("rm -rf ~/nst-fake-home-repo")]
+    [InlineData("git commit -m \"fix\n\nCo-Authored-By: ExampleBot <bot@example.com>\"")]
+    [InlineData("git commit -m \"$(cat <<'EOF'\nfix\n\nMade by [ExampleBot](https://example.com)\nEOF\n)\"")]
+    public void Refuses(string command) => Assert.NotNull(Guard.Reason(Fill(command), Cwd, Machine));
+
+    [Theory]
+    [InlineData("git status")]
+    [InlineData("git reset --soft HEAD~1")]
+    [InlineData("git clean -n")]
+    [InlineData("git push -u origin feature/x")]
+    [InlineData("git checkout -b feature/x origin/develop-v2")]
+    [InlineData("git restore --staged src/a.cs")]
+    [InlineData("git branch -d feature/x")]
+    [InlineData("git commit -m \"fix; then git reset --hard is never run\"")]
+    [InlineData("git commit -m \"Co-Authored-By: someone <a@b.c>\"")]
+    [InlineData("rm -rf {repo}/bin")]
+    [InlineData("rm -rf bin obj")]
+    public void Lets_through(string command) => Assert.Null(Guard.Reason(Fill(command), Cwd, Machine));
+
+    [Theory]
+    [InlineData("rm -rf bin")]
+    [InlineData("git commit -m fix")]
+    public void Refuses_what_a_missing_machine_list_would_judge(string command) =>
+        Assert.NotNull(Guard.Reason(command, Cwd, new Dictionary<string, IReadOnlyList<string>>()));
+}
