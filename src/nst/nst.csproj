@@ -17,6 +17,10 @@
     <NstScoreLib Condition="!$([MSBuild]::IsOSPlatform('Windows'))">libnst_score.so</NstScoreLib>
     <NstScoreOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)$(NstScoreLib)</NstScoreOut>
   </PropertyGroup>
+  <!-- The Article 0 proofs and their pinned toolchain travel with nst, which checks them before it approves any change. -->
+  <ItemGroup>
+    <None Include="../../lean/Article0.lean;../../lean/lean-toolchain" Link="lean/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <None Include="$(NstScoreOut)" Link="$(NstScoreLib)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
