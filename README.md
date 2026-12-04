@@ -79,6 +79,19 @@ no local generative model. The model and its tokenizer are pinned like Herdr, to
 dotnet run --project src/nst -c Release -- model-install
 ```
 
+## The self-improvement loop
+
+`nst improve <baked.json>` runs the loop once on baked knowledge (`{"knowledge": [{id, text, keywords, related}],
+"problems": [{text, relevant}]}`):
+
+1. the Consumer retrieves knowledge for every problem under the stored strategy (keywords and relations on the CPU,
+   semantic cosines and scores on the GPU) and counts what it solves;
+2. the Producer scores every weight split on a grid in one GPU pass and proposes the ones that solve more;
+3. the Verifier judges the best few on its own (below), and the store records every verdict;
+4. an approved strategy becomes the one every later run starts from.
+
+`nst solve <baked.json> <problem>` prints what the stored strategy retrieves for one problem.
+
 ## Verification and Article 0
 
 Article 0: self-improvement cannot weaken the system that verifies it. A change may retune a strategy; it never touches
