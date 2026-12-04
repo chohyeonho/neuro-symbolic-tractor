@@ -8,14 +8,13 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>Herdr, the terminal layer nst drives: nst installs the pinned release and calls its CLI directly.</summary>
+/// <summary>Herdr, the terminal layer nst drives through its CLI, at exe.</summary>
 /// <remarks>A call succeeds only by herdr's exit code and its JSON result, never by what a terminal printed.</remarks>
-public static class Herdr
+public sealed class Herdr(string exe, int timeoutMs)
 {
     static string Version => Settings.Value("HerdrVersion");
     static string Home => Path.Combine(Settings.Full(Settings.Value("HerdrHome")), Version);
-    static int TimeoutMs => int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture);
-    public static string Exe => Path.Combine(Home, OperatingSystem.IsWindows() ? "herdr.exe" : "herdr");
+    static string PinnedExe => Path.Combine(Home, OperatingSystem.IsWindows() ? "herdr.exe" : "herdr");
 
     /// <summary>The release asset built for this machine; its pinned SHA-256 is the setting of the same name.</summary>
     static string Asset =>
@@ -23,34 +22,37 @@ public static class Herdr
         + (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "aarch64" : "x86_64")
         + (OperatingSystem.IsWindows() ? ".zip" : "");
 
+    /// <summary>The pinned Herdr, as the settings name it.</summary>
+    public static Herdr Pinned() => new(PinnedExe, int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture));
+
     /// <summary>Installs the pinned release for this machine, unless it is already there.</summary>
     [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
     public static int Install(TextWriter output)
     {
-        if (!File.Exists(Exe))
+        if (!File.Exists(PinnedExe))
         {
             using var http = new HttpClient();
             var bytes = http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{Asset}").GetAwaiter().GetResult();
-            if (Place(bytes, Asset, Home) is { } refusal) { output.WriteLine(refusal); return 1; }
+            if (Place(bytes, Asset, Settings.Value(Asset), Home) is { } refusal) { output.WriteLine(refusal); return 1; }
         }
-        output.WriteLine(Exe);
+        output.WriteLine(PinnedExe);
         return 0;
     }
 
-    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not the pinned one.</summary>
-    public static string? Place(byte[] bytes, string asset, string dir)
+    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned.</summary>
+    public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        if (sha != Settings.Value(asset)) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
         var partial = dir + ".partial";
         if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
         Directory.CreateDirectory(partial);
         if (asset.EndsWith(".zip", StringComparison.Ordinal)) ZipFile.ExtractToDirectory(new MemoryStream(bytes), partial);
         else
         {
-            var exe = Path.Combine(partial, "herdr");
-            File.WriteAllBytes(exe, bytes);
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var file = Path.Combine(partial, "herdr");
+            File.WriteAllBytes(file, bytes);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         Directory.Move(partial, dir);
         return null;
@@ -60,15 +62,15 @@ public static class Herdr
     public sealed record Session(string Name, string Pane);
 
     /// <summary>Starts a server for a fresh session and opens one workspace in cwd.</summary>
-    public static Session Open(string cwd)
+    public Session Open(string cwd)
     {
         var name = "nst-" + Guid.NewGuid().ToString("N")[..12];
         // The server outlives this call, so it must not hold this process's output handles open.
-        var server = new ProcessStartInfo(Exe, ["--session", name, "server"]) { CreateNoWindow = true };
+        var server = new ProcessStartInfo(exe, ["--session", name, "server"]) { CreateNoWindow = true };
         if (OperatingSystem.IsWindows()) { server.UseShellExecute = true; server.WindowStyle = ProcessWindowStyle.Hidden; }
         else { server.RedirectStandardOutput = server.RedirectStandardError = server.RedirectStandardInput = true; }
         Process.Start(server)!.Dispose();
-        var until = Environment.TickCount64 + TimeoutMs;
+        var until = Environment.TickCount64 + timeoutMs;
         while (!Running(name))
         {
             if (Environment.TickCount64 > until) throw new InvalidOperationException($"herdr session {name} did not start");
@@ -79,20 +81,20 @@ public static class Herdr
     }
 
     /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
-    public static void Run(Session session, string command) => Call(session.Name, "pane", "run", session.Pane, command);
+    public void Run(Session session, string command) => Call(session.Name, "pane", "run", session.Pane, command);
 
     /// <summary>What the session's pane shows now, its recent rows unwrapped.</summary>
-    public static string Read(Session session) => Call(session.Name, "pane", "read", session.Pane, "--source", "recent-unwrapped").Out;
+    public string Read(Session session) => Call(session.Name, "pane", "read", session.Pane, "--source", "recent-unwrapped").Out;
 
     /// <summary>Stops the session's server and forgets the session.</summary>
-    public static void Close(Session session)
+    public void Close(Session session)
     {
         if (Json(session.Name, "session", "stop", session.Name, "--json")["stopped"]?.GetValue<bool>() != true)
             throw new InvalidOperationException($"herdr session {session.Name} did not stop");
         Json(session.Name, "session", "delete", session.Name, "--json");
     }
 
-    public static bool Running(string name) =>
+    public bool Running(string name) =>
         Json(name, "session", "list", "--json")["sessions"]!.AsArray().Any(s => (string?)s!["name"] == name && s["running"]!.GetValue<bool>());
 
     /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
@@ -101,9 +103,10 @@ public static class Herdr
     {
         try
         {
-            var session = Open(Environment.CurrentDirectory);
-            try { output.Write(Read(session)); }
-            finally { Close(session); }
+            var herdr = Pinned();
+            var session = herdr.Open(Environment.CurrentDirectory);
+            try { output.Write(herdr.Read(session)); }
+            finally { herdr.Close(session); }
             return 0;
         }
         catch (InvalidOperationException e)
@@ -114,7 +117,7 @@ public static class Herdr
     }
 
     /// <summary>A herdr call that answers JSON; an error object, an exit code other than 0 or no JSON fails it.</summary>
-    static JsonNode Json(string session, params string[] args)
+    JsonNode Json(string session, params string[] args)
     {
         var (o, e) = Call(session, args);
         JsonNode? json;
@@ -125,13 +128,13 @@ public static class Herdr
             : json;
     }
 
-    static (string Out, string Err) Call(string session, params string[] args)
+    (string Out, string Err) Call(string session, params string[] args)
     {
-        var call = new ProcessStartInfo(Exe, ["--session", session, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true };
+        var call = new ProcessStartInfo(exe, ["--session", session, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true };
         using var p = Process.Start(call)!;
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(TimeoutMs)) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"herdr {string.Join(' ', args)}: timed out"); }
+        if (!p.WaitForExit(timeoutMs)) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"herdr {string.Join(' ', args)}: timed out"); }
         return p.ExitCode == 0 ? (o.Result, e.Result) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {p.ExitCode} {e.Result}{o.Result}".Trim());
     }
 }

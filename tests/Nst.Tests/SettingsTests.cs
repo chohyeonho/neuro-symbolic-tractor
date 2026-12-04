@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>Settings live in one file: a second copy anywhere else fails the build's tests.</summary>
 public class SettingsTests
 {
     const string Source = "Directory.Build.props";

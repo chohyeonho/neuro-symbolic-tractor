@@ -3,14 +3,14 @@ using System.Text.Json.Nodes;
 namespace Nst;
 
 /// <summary>Where a consumer works: a Herdr session the harness opens, with this machine's session program running in its pane.</summary>
-public sealed class ConsumerSession
+public sealed class ConsumerSession(Herdr herdr)
 {
     /// <summary>Opens a Herdr session in cwd and starts program in its pane; the session stays open for the consumer.</summary>
-    public static Herdr.Session Start(string program, string cwd)
+    public Herdr.Session Start(string program, string cwd)
     {
-        var session = Herdr.Open(cwd);
-        try { Herdr.Run(session, program); }
-        catch { Herdr.Close(session); throw; }
+        var session = herdr.Open(cwd);
+        try { herdr.Run(session, program); }
+        catch { herdr.Close(session); throw; }
         return session;
     }
 
@@ -24,7 +24,7 @@ public sealed class ConsumerSession
         }
         try
         {
-            var session = Start(string.Join(' ', program), Environment.CurrentDirectory);
+            var session = new ConsumerSession(Herdr.Pinned()).Start(string.Join(' ', program), Environment.CurrentDirectory);
             output.WriteLine(new JsonObject { ["session"] = session.Name, ["pane"] = session.Pane }.ToJsonString());
             return 0;
         }

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Nst;
 
 /// <summary>Judges every shell call an agent session makes in bypass mode, and refuses the ones that destroy work.</summary>
-public static class Guard
+public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string machineFile)
 {
     static readonly HashSet<string> Deleters = ["rm", "rmdir", "remove-item", "ri", "rd", "del", "erase", "rimraf"];
     static readonly HashSet<string> ChangeDirectory = ["cd", "set-location", "sl", "pushd", "chdir"];
@@ -14,7 +14,7 @@ public static class Guard
     public static int Check(TextWriter output, string command, string cwd = "")
     {
         string? reason;
-        try { reason = Reason(command, cwd.Length > 0 ? cwd : Environment.CurrentDirectory, Settings.Machine()); }
+        try { reason = new Guard(Settings.Machine(), Settings.Value("MachineFile")).Reason(command, cwd.Length > 0 ? cwd : Environment.CurrentDirectory); }
         catch (Exception e) { reason = $"nst guard could not read this machine's file ({e.GetType().Name}), so it refuses the call."; }
         if (reason is null) return 0;
         output.WriteLine(reason);
@@ -22,9 +22,9 @@ public static class Guard
     }
 
     /// <summary>Why the shell command is refused, or null when it may run.</summary>
-    /// <param name="machine">This machine's lists: ProtectedRepos (paths no call may delete) and AiCredit (patterns a commit may not carry).
-    /// A missing list refuses every call it would judge.</param>
-    public static string? Reason(string command, string cwd, IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    /// <remarks>machine holds this machine's lists: ProtectedRepos (paths no call may delete) and AiCredit (patterns a commit may not carry).
+    /// A missing list refuses every call it would judge.</remarks>
+    public string? Reason(string command, string cwd)
     {
         foreach (var words in Shell.Commands(command))
         {
@@ -32,8 +32,8 @@ public static class Guard
             if (ChangeDirectory.Contains(program)) cwd = args.Count == 0 ? Home : Resolve(args.First(a => !a.StartsWith('-')), cwd);
             var reason = program switch
             {
-                "git" => Git(args, command, machine),
-                _ when Deleters.Contains(program) => Delete(args, cwd, machine),
+                "git" => Git(args, command),
+                _ when Deleters.Contains(program) => Delete(args, cwd),
                 _ => null,
             };
             if (reason is not null) return reason;
@@ -41,10 +41,10 @@ public static class Guard
         return null;
     }
 
-    static string Missing(string list, string what) =>
-        $"This machine's file ({Settings.Value("MachineFile")}) has no {list} list, so nst refuses every {what}.";
+    string Missing(string list, string what) =>
+        $"This machine's file ({machineFile}) has no {list} list, so nst refuses every {what}.";
 
-    static string? Git(List<string> words, string command, IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    string? Git(List<string> words, string command)
     {
         var i = 0;
         while (i < words.Count && words[i].StartsWith('-')) i += words[i] is "-C" or "-c" ? 2 : 1;
@@ -71,7 +71,7 @@ public static class Guard
         return destroys ? $"git {sub} as written throws away work or rewrites shared history, so nst refuses it. Keep the work and take a path that does not discard it." : null;
     }
 
-    static string? Delete(List<string> args, string cwd, IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    string? Delete(List<string> args, string cwd)
     {
         if (!machine.TryGetValue("ProtectedRepos", out var repos)) return Missing("ProtectedRepos", "delete");
         foreach (var target in args.Where(a => !a.StartsWith('-')))

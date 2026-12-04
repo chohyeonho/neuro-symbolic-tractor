@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The guard keeps bypass mode safe: it refuses calls that destroy work and lets ordinary ones through.</summary>
 public class GuardTests
 {
     static readonly string Cwd = Path.GetTempPath();
@@ -44,7 +45,7 @@ public class GuardTests
     [InlineData("rm -rf ~/nst-fake-home-repo")]
     [InlineData("git commit -m \"fix\n\nCo-Authored-By: ExampleBot <bot@example.com>\"")]
     [InlineData("git commit -m \"$(cat <<'EOF'\nfix\n\nMade by [ExampleBot](https://example.com)\nEOF\n)\"")]
-    public void Refuses(string command) => Assert.NotNull(Guard.Reason(Fill(command), Cwd, Machine));
+    public void Refuses(string command) => Assert.NotNull(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
 
     [Theory]
     [InlineData("git status")]
@@ -58,11 +59,11 @@ public class GuardTests
     [InlineData("git commit -m \"Co-Authored-By: someone <a@b.c>\"")]
     [InlineData("rm -rf {repo}/bin")]
     [InlineData("rm -rf bin obj")]
-    public void Lets_through(string command) => Assert.Null(Guard.Reason(Fill(command), Cwd, Machine));
+    public void Lets_through(string command) => Assert.Null(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
 
     [Theory]
     [InlineData("rm -rf bin")]
     [InlineData("git commit -m fix")]
     public void Refuses_what_a_missing_machine_list_would_judge(string command) =>
-        Assert.NotNull(Guard.Reason(command, Cwd, new Dictionary<string, IReadOnlyList<string>>()));
+        Assert.NotNull(new Guard(new Dictionary<string, IReadOnlyList<string>>(), "machine.json").Reason(command, Cwd));
 }
