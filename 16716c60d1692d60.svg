@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 862" width="720" height="862" font-family="Pretendard, 'Malgun Gothic', 'Segoe UI', sans-serif" fill="currentColor" style="color:#1F2F27">
+  <defs>
+    <marker id="k" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71867A"/></marker>
+    <marker id="e" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4A9002"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A7590A"/></marker>
+    <marker id="u" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2E739A"/></marker>
+  </defs>
+  
+  <rect x="226" y="8" width="268" height="56" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="360" y="32" font-size="16" font-weight="700" text-anchor="middle">셸 명령 하나</text>
+  <text x="360" y="52" font-size="13.5" text-anchor="middle">소비가 돌리려는 것</text>
+  
+  <rect x="212" y="96" width="296" height="502" rx="8" fill="#EDF3EC" stroke="#578F71"/>
+  <text x="360" y="123" font-size="18" font-weight="700" text-anchor="middle">nst guard</text>
+  <rect x="226" y="140" width="268" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="360" y="164" font-size="16" font-weight="700" text-anchor="middle">읽기</text>
+  <text x="360" y="186" font-size="13.5" text-anchor="middle">평범한 낱말의 명령들로 읽는다</text>
+  <text x="360" y="206" font-size="13.5" text-anchor="middle">변수, 리다이렉션, glob 등은 거부</text>
+  <rect x="226" y="262" width="268" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="360" y="286" font-size="16" font-weight="700" text-anchor="middle">허락 목록</text>
+  <text x="360" y="308" font-size="13.5" text-anchor="middle">명령마다 Allow.&lt;프로그램&gt;의</text>
+  <text x="360" y="328" font-size="13.5" text-anchor="middle">꼴 중 하나에 맞아야 한다</text>
+  <rect x="226" y="384" width="268" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="360" y="408" font-size="16" font-weight="700" text-anchor="middle">지킬 저장소</text>
+  <text x="360" y="430" font-size="13.5" text-anchor="middle">지울 경로가 지킬 저장소나</text>
+  <text x="360" y="450" font-size="13.5" text-anchor="middle">그것을 담은 폴더가 아니어야 한다</text>
+  <rect x="226" y="506" width="268" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="360" y="530" font-size="16" font-weight="700" text-anchor="middle">git commit</text>
+  <text x="360" y="552" font-size="13.5" text-anchor="middle">nst commit-msg 훅이 깔린</text>
+  <text x="360" y="572" font-size="13.5" text-anchor="middle">저장소에서만 돈다</text>
+  <path d="M460 64V140" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <path d="M360 217V262" stroke="#4A9002" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#e)"/>
+  <path d="M360 339V384" stroke="#4A9002" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#e)"/>
+  <path d="M360 461V506" stroke="#4A9002" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#e)"/>
+  
+  <rect x="540" y="298" width="172" height="130" rx="5" fill="#FBE3E0" stroke="#A8483C"/>
+  <text x="626" y="322" font-size="16" font-weight="700" fill="#A8483C" text-anchor="middle">거부</text>
+  <text x="626" y="346" font-size="13.5" text-anchor="middle">까닭과 더할 설정을</text>
+  <text x="626" y="366" font-size="13.5" text-anchor="middle">찍고 실패로 끝난다</text>
+  <text x="626" y="398" font-size="13.5" text-anchor="middle">판정 중 오류도</text>
+  <text x="626" y="418" font-size="13.5" text-anchor="middle">모두 거부로 닫힌다</text>
+  <path d="M494 178H524 M494 300H524 M494 422H524 M494 544H524 M524 178V544 M524 361H540" stroke="#4A9002" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#e)"/>
+  
+  <rect x="6" y="262" width="198" height="76" rx="5" fill="#FADEC9" stroke="#A7590A"/>
+  <text x="105" y="286" font-size="16" font-weight="700" text-anchor="middle">Directory.Build.props</text>
+  <text x="105" y="308" font-size="13.5" text-anchor="middle">Allow.&lt;프로그램&gt;</text>
+  <text x="105" y="328" font-size="13.5" text-anchor="middle">허락 목록</text>
+  <rect x="6" y="384" width="198" height="76" rx="5" fill="#FADEC9" stroke="#A7590A"/>
+  <text x="105" y="408" font-size="16" font-weight="700" text-anchor="middle">machine.json</text>
+  <text x="105" y="430" font-size="13.5" text-anchor="middle">ProtectedRepos</text>
+  <text x="105" y="450" font-size="13.5" text-anchor="middle">AiCredit</text>
+  <path d="M204 300H226" stroke="#A7590A" fill="none" stroke-width="1.5" marker-end="url(#o)"/>
+  <path d="M204 422H226" stroke="#A7590A" fill="none" stroke-width="1.5" marker-end="url(#o)"/>
+  <path d="M105 460V680 M105 702V814H226" stroke="#A7590A" fill="none" stroke-width="1.5" marker-end="url(#o)"/>
+  <text x="105" y="695" font-size="13" text-anchor="middle">AiCredit 꼴</text>
+  
+  <path d="M360 582V610 M360 632V650" stroke="#4A9002" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#e)"/>
+  <text x="360" y="625" font-size="13" text-anchor="middle">돈다</text>
+  <rect x="226" y="650" width="268" height="76" rx="5" fill="#D3E5EF" stroke="#2E739A"/>
+  <text x="360" y="674" font-size="16" font-weight="700" text-anchor="middle">허락된 프로그램</text>
+  <text x="360" y="696" font-size="13.5" text-anchor="middle">git은 저장하려는 커밋 메시지를</text>
+  <text x="360" y="716" font-size="13.5" text-anchor="middle">commit-msg 훅에 넘긴다</text>
+  <path d="M360 726V738 M360 760V776" stroke="#2E739A" fill="none" stroke-width="1.5" marker-end="url(#u)"/>
+  <text x="360" y="753" font-size="13" text-anchor="middle">메시지</text>
+  <rect x="226" y="776" width="268" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="360" y="800" font-size="16" font-weight="700" text-anchor="middle">nst commit-msg</text>
+  <text x="360" y="822" font-size="13.5" text-anchor="middle">AiCredit 꼴이 있으면</text>
+  <text x="360" y="842" font-size="13.5" text-anchor="middle">커밋을 멈춘다</text>
+</svg>
