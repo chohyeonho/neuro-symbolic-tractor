@@ -69,6 +69,8 @@ more lines than it allows. The build refuses an action written wrong:
 
 ## Build and test
 
+The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
+
 ```sh
 dotnet build nst.slnx -c Release
 dotnet test --project tests/Nst.Tests -c Release
