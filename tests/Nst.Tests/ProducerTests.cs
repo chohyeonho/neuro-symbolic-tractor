@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The Producer finds weights that solve what the current strategy misses.</summary>
 public class ProducerTests
 {
     [Fact]
