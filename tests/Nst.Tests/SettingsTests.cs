@@ -8,6 +8,11 @@ public class SettingsTests
 {
     const string Source = "Directory.Build.props";
 
+    /// <summary>Paths of the files git tracks or would add, relative to the root.</summary>
+    static IReadOnlyList<string> Files() =>
+        Proc.Run("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], Repo.Root).Out
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(f => File.Exists(Path.Combine(Repo.Root, f))).ToList();
+
     [Fact]
     public void A_setting_is_written_in_one_place()
     {
@@ -18,7 +23,7 @@ public class SettingsTests
             .SelectMany(s => ((string?)s.Attribute("Value") ?? s.Element("Value")?.Value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .ToList();
         var twice = new List<string>();
-        foreach (var file in Repo.Files().Where(f => f != Source))
+        foreach (var file in Files().Where(f => f != Source))
         {
             var text = File.ReadAllText(Path.Combine(Repo.Root, file));
             twice.AddRange(properties.Where(p => text.Contains($"<{p}>")).Select(p => $"{file} sets {p}"));
