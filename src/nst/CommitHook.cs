@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 namespace Nst;
@@ -22,13 +21,9 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
     [NstAction("commit-msg", "check the commit message file git hands its commit-msg hook for AI credit lines")]
     public static int Check(TextWriter output, string file, string machineFile = "")
     {
-        try
-        {
-            var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
-            if (new CommitHook(Settings.Machine(path), path).Reason(File.ReadAllText(file)) is not { } reason) return 0;
-            output.WriteLine(reason);
-        }
-        catch (Exception e) { output.WriteLine($"nst could not check the commit message ({e.GetType().Name}: {e.Message}), so it refuses the commit."); }
+        var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
+        if (new CommitHook(Settings.Machine(path), path).Reason(File.ReadAllText(file)) is not { } reason) return 0;
+        output.WriteLine(reason);
         return 1;
     }
 
@@ -64,11 +59,7 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
     /// <summary>The hooks folder git uses for the repository of folder, or null when folder is in none.</summary>
     static string? Hooks(string folder)
     {
-        using var git = Process.Start(new ProcessStartInfo("git", ["-C", folder, "rev-parse", "--git-path", "hooks"])
-            { RedirectStandardOutput = true, RedirectStandardError = true })!;
-        var output = git.StandardOutput.ReadToEnd().Trim();
-        git.StandardError.ReadToEnd();
-        git.WaitForExit();
-        return git.ExitCode == 0 && output.Length > 0 ? Path.GetFullPath(Path.Combine(folder, output)) : null;
+        var (code, output, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--git-path", "hooks"], null);
+        return code == 0 && output.Trim().Length > 0 ? Path.GetFullPath(Path.Combine(folder, output.Trim())) : null;
     }
 }
