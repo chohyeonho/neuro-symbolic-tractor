@@ -19,6 +19,9 @@ public sealed class Herdr(string exe, int timeoutMs)
     static string ExeName => OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
     static string PinnedExe => Path.Combine(Home, ExeName);
 
+    /// <summary>The SHA-256 of the exe as installed, kept beside it so that a damaged exe is found and installed again.</summary>
+    const string Stamp = "herdr.sha256";
+
     /// <summary>The release asset built for this machine; its pinned SHA-256 is the setting of the same name.</summary>
     static string Asset =>
         $"herdr-{(OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux")}-"
@@ -28,11 +31,11 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>The pinned Herdr, as the settings name it.</summary>
     public static Herdr Pinned() => new(PinnedExe, int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture));
 
-    /// <summary>Installs the pinned release for this machine, unless it is already there.</summary>
+    /// <summary>Installs the pinned release for this machine, unless the exe there still matches the SHA-256 stamped at install.</summary>
     [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
     public static int Install(TextWriter output)
     {
-        if (!File.Exists(PinnedExe))
+        if (!Intact(Home))
         {
             string? refusal;
             try
@@ -54,7 +57,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, or no herdr inside.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
-        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var sha = Sha(bytes);
         if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
         var partial = dir + ".partial";
         if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
@@ -71,10 +74,20 @@ public sealed class Herdr(string exe, int timeoutMs)
             Directory.Delete(partial, recursive: true);
             return $"refused {asset}: it holds no {ExeName} at its root";
         }
+        File.WriteAllText(Path.Combine(partial, Stamp), Sha(File.ReadAllBytes(Path.Combine(partial, ExeName))));
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         Directory.Move(partial, dir);
         return null;
     }
+
+    /// <summary>Whether dir holds the exe Place put there, byte for byte.</summary>
+    public static bool Intact(string dir)
+    {
+        var (exe, stamp) = (Path.Combine(dir, ExeName), Path.Combine(dir, Stamp));
+        return File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp).Trim() == Sha(File.ReadAllBytes(exe));
+    }
+
+    static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     /// <summary>A herdr session nst opened: its own server, with one workspace whose root pane is Pane.</summary>
     public sealed record Session(string Name, string Pane);
@@ -113,7 +126,17 @@ public sealed class Herdr(string exe, int timeoutMs)
         return new("/bin/sh", ["-c", "exec \"$0\" \"$@\" </dev/null >/dev/null 2>&1", exe, "--session", name, "server"]);
     }
 
+    /// <summary>The name of the shell running in the session's pane, lower case without .exe, such as powershell or bash.</summary>
+    public string PaneShell(Session session)
+    {
+        var info = Json(session.Name, "pane", "process-info", "--pane", session.Pane)["result"]!["process_info"]!;
+        var shell = info["foreground_processes"]!.AsArray().FirstOrDefault(p => p!["pid"]?.GetValue<long>() == info["shell_pid"]?.GetValue<long>())
+            ?? throw new InvalidOperationException($"herdr pane {session.Pane} reports no shell");
+        return Path.GetFileNameWithoutExtension(((string)shell["argv0"]!).Replace('\\', '/')).ToLowerInvariant();
+    }
+
     /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
+    /// <remarks>Herdr answers once the line is queued; that the program then started is not known from this call.</remarks>
     public void Run(Session session, string command) => Call(session.Name, "pane", "run", session.Pane, command);
 
     /// <summary>What the session's pane shows now, its recent rows unwrapped.</summary>

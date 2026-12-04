@@ -2,35 +2,48 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>Where a consumer works: a Herdr session the harness opens, with this machine's session program running in its pane.</summary>
+/// <summary>Where a consumer works: a Herdr session the harness opens, with this machine's session program sent to its pane.</summary>
 public sealed class ConsumerSession(Herdr herdr)
 {
-    /// <summary>Opens a Herdr session in cwd and starts program in its pane; the session stays open for the consumer.</summary>
-    public Herdr.Session Start(string program, string cwd)
+    /// <summary>Opens a Herdr session in cwd and sends program, one argument per element, to its pane; the session stays open.</summary>
+    /// <remarks>Returns once Herdr has queued the line; whether the program started shows in the pane, not here.</remarks>
+    public (Herdr.Session Session, string Line) Start(IReadOnlyList<string> program, string cwd)
     {
         var session = herdr.Open(cwd);
-        try { herdr.Run(session, program); }
-        catch { herdr.Close(session); throw; }
-        return session;
-    }
-
-    [NstAction("consumer", "open a Herdr session here with this machine's SessionProgram running in it, and print the session as JSON")]
-    public static int Launch(TextWriter output)
-    {
-        if (!Settings.Machine().TryGetValue("SessionProgram", out var program) || program.Count == 0)
-        {
-            output.WriteLine($"nst needs SessionProgram in this machine's file ({Settings.Value("MachineFile")}).");
-            return 1;
-        }
         try
         {
-            var session = new ConsumerSession(Herdr.Pinned()).Start(string.Join(' ', program), Environment.CurrentDirectory);
-            output.WriteLine(new JsonObject { ["session"] = session.Name, ["pane"] = session.Pane }.ToJsonString());
+            var line = Line(herdr.PaneShell(session), program);
+            herdr.Run(session, line);
+            return (session, line);
+        }
+        catch { herdr.Close(session); throw; }
+    }
+
+    /// <summary>The command line that runs program in shell with every argument kept whole.</summary>
+    static string Line(string shell, IReadOnlyList<string> program) => shell switch
+    {
+        "powershell" or "pwsh" => "& " + string.Join(' ', program.Select(a => "'" + a.Replace("'", "''") + "'")),
+        "cmd" => string.Join(' ', program.Select(a => "\"" + a.Replace("\"", "\"\"") + "\"")),
+        _ => string.Join(' ', program.Select(a => "'" + a.Replace("'", "'\\''") + "'")),
+    };
+
+    [NstAction("consumer", "open a Herdr session here, send this machine's SessionProgram to its pane, and print the session as JSON")]
+    public static int Launch(TextWriter output)
+    {
+        try
+        {
+            if (!Settings.Machine().TryGetValue("SessionProgram", out var program) || program.Count == 0)
+            {
+                output.WriteLine($"nst needs SessionProgram in this machine's file ({Settings.Value("MachineFile")}).");
+                return 1;
+            }
+            var (session, line) = new ConsumerSession(Herdr.Pinned()).Start(program, Environment.CurrentDirectory);
+            output.WriteLine(new JsonObject { ["session"] = session.Name, ["pane"] = session.Pane, ["sent"] = line }.ToJsonString());
             return 0;
         }
-        catch (InvalidOperationException e)
+        catch (Exception e)
         {
-            output.WriteLine(e.Message);
+            output.WriteLine($"nst consumer failed ({e.GetType().Name}): {e.Message}");
             return 1;
         }
     }
