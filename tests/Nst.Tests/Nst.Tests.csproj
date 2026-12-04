@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/nst/nst.csproj" />
+    <!-- Runs the generator on the sample actions here, and lets the tests drive it on code that must be refused. -->
+    <ProjectReference Include="../../src/Nst.Generators/Nst.Generators.csproj" OutputItemType="Analyzer" />
+  </ItemGroup>
+</Project>
