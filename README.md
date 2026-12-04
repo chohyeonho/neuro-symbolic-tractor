@@ -17,7 +17,7 @@ directly and judges every call by its exit code and JSON result, never by what a
 
 The version, the release address, the install folder and the SHA-256 of every release asset are pinned in
 `Directory.Build.props`, with the date the pin was read. Herdr's own installer follows a release channel, so nst installs
-the pin itself:
+the pin itself, and refuses a machine whose asset has no pinned SHA-256 (the pinned release publishes no Windows Arm64 build):
 
 ```sh
 dotnet run --project src/nst -c Release -- herdr-install
@@ -29,9 +29,11 @@ stamp is downloaded and replaced on the next install. `herdr-session` then opens
 pane shows, and closes it.
 
 A consumer works inside Herdr: `nst consumer` opens a Herdr session in the current folder, sends the program the machine
-file's `SessionProgram` list names to its pane, quoted for the pane's shell so that every element stays one argument, and
-prints the session, the pane and the line it sent as JSON. Herdr answers once the line is queued, so whether the program
-started shows in the pane. The session stays open for the consumer; attach to it with Herdr to watch it.
+file's `SessionProgram` list names to its pane, quoted for the pane's shell so that every element arrives unchanged, and
+prints the session, the pane and the line it sent as JSON. An element Windows PowerShell or cmd would drop or change
+(empty, holding a double quote, ending in a backslash, or a `%` in cmd) is refused. Herdr answers once the line is queued,
+so whether the program started shows in the pane. The session stays open for the consumer; attach to it with Herdr to
+watch it.
 
 ## The guard
 
@@ -48,16 +50,25 @@ otherwise:
 The machine file holds what only one machine knows, so this repository names none of it. A missing list refuses every
 call it would judge: every delete without `ProtectedRepos`, every commit without `AiCredit`.
 
-The guard reads the command text without running it, and refuses where it cannot tell what a shell would do:
+The guard fails closed: it reads only plain commands joined by `;`, `&&`, `||`, `|` or new lines, in the form bash and
+PowerShell read the same way, and refuses any call it does not fully read. Write a call as plain commands to get it judged.
 
-- It judges the command handed to another shell (`bash -c`, `powershell -Command`, `cmd /c`, `eval`) and the commands
-  inside `$(...)` and backticks, and refuses `-EncodedCommand`, which it cannot read.
-- It judges every word as written, with bash's backslash escapes and with PowerShell's backtick escapes, and refuses a
-  program or a delete target held in a variable.
+- Refused unread: control flow (`if`, `for`, `while`, `case`, `function`, `!` and the like), groups and subshells
+  (`( )`, `{ }`), substitutions (`$(...)`, backticks), here-docs and here-strings, typographic quotes, `$'...'`, a
+  backslash before a space, quote, separator or line end, aliases, a shell nst does not know, and a program that runs a
+  command from its arguments (`env`, `xargs`, `sudo` with options, `find -exec`, `Start-Process` and the like).
+- It judges the command handed to another shell (`bash -c`, `powershell -Command` or its first word, `cmd /c` read as cmd
+  reads it, `eval`, `Invoke-Expression`), and refuses `-EncodedCommand`, `-WorkingDirectory` and a shell that reads
+  standard input.
+- It judges every word as written and with bash's backslash escapes removed, and refuses a program or a delete target
+  held in a variable. A word after `--` is a delete target even when it starts with a dash.
 - A `cd` counts for the next command only when that command needs it to have worked (`&&`), and both folders count
-  otherwise, also after `( )`. After `cd -` the folder is unknown, so a delete of a relative path is refused.
-- It matches `AiCredit` against the commit message as git assembles it from `-m`, `--message` and `-F`, and refuses a
-  message reused from another commit or a file it cannot read. A script a shell runs from a file is not checked.
+  otherwise. After `cd -` the folder is unknown, so a delete of a relative path is refused.
+- It matches `AiCredit` against the commit message as git assembles it from `-m`, `--message`, `-F` read in the folder
+  `git -C` moves to, and `--trailer`. It refuses a message it cannot see: one from an editor (`-e`, or no `-m` or
+  `-F`), another commit (`-C`, `--amend` without `-m`, `--fixup`), a variable, or a file it cannot read.
+- Not checked: what git adds itself (a template or trailers set in git config, commit hooks), git aliases set in config,
+  and a script a shell runs from a file.
 - Any error while judging refuses the call and names the error.
 
 ## Adding an action
@@ -81,6 +92,7 @@ more lines than it allows. The build refuses an action written wrong:
 | NST002 | two actions with one name, or an action named `actions` or `--help` |
 | NST003 | an action that writes to `Console` instead of its `TextWriter`, around the cap |
 | NST004 | a build with no `NstMaxOutputLines` |
+| NST005 | an action name that is not lower-case letters and digits in words joined by single dashes |
 
 ## Build and test
 
