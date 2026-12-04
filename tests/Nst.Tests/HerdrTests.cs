@@ -22,4 +22,13 @@ public class HerdrTests
         Herdr.Close(session);
         Assert.False(Herdr.Running(session.Name));
     }
+
+    [Fact]
+    public void Starts_a_consumer_program_in_a_session_that_stays_open_for_it()
+    {
+        Assert.Equal(0, Herdr.Install(TextWriter.Null));
+        var session = ConsumerSession.Start("echo consumer", Path.GetTempPath());
+        try { Assert.True(Herdr.Running(session.Name)); }
+        finally { Herdr.Close(session); }
+    }
 }

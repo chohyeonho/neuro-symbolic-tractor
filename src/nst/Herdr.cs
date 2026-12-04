@@ -78,6 +78,9 @@ public static class Herdr
         return new(name, (string)created["result"]!["root_pane"]!["pane_id"]!);
     }
 
+    /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
+    public static void Run(Session session, string command) => Call(session.Name, "pane", "run", session.Pane, command);
+
     /// <summary>What the session's pane shows now, its recent rows unwrapped.</summary>
     public static string Read(Session session) => Call(session.Name, "pane", "read", session.Pane, "--source", "recent-unwrapped").Out;
 

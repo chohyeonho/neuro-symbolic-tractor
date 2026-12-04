@@ -27,6 +27,10 @@ It downloads this machine's asset of the pinned release, refuses it unless its S
 into the install folder under the version. `herdr-session` then opens a Herdr session with its own server, prints what its
 pane shows, and closes it.
 
+A consumer works inside Herdr: `nst consumer` opens a Herdr session in the current folder, starts the program the machine
+file's `SessionProgram` list names in its pane, and prints the session and pane as JSON. The session stays open for the
+consumer; attach to it with Herdr to watch it.
+
 ## The guard
 
 Agent sessions run in bypass mode, so every shell call they make passes `nst guard <command> [cwd]` first. It prints why
