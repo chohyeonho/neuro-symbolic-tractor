@@ -24,31 +24,41 @@ dotnet run --project src/nst -c Release -- herdr-install
 ```
 
 It downloads this machine's asset of the pinned release, refuses it unless its SHA-256 is the pinned one, and unpacks it
-into the install folder under the version. `herdr-session` then opens a Herdr session with its own server, prints what its
+into the install folder under the version, with the SHA-256 of the exe beside it. An exe that no longer matches that
+stamp is downloaded and replaced on the next install. `herdr-session` then opens a Herdr session with its own server, prints what its
 pane shows, and closes it.
 
-A consumer works inside Herdr: `nst consumer` opens a Herdr session in the current folder, starts the program the machine
-file's `SessionProgram` list names in its pane, and prints the session and pane as JSON. The session stays open for the
-consumer; attach to it with Herdr to watch it.
+A consumer works inside Herdr: `nst consumer` opens a Herdr session in the current folder, sends the program the machine
+file's `SessionProgram` list names to its pane, quoted for the pane's shell so that every element stays one argument, and
+prints the session, the pane and the line it sent as JSON. Herdr answers once the line is queued, so whether the program
+started shows in the pane. The session stays open for the consumer; attach to it with Herdr to watch it.
 
 ## The guard
 
-Agent sessions run in bypass mode, so every shell call they make passes `nst guard <command> [cwd]` first. It prints why
-and fails when the call would do one of these, and passes it with exit code 0 otherwise:
+`nst guard <command> [cwd]` judges a shell call before it runs. For now it is a command only: nothing in this repository
+makes a session call it yet. It prints why and fails when the call would do one of these, and passes it with exit code 0
+otherwise:
 
 - git that throws away work or rewrites shared history: `reset --hard`, `clean` (not a dry run), force pushes,
-  `checkout`/`switch`/`restore` that discard changes, `stash drop`/`clear`, `branch -D`;
+  `checkout` of anything but a new branch (`git switch` changes branch), `switch`/`restore` that discard changes,
+  `stash drop`/`clear`, `branch -D`;
 - deleting a path in the machine file's `ProtectedRepos` list, or any folder holding one;
 - a commit whose message matches a pattern in the machine file's `AiCredit` list.
 
 The machine file holds what only one machine knows, so this repository names none of it. A missing list refuses every
 call it would judge: every delete without `ProtectedRepos`, every commit without `AiCredit`.
 
-The guard reads the command text. It also judges the command handed to another shell (`bash -c`, `powershell -Command`,
-`cmd /c`, `eval`) and the commands inside `$(...)` and backticks, and refuses `-EncodedCommand`, which it cannot read.
-After `cd -` it no longer knows the folder, so it refuses a delete of a relative path. It matches `AiCredit` against the
-commit message only (`-m`, `--message`), so a commit message kept in a file (`git commit -F`) or a script a shell runs
-from a file is not checked. Any error while judging refuses the call and names the error.
+The guard reads the command text without running it, and refuses where it cannot tell what a shell would do:
+
+- It judges the command handed to another shell (`bash -c`, `powershell -Command`, `cmd /c`, `eval`) and the commands
+  inside `$(...)` and backticks, and refuses `-EncodedCommand`, which it cannot read.
+- It judges every word as written, with bash's backslash escapes and with PowerShell's backtick escapes, and refuses a
+  program or a delete target held in a variable.
+- A `cd` counts for the next command only when that command needs it to have worked (`&&`), and both folders count
+  otherwise, also after `( )`. After `cd -` the folder is unknown, so a delete of a relative path is refused.
+- It matches `AiCredit` against the commit message as git assembles it from `-m`, `--message` and `-F`, and refuses a
+  message reused from another commit or a file it cannot read. A script a shell runs from a file is not checked.
+- Any error while judging refuses the call and names the error.
 
 ## Adding an action
 
