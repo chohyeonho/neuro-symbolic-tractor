@@ -46,8 +46,7 @@ public sealed class Herdr(string exe, int timeoutMs)
             output.WriteLine($"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture}), so nst does not install it.");
             return 1;
         }
-        using var http = new HttpClient();
-        var refusal = Repair(Home, asset, pinned, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}").GetAwaiter().GetResult());
+        var refusal = Repair(Home, asset, pinned, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}"));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(PinnedExe);
         return 0;
@@ -61,8 +60,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, or no herdr inside.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
-        var sha = Sha(bytes);
-        if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        if (Pin.Refusal(bytes, asset, pinned) is { } refusal) return refusal;
         var partial = dir + ".partial";
         if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
         Directory.CreateDirectory(partial);

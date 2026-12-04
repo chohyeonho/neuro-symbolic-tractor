@@ -6,5 +6,28 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Nst.Generators/Nst.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
+    <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
+
+  <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs calls, and copied next to nst and to every project that references it. -->
+  <PropertyGroup>
+    <NstScoreSource>$(MSBuildProjectDirectory)/../native/score.cu</NstScoreSource>
+    <NstScoreLib Condition="$([MSBuild]::IsOSPlatform('Windows'))">nst_score.dll</NstScoreLib>
+    <NstScoreLib Condition="!$([MSBuild]::IsOSPlatform('Windows'))">libnst_score.so</NstScoreLib>
+    <NstScoreOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)$(NstScoreLib)</NstScoreOut>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(NstScoreOut)" Link="$(NstScoreLib)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <Target Name="NstCuda" BeforeTargets="AssignTargetPaths" Inputs="$(NstScoreSource)" Outputs="$(NstScoreOut)">
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))" Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -latest -prerelease -property installationPath"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NstVisualStudio" />
+    </Exec>
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="call &quot;$(NstVisualStudio)\VC\Auxiliary\Build\vcvars64.bat&quot; -vcvars_ver=$(NstMsvcToolset) &gt;nul &amp;&amp; nvcc -shared -O2 -Xcompiler /wd4819 -o &quot;$(NstScoreOut)&quot; &quot;$(NstScoreSource)&quot;" />
+    <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="nvcc -shared -O2 -Xcompiler -fPIC -o &quot;$(NstScoreOut)&quot; &quot;$(NstScoreSource)&quot;" />
+  </Target>
 </Project>

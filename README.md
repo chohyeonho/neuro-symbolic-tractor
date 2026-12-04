@@ -79,6 +79,39 @@ more lines than it allows. The build refuses an action written wrong:
 | NST004 | a build with no `NstMaxOutputLines` |
 | NST005 | an action name that is not lower-case letters and digits in words joined by single dashes |
 
+## GPU
+
+Work that runs in parallel runs on the GPU from the first skeleton on. `src/native/score.cu` is a CUDA kernel that scores
+every row of features under every strategy at once; `Gpu.Score` reaches it through one P/Invoke call, and a failed CUDA
+call fails the score with its CUDA error code. The build compiles the kernel with `nvcc` and copies the library next to
+`nst`, so building needs the CUDA 12.6 toolkit and, on Windows, the Visual Studio MSVC toolset named in
+`Directory.Build.props` (nvcc of CUDA 12.6 accepts the toolsets of Visual Studio 2017 to 2022 only).
+
+Semantic search runs a small embedding model (multilingual-e5-small) on ONNX Runtime, on the GPU through DirectML when
+it opens and on the CPU otherwise. An embedding model turns text into a vector and generates nothing, so nst still runs
+no local generative model. The model and its tokenizer are pinned like Herdr, to a revision and a SHA-256 each:
+
+```sh
+dotnet run --project src/nst -c Release -- model-install
+```
+
+## Retrieval
+
+The Consumer retrieves the knowledge a problem needs: keyword and relation features on the CPU, semantic cosines and the
+score of every strategy on the GPU. A strategy is three weights (semantic, keyword, relation); the store keeps the one
+every run starts from, with a record of every verified change.
+
+Knowledge is written in Markdown, in `knowledge/knowledge.md`: under `# Knowledge`, one `## id` heading per piece with
+its `Keywords:` and `Related:` lines and its text; under `# Problems`, one `- problem -> id, id` line per problem with the
+ids that solve it. A run reads the baked JSON, never the Markdown, and `BakedTests` fails when the two drift apart:
+
+```sh
+dotnet run --project src/nst -c Release -- bake knowledge/knowledge.md knowledge/baked.json
+dotnet run --project src/nst -c Release -- retrieve knowledge/baked.json "what language should a warning be in"
+```
+
+`retrieve` prints the ids of what it retrieved for the problem, under the stored strategy.
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
