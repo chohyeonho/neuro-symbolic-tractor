@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 
 namespace Nst;
@@ -17,28 +16,23 @@ public sealed class Verifier(Consumer consumer, Jev judge, string leanDir, doubl
     {
         try
         {
-            var lean = new ProcessStartInfo("lean", [Path.Combine(dir, "Article0.lean")]) { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true };
-            using var p = Process.Start(lean)!;
-            var output = p.StandardOutput.ReadToEndAsync();
-            var errors = p.StandardError.ReadToEnd();
-            p.WaitForExit();
-            var text = output.Result + errors;
-            return p.ExitCode == 0 && !text.Contains("sorry") ? null : $"Lean did not check Article 0 (exit {p.ExitCode}): {text.Trim()}";
+            var (code, output, errors) = Proc.Run("lean", [Path.Combine(dir, "Article0.lean")], dir);
+            var text = output + errors;
+            return code == 0 && !text.Contains("sorry") ? null : $"Lean did not check Article 0 (exit {code}): {text.Trim()}";
         }
-        catch (Exception e) { return $"could not run Lean: {e.Message}"; }
+        catch (InvalidOperationException e) { return $"could not run Lean: {e.Message}"; }
     }
 
     /// <summary>Judges candidate against current on every problem and returns the verdict with its evidence.</summary>
-    public (bool Approved, JsonObject Evidence) Verify(IReadOnlyList<Problem> problems, IReadOnlyList<Knowledge> knowledge, Strategy current, Strategy candidate)
+    public (bool Approved, JsonObject Evidence) Verify(IReadOnlyList<Problem> problems, Strategy current, Strategy candidate)
     {
         var proof = Proved(leanDir);
         var retrieved = consumer.Retrieve(consumer.Features(problems), [current, candidate]);
-        bool[] Solved(string[][] ids) => [.. ids.Select((r, p) => problems[p].Relevant.All(r.Contains))];
-        bool[] before = Solved(retrieved[0]), after = Solved(retrieved[1]);
-        var text = knowledge.ToDictionary(k => k.Id, k => k.Text);
+        var solved = Consumer.Solved(problems, retrieved);
+        bool[] before = solved[0], after = solved[1];
         var gained = Enumerable.Range(0, problems.Count).Where(p => after[p] && !before[p]).ToList();
         var (fit, jevError) = gained.Count == 0 ? ([], null)
-            : judge.Fits([.. gained.Select(p => (problems[p].Text, retrieved[1][p].Select(id => text[id]).ToArray()))]);
+            : judge.Fits([.. gained.Select(p => (problems[p].Text, retrieved[1][p].Select(consumer.Text).ToArray()))]);
         var fits = fit is not null && fit.All(f => f >= fitFloor);
         var evidence = new JsonObject
         {

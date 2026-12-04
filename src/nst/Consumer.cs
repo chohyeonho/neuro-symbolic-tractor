@@ -73,6 +73,12 @@ public sealed class Consumer(IReadOnlyList<Knowledge> knowledge, Embedder embedd
     }
 
     /// <summary>Whether each strategy solves each problem: every relevant id is among what it retrieved.</summary>
-    public bool[][] Solved(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
-        [.. Retrieve(Features(problems), strategies).Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
+    public bool[][] Solved(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) => Solved(problems, Retrieve(Features(problems), strategies));
+
+    /// <summary>Whether each retrieval solves each problem: retrieved[s][p] holds every relevant id of problem p.</summary>
+    public static bool[][] Solved(IReadOnlyList<Problem> problems, string[][][] retrieved) =>
+        [.. retrieved.Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
+
+    /// <summary>The text of the knowledge with this id.</summary>
+    public string Text(string id) => knowledge.First(k => k.Id == id).Text;
 }
