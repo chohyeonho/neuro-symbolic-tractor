@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The loop keeps the current strategy unless verification approves a change.</summary>
 public class LoopTests
 {
     [Fact]
