@@ -7,7 +7,8 @@ namespace Nst;
 /// <remarks>The criteria live here and in lean/Article0.lean; a candidate is only weights, so it cannot carry criteria of its own.</remarks>
 public sealed class Verifier(Consumer consumer, Jev judge, string leanDir, double fitFloor)
 {
-    /// <summary>Article 0's approval rule, as `verify .weights` in lean/Article0.lean: no regression, strictly more solved, and a fit.</summary>
+    /// <summary>Article 0's approval rule for a weights change: no regression, strictly more solved, and a fit.</summary>
+    /// <remarks>Lean proves its properties for `verify` in lean/Article0.lean, not for this code; VerifierTests runs this on the cases Lean checks there.</remarks>
     public static bool Approve(bool[] before, bool[] after, bool fits) =>
         before.Length == after.Length && before.Zip(after).All(x => !x.First || x.Second) && after.Count(x => x) > before.Count(x => x) && fits;
 

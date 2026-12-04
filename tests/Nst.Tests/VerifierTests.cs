@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Nst.Tests;
@@ -5,13 +6,16 @@ namespace Nst.Tests;
 /// <summary>The Verifier approves only what Article 0 allows, checks the Lean proof, and fails closed without the semantic judge.</summary>
 public class VerifierTests
 {
-    [Theory]
-    [InlineData(new[] { true, false }, new[] { true, true }, true, true)]
-    [InlineData(new[] { true, false }, new[] { false, true }, true, false)]
-    [InlineData(new[] { true, false }, new[] { true, false }, true, false)]
-    [InlineData(new[] { true, false }, new[] { true, true }, false, false)]
-    public void Approves_only_no_regression_strictly_more_solved_and_a_semantic_fit(bool[] before, bool[] after, bool fits, bool approved) =>
-        Assert.Equal(approved, Verifier.Approve(before, after, fits));
+    [Fact]
+    public void Approves_exactly_the_cases_lean_checks_for_article_0()
+    {
+        var cases = Regex.Matches(File.ReadAllText(Path.Combine(Repo.Root, "lean", "Article0.lean")),
+            @"^example : verify \.weights \[(.*)\] \[(.*)\] (true|false) = (true|false) := by decide$", RegexOptions.Multiline);
+        Assert.NotEmpty(cases);
+        static bool[] Flags(string list) => [.. list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(bool.Parse)];
+        Assert.All(cases, c => Assert.Equal(bool.Parse(c.Groups[4].Value),
+            Verifier.Approve(Flags(c.Groups[1].Value), Flags(c.Groups[2].Value), bool.Parse(c.Groups[3].Value))));
+    }
 
     [Fact]
     public void Approves_nothing_while_lean_does_not_check_article_0()
