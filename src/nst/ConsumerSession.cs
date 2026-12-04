@@ -19,13 +19,30 @@ public sealed class ConsumerSession(Herdr herdr)
         catch { herdr.Close(session); throw; }
     }
 
-    /// <summary>The command line that runs program in shell with every argument kept whole.</summary>
-    static string Line(string shell, IReadOnlyList<string> program) => shell switch
+    /// <summary>The command line that runs program in shell with every argument arriving unchanged.</summary>
+    /// <remarks>Windows PowerShell drops an empty argument and changes one holding a double quote or ending in a backslash
+    /// when it passes it to a program, and cmd expands % and reads quotes its own way, so those are refused.</remarks>
+    public static string Line(string shell, IReadOnlyList<string> program)
     {
-        "powershell" or "pwsh" => "& " + string.Join(' ', program.Select(a => "'" + a.Replace("'", "''") + "'")),
-        "cmd" => string.Join(' ', program.Select(a => "\"" + a.Replace("\"", "\"\"") + "\"")),
-        _ => string.Join(' ', program.Select(a => "'" + a.Replace("'", "'\\''") + "'")),
-    };
+        for (var i = 0; i < program.Count; i++)
+        {
+            var a = program[i];
+            var changed = shell switch
+            {
+                "powershell" or "pwsh" => a.Length == 0 || a.Contains('"') || a.EndsWith('\\'),
+                "cmd" => a.Contains('"') || a.Contains('%') || a.EndsWith('\\'),
+                _ => false,
+            };
+            if (changed)
+                throw new InvalidOperationException($"{shell} would not pass SessionProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash or, in cmd, a %.");
+        }
+        return shell switch
+        {
+            "powershell" or "pwsh" => "& " + string.Join(' ', program.Select(a => "'" + a.Replace("'", "''") + "'")),
+            "cmd" => string.Join(' ', program.Select(a => "\"" + a + "\"")),
+            _ => string.Join(' ', program.Select(a => "'" + a.Replace("'", "'\\''") + "'")),
+        };
+    }
 
     [NstAction("consumer", "open a Herdr session here, send this machine's SessionProgram to its pane, and print the session as JSON")]
     public static int Launch(TextWriter output)

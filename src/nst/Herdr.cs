@@ -35,24 +35,29 @@ public sealed class Herdr(string exe, int timeoutMs)
     [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
     public static int Install(TextWriter output)
     {
-        if (!Intact(Home))
+        if (Settings.Find(Asset) is not { } pinned)
         {
-            string? refusal;
-            try
-            {
-                using var http = new HttpClient();
-                var bytes = http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{Asset}").GetAwaiter().GetResult();
-                refusal = Place(bytes, Asset, Settings.Value(Asset), Home);
-            }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                refusal = $"could not install {Asset}: {e.GetType().Name}: {e.Message}";
-            }
-            if (refusal is not null) { output.WriteLine(refusal); return 1; }
+            output.WriteLine($"Herdr v{Version} has no pinned build for this machine ({Asset}), so nst does not install it.");
+            return 1;
         }
+        string? refusal;
+        try
+        {
+            using var http = new HttpClient();
+            refusal = Repair(Home, Asset, pinned, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{Asset}").GetAwaiter().GetResult());
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            refusal = $"could not install {Asset}: {e.GetType().Name}: {e.Message}";
+        }
+        if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(PinnedExe);
         return 0;
     }
+
+    /// <summary>Leaves an intact install in dir alone; otherwise downloads the asset and places it, or returns why it refused.</summary>
+    public static string? Repair(string dir, string asset, string pinned, Func<byte[]> download) =>
+        Intact(dir) ? null : Place(download(), asset, pinned, dir);
 
     /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, or no herdr inside.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)

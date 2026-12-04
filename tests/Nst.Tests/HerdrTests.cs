@@ -40,11 +40,12 @@ public class HerdrTests
         var exe = OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
         var asset = OperatingSystem.IsWindows() ? "herdr-windows-x86_64.zip" : "herdr-linux-x86_64";
         var bytes = OperatingSystem.IsWindows() ? Zip(exe, "pinned") : "pinned"u8.ToArray();
-        var dir = Temp();
-        Assert.Null(Herdr.Place(bytes, asset, Convert.ToHexStringLower(SHA256.HashData(bytes)), dir));
-        Assert.True(Herdr.Intact(dir));
+        var (dir, pinned) = (Temp(), Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        Assert.Null(Herdr.Repair(dir, asset, pinned, () => bytes));
+        Assert.Null(Herdr.Repair(dir, asset, pinned, () => throw new InvalidOperationException("an intact install is downloaded again")));
         File.WriteAllText(Path.Combine(dir, exe), "");
-        Assert.False(Herdr.Intact(dir));
+        Assert.Null(Herdr.Repair(dir, asset, pinned, () => bytes));
+        Assert.Equal("pinned", File.ReadAllText(Path.Combine(dir, exe)));
     }
 
     [Fact]
@@ -69,18 +70,26 @@ public class HerdrTests
         Assert.False(herdr.Running(session.Name));
     }
 
+    [Theory]
+    [InlineData("powershell", "")]
+    [InlineData("powershell", "say \"hi\"")]
+    [InlineData("pwsh", "C:\\a b\\")]
+    [InlineData("cmd", "%PATH%")]
+    public void Refuses_a_consumer_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument) =>
+        Assert.Throws<InvalidOperationException>(() => ConsumerSession.Line(shell, ["git", argument]));
+
     [Fact]
     public void Starts_a_consumer_program_in_its_pane_with_every_argument_whole()
     {
         Assert.Equal(0, Herdr.Install(TextWriter.Null));
         var herdr = Herdr.Pinned();
-        // git prints "git version" only when it ran with --version as one argument; the typed line never holds those words.
-        var (session, _) = new ConsumerSession(herdr).Start(["git", "--version"], Path.GetTempPath());
+        // git prints "nst.probe a b" only when "nst.probe=a b" arrived as one argument; the typed line never holds those words.
+        var (session, _) = new ConsumerSession(herdr).Start(["git", "-c", "nst.probe=a b", "config", "--get-regexp", "nst.probe"], Path.GetTempPath());
         try
         {
             var until = Environment.TickCount64 + int.Parse(Settings.Value("HerdrTimeoutMs"));
-            while (!herdr.Read(session).Contains("git version") && Environment.TickCount64 < until) Thread.Sleep(200);
-            Assert.Contains("git version", herdr.Read(session));
+            while (!herdr.Read(session).Contains("nst.probe a b") && Environment.TickCount64 < until) Thread.Sleep(200);
+            Assert.Contains("nst.probe a b", herdr.Read(session));
             Assert.True(herdr.Running(session.Name));
         }
         finally { herdr.Close(session); }
