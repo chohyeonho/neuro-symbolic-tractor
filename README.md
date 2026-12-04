@@ -117,16 +117,20 @@ dotnet run --project src/nst -c Release -- retrieve knowledge/baked.json "what l
 
 ## The self-improvement loop
 
-`nst improve <baked.json>` runs the loop once on baked knowledge (`{"knowledge": [{id, text, keywords, related}],
-"problems": [{text, relevant}]}`):
+`nst improve knowledge/baked.json` runs the loop once on the baked knowledge. Its problems come in two sets: the
+Producer improves on `# Problems`, and the Verifier measures a change on `# Held-out problems`, which the Producer never
+sees, so a change is approved for solving problems it was not tuned on:
 
 1. the Consumer retrieves knowledge for every problem under the stored strategy (keywords and relations on the CPU,
    semantic cosines and scores on the GPU) and counts what it solves;
-2. the Producer scores every weight split on a grid in one GPU pass and proposes the ones that solve more;
-3. the Verifier judges the best few on its own (below), and the store records every verdict;
+2. the Producer scores every weight split on a grid (`ProducerGridStep`) in one GPU pass and proposes the ones that
+   solve more problems;
+3. the Verifier judges the best few (`CandidatesVerified`) on the held-out problems on its own (below), and the store
+   records every verdict;
 4. an approved strategy becomes the one every later run starts from.
 
-`nst solve <baked.json> <problem>` prints what the stored strategy retrieves for one problem.
+`nst retrieve` then retrieves under the approved strategy. `LoopTests` runs the loop on the baked knowledge to an
+approval, with a stand-in judge that agrees, so that Lean and the held-out regression gate decide.
 
 ## Verification and Article 0
 
@@ -142,7 +146,7 @@ its own, apart from the Producer:
   is pinned in `lean/lean-toolchain` (Lean v4.36.0, released 2026-11-16, the latest stable on 2026-12-04; install
   [elan](https://github.com/leanprover/elan)). The Verifier checks the proofs before every verdict and approves nothing
   while they fail or hold a `sorry`.
-- C#: the regression gate runs the current strategy and the candidate on every known problem; a candidate that loses one
+- C#: the regression gate runs the current strategy and the candidate on every held-out problem; a candidate that loses one
   solved problem, or solves no more, is refused.
 - Jev: a web API that judges whether the knowledge the candidate newly retrieves fits each problem it newly solves. Its key
   comes from `JEV_API_KEY` or `~/.config/typesafe/api_key`; without a key or an answer, nothing is approved.
