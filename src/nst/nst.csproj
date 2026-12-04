@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>nst</AssemblyName>
+    <RootNamespace>Nst</RootNamespace>
+  </PropertyGroup>
+</Project>
