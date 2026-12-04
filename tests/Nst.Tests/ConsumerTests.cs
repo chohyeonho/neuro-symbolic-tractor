@@ -13,7 +13,7 @@ public class ConsumerTests
     {
         Assert.Equal(0, Embedder.Install(TextWriter.Null));
         using var embedder = new Embedder();
-        var (knowledge, problems) = Baked;
+        var (knowledge, problems, _) = Baked;
         var solved = new Consumer(knowledge, embedder).Solved(problems, [new(0, 1, 0), new(0.6f, 0.3f, 0.1f)]);
         Assert.Equal([[true, false, false, false], [true, true, true, true]], solved);
     }
