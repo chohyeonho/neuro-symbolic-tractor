@@ -8,6 +8,7 @@ namespace Nst.Tests;
 public class SettingsTests
 {
     const string Source = "Directory.Build.props";
+    static readonly string[] Numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
     /// <summary>Paths of the files git tracks or would add, relative to the root.</summary>
     static IReadOnlyList<string> Files() =>
@@ -48,7 +49,9 @@ public class SettingsTests
     /// <summary>The words of a setting's name, such as Herdr and Timeout for HerdrTimeoutMs.</summary>
     static IEnumerable<string> Words(string name) => Regex.Matches(name, "[A-Z][a-z]+|[a-z]+").Select(m => m.Value).Where(w => w.Length >= 3);
 
-    /// <summary>Whether line holds the values as a value of their own, in order, not as part of a longer word or number.</summary>
+    /// <summary>Whether line holds the values as a value of their own, in order, not as part of a longer word or number; a single
+    /// count from two up also as its word.</summary>
     static bool Restates(string line, string[] values) =>
-        Regex.IsMatch(line, @"(?<![\w.])" + string.Join(@"\s*[;,]\s*", values.Select(Regex.Escape)) + @"(?![\w]|\.\d)");
+        Regex.IsMatch(line, @"(?<![\w.])" + string.Join(@"\s*[;,]\s*", values.Select(Regex.Escape)) + @"(?![\w]|\.\d)")
+        || values is [var one] && int.TryParse(one, out var n) && n >= 2 && n < Numbers.Length && Regex.IsMatch(line, $@"\b{Numbers[n]}\b", RegexOptions.IgnoreCase);
 }
