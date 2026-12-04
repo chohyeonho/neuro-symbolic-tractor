@@ -87,8 +87,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// or an install in use. The asset is unpacked beside dir and swapped in whole, so dir is never left half replaced.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
-        var sha = Sha(bytes);
-        if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        if (Pin.Refusal(bytes, asset, pinned) is { } refusal) return refusal;
         var partial = $"{dir}.partial-{Guid.NewGuid():N}"; // one per run, so two installs never share it
         try
         {
