@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
@@ -9,12 +10,14 @@ using System.Text.Json.Nodes;
 namespace Nst;
 
 /// <summary>Herdr, the terminal layer nst drives through its CLI, at exe.</summary>
-/// <remarks>A call succeeds only by herdr's exit code and its JSON result, never by what a terminal printed.</remarks>
+/// <remarks>A call succeeds only by herdr's exit code and its JSON result, never by what a terminal printed.
+/// Every failure, including a missing exe, surfaces as an InvalidOperationException with the reason.</remarks>
 public sealed class Herdr(string exe, int timeoutMs)
 {
     static string Version => Settings.Value("HerdrVersion");
     static string Home => Path.Combine(Settings.Full(Settings.Value("HerdrHome")), Version);
-    static string PinnedExe => Path.Combine(Home, OperatingSystem.IsWindows() ? "herdr.exe" : "herdr");
+    static string ExeName => OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
+    static string PinnedExe => Path.Combine(Home, ExeName);
 
     /// <summary>The release asset built for this machine; its pinned SHA-256 is the setting of the same name.</summary>
     static string Asset =>
@@ -31,15 +34,24 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         if (!File.Exists(PinnedExe))
         {
-            using var http = new HttpClient();
-            var bytes = http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{Asset}").GetAwaiter().GetResult();
-            if (Place(bytes, Asset, Settings.Value(Asset), Home) is { } refusal) { output.WriteLine(refusal); return 1; }
+            string? refusal;
+            try
+            {
+                using var http = new HttpClient();
+                var bytes = http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{Asset}").GetAwaiter().GetResult();
+                refusal = Place(bytes, Asset, Settings.Value(Asset), Home);
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                refusal = $"could not install {Asset}: {e.GetType().Name}: {e.Message}";
+            }
+            if (refusal is not null) { output.WriteLine(refusal); return 1; }
         }
         output.WriteLine(PinnedExe);
         return 0;
     }
 
-    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned.</summary>
+    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, or no herdr inside.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -54,6 +66,12 @@ public sealed class Herdr(string exe, int timeoutMs)
             File.WriteAllBytes(file, bytes);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+        if (!File.Exists(Path.Combine(partial, ExeName)))
+        {
+            Directory.Delete(partial, recursive: true);
+            return $"refused {asset}: it holds no {ExeName} at its root";
+        }
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         Directory.Move(partial, dir);
         return null;
     }
@@ -61,23 +79,38 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>A herdr session nst opened: its own server, with one workspace whose root pane is Pane.</summary>
     public sealed record Session(string Name, string Pane);
 
-    /// <summary>Starts a server for a fresh session and opens one workspace in cwd.</summary>
+    /// <summary>Starts a server for a fresh session and opens one workspace in cwd; on any failure the server is stopped.</summary>
     public Session Open(string cwd)
     {
         var name = "nst-" + Guid.NewGuid().ToString("N")[..12];
-        // The server outlives this call, so it must not hold this process's output handles open.
-        var server = new ProcessStartInfo(exe, ["--session", name, "server"]) { CreateNoWindow = true };
-        if (OperatingSystem.IsWindows()) { server.UseShellExecute = true; server.WindowStyle = ProcessWindowStyle.Hidden; }
-        else { server.RedirectStandardOutput = server.RedirectStandardError = server.RedirectStandardInput = true; }
-        Process.Start(server)!.Dispose();
-        var until = Environment.TickCount64 + timeoutMs;
-        while (!Running(name))
+        using var server = Start(Server(name));
+        try
         {
-            if (Environment.TickCount64 > until) throw new InvalidOperationException($"herdr session {name} did not start");
-            Thread.Sleep(100);
+            var until = Environment.TickCount64 + timeoutMs;
+            while (!Running(name))
+            {
+                if (Environment.TickCount64 > until) throw new InvalidOperationException($"herdr session {name} did not start");
+                Thread.Sleep(100);
+            }
+            var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
+            return new(name, (string)created["result"]!["root_pane"]!["pane_id"]!);
         }
-        var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
-        return new(name, (string)created["result"]!["root_pane"]!["pane_id"]!);
+        catch
+        {
+            try { Close(new(name, "")); } catch (InvalidOperationException) { }
+            if (!server.HasExited) server.Kill(entireProcessTree: true);
+            throw;
+        }
+    }
+
+    /// <summary>How to start the session's server so that it outlives this call without holding this process's output open.</summary>
+    ProcessStartInfo Server(string name)
+    {
+        // On Windows a hidden shell-executed process gets no handles of ours. Elsewhere sh points the server's standard
+        // streams at /dev/null and then becomes the server, so nothing writes into a pipe nobody reads.
+        if (OperatingSystem.IsWindows())
+            return new(exe, ["--session", name, "server"]) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true };
+        return new("/bin/sh", ["-c", "exec \"$0\" \"$@\" </dev/null >/dev/null 2>&1", exe, "--session", name, "server"]);
     }
 
     /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
@@ -130,11 +163,17 @@ public sealed class Herdr(string exe, int timeoutMs)
 
     (string Out, string Err) Call(string session, params string[] args)
     {
-        var call = new ProcessStartInfo(exe, ["--session", session, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true };
-        using var p = Process.Start(call)!;
+        using var p = Start(new ProcessStartInfo(exe, ["--session", session, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true });
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();
         if (!p.WaitForExit(timeoutMs)) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"herdr {string.Join(' ', args)}: timed out"); }
         return p.ExitCode == 0 ? (o.Result, e.Result) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {p.ExitCode} {e.Result}{o.Result}".Trim());
+    }
+
+    /// <summary>Starts a process, naming a missing or unrunnable herdr as the reason.</summary>
+    Process Start(ProcessStartInfo start)
+    {
+        try { return Process.Start(start) ?? throw new InvalidOperationException($"herdr at {exe} did not start"); }
+        catch (Win32Exception e) { throw new InvalidOperationException($"cannot run herdr at {exe} ({e.Message}); run nst herdr-install", e); }
     }
 }
