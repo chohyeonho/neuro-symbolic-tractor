@@ -9,12 +9,24 @@ public class GuardTests
     static readonly string Repo = Path.Combine(Cwd, "nst-fake-parent", "repo").Replace('\\', '/');
     static readonly Dictionary<string, IReadOnlyList<string>> Machine = new()
     {
-        ["ProtectedRepos"] = [Repo, "~/nst-fake-home-repo"],
+        ["ProtectedRepos"] = [Repo, "~/nst-fake-home-repo", Path.Combine(Cwd, "-nst-fake-dash")],
         ["AiCredit"] = [@"Co-Authored-By:[^\n]*ExampleBot", @"Made by \[ExampleBot\]", @"Generated with\s+ExampleBot"],
     };
 
     /// <summary>A commit message file that carries a credit line, for git commit -F.</summary>
-    static readonly string Message = Write(Path.Combine(Cwd, "nst-fake-message.txt"), "fix\n\nCo-Authored-By: ExampleBot <bot@example.com>\n");
+    static readonly string Message = Write(Path.Combine(Cwd, "nst-fake-message.txt"), Credit);
+
+    const string Credit = "fix\n\nCo-Authored-By: ExampleBot <bot@example.com>\n";
+
+    /// <summary>A message file name that is clean here and carries a credit line in nst-fake-other, where git -C moves.</summary>
+    static readonly string Moved = Twins("nst-fake-moved.txt");
+
+    static string Twins(string name)
+    {
+        Write(Path.Combine(Cwd, name), "fix\n");
+        Write(Path.Combine(Directory.CreateDirectory(Path.Combine(Cwd, "nst-fake-other")).FullName, name), Credit);
+        return name;
+    }
 
     static string Write(string path, string text)
     {
@@ -27,6 +39,7 @@ public class GuardTests
         .Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/'))
         .Replace("{name}", Path.GetFileName(Repo))
         .Replace("{message}", Message)
+        .Replace("{moved}", Moved)
         // A Git Bash path to the repository: /c/... for C:/... on Windows; elsewhere the path is already one.
         .Replace("{bash}", OperatingSystem.IsWindows() ? "/" + char.ToLowerInvariant(Repo[0]) + Repo[2..] : Repo);
 
@@ -73,6 +86,19 @@ public class GuardTests
     [InlineData("r`m -rf {repo}")]
     [InlineData("$X -rf {repo}")]
     [InlineData("rm -rf $REPO")]
+    [InlineData("if true; then git reset --hard; fi")]
+    [InlineData("git reset \\\n--hard")]
+    [InlineData("bash <<EOF\ngit reset --hard\nEOF")]
+    [InlineData("echo \"git reset --hard\" | bash")]
+    [InlineData("powershell \"git reset --hard\"")]
+    [InlineData("fish -c \"git reset --hard\"")]
+    [InlineData("env git reset --hard")]
+    [InlineData("sudo -u x git reset --hard")]
+    [InlineData("git -C nst-fake-other commit -F {moved}")]
+    [InlineData("git commit -m fix --trailer \"Co-Authored-By=ExampleBot <bot@example.com>\"")]
+    [InlineData("git commit -m \"$MSG\"")]
+    [InlineData("git commit --amend --no-edit")]
+    [InlineData("rm -rf -- -nst-fake-dash")]
     public void Refuses(string command) => Assert.NotNull(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
 
     [Theory]

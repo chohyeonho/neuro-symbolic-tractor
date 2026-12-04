@@ -2,104 +2,119 @@ using System.Text;
 
 namespace Nst;
 
-/// <summary>Splits a shell command into simple commands, each a list of words with quotes removed.</summary>
-/// <remarks>Reads bash and PowerShell alike. Text inside a heredoc becomes commands too, which only makes the guard stricter.</remarks>
+/// <summary>Reads a shell command as a list of plain commands, each a list of words with quotes removed.</summary>
+/// <remarks>It reads only the shell form that bash and PowerShell read the same way. Anything else, such as control flow,
+/// groups, substitutions, here-docs or an escape whose meaning differs between shells, it does not read and names instead.</remarks>
 public static class Shell
 {
-    /// <summary>A simple command: its words, the separator before it (empty, ;, newline, &amp;, |, &amp;&amp; or ||), and how many ( ) it sits in.</summary>
-    public sealed record Command(List<string> Words, string Before, int Depth);
+    /// <summary>A plain command: its words and the separator before it (empty, ;, newline, &amp;, |, &amp;&amp; or ||).</summary>
+    public sealed record Command(List<string> Words, string Before);
 
-    public static List<Command> Commands(string command)
+    /// <summary>Words that start control flow or change how the next words run, in bash or PowerShell.</summary>
+    static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "if", "then", "else", "elif", "fi", "for", "foreach", "while", "until", "do", "done", "case", "esac", "select",
+        "function", "filter", "workflow", "switch", "trap", "try", "catch", "finally", "time", "coproc", "!",
+        "alias", "set-alias", "new-alias", "sal", "nal",
+    };
+
+    /// <summary>The plain commands in command, or why it is not one nst reads; cmd is true for text cmd.exe will read.</summary>
+    public static (List<Command> Commands, string? Unread) Read(string command, bool cmd = false)
     {
         var commands = new List<Command>();
         var words = new List<string>();
         var word = new StringBuilder();
         var inWord = false;
         var quote = '\0';
-        var (depth, start, before) = (0, 0, "");
+        var before = "";
         void EndWord() { if (inWord) words.Add(word.ToString()); word.Clear(); inWord = false; }
         void EndCommand(string next)
         {
             EndWord();
-            if (words.Count > 0) { commands.Add(new(words, before, start)); before = next; }
+            if (words.Count > 0) { commands.Add(new(words, before)); before = next; }
             // Separators with no command between them: the first command keeps none, and mixed ones read as ;.
             else if (before.Length > 0 && before != next) before = ";";
             words = [];
-            start = depth;
         }
         for (var i = 0; i < command.Length; i++)
         {
             var c = command[i];
-            var pair = i + 1 < command.Length && command[i + 1] == c;
-            if (quote != '\0') { if (c == quote) quote = '\0'; else word.Append(c); }
-            else if (c is '\'' or '"') { quote = c; inWord = true; }
-            else if (c == '(') { EndCommand(";"); start = ++depth; }
-            else if (c == ')') { EndCommand(";"); start = depth = Math.Max(0, depth - 1); }
-            else if (c is '&' or '|' && pair) { EndCommand(new string(c, 2)); i++; }
-            else if (c is ';' or '&' or '|' or '\n' or '{' or '}') EndCommand(c.ToString());
+            var next = i + 1 < command.Length ? command[i + 1] : '\0';
+            if (c is '‘' or '’' or '‚' or '‛' or '“' or '”' or '„')
+                return ([], "a typographic quote, which PowerShell reads as a quote and bash as a letter");
+            if (quote == '\'')
+            {
+                if (c != '\'') { word.Append(c); continue; }
+                if (next == '\'') return ([], "'' inside single quotes, which PowerShell reads as one quote and bash as two");
+                quote = '\0';
+            }
+            else if (quote == '"')
+            {
+                if (c == '"')
+                {
+                    if (next == '"') return ([], "\"\" inside double quotes, which PowerShell reads as one quote and bash as two");
+                    quote = '\0';
+                }
+                else if (c == '`') return ([], "a backtick, a substitution in bash and an escape in PowerShell");
+                else if (c == '$' && next is '(' or '{') return ([], "a substitution, whose commands run in their own folder and order");
+                else if (c == '\\' && next is '"' or '\\' or '$' or '`' or '\n' or '\r' or '\0')
+                    return ([], "a backslash escape inside double quotes, which bash reads and PowerShell does not");
+                else if (cmd && c == '%') return ([], "a cmd variable");
+                else word.Append(c);
+            }
+            else if (c is '\'' or '"')
+            {
+                if (cmd && c == '\'') return ([], "a single quote, which cmd reads as a letter");
+                if (c == '\'' && word.Length > 0 && word[^1] == '$' || c == '"' && word.Length > 0 && word[^1] == '$')
+                    return ([], "$'...' or $\"...\" quoting, which bash expands and PowerShell does not");
+                if (word.ToString() == "@") return ([], "a PowerShell here-string");
+                quote = c;
+                inWord = true;
+            }
+            else if (c is '(' or ')' or '{' or '}') return ([], "a group, subshell, substitution, script block or brace expansion");
+            else if (c == '`') return ([], "a backtick, a substitution in bash and an escape in PowerShell");
+            else if (c == '<' && next == '<') return ([], "a here-doc or here-string");
+            else if (c == '\\')
+            {
+                // bash drops the backslash and PowerShell keeps it; both keep the word whole, and the guard judges both readings.
+                if (!(char.IsLetterOrDigit(next) || next is '/' or '.' or '_' or '-' or ':' or '~' or '+' or ',' or '@' or '='))
+                    return ([], "a backslash before a space, quote, separator or line end, which bash and PowerShell split differently");
+                word.Append(c);
+                inWord = true;
+            }
+            else if (cmd && c is '^' or '%' or '!') return ([], $"cmd's {c}, an escape or variable nst does not read");
+            else if (c is '&' or '|' && next == c) { EndCommand(new string(c, 2)); i++; }
+            else if (c is ';' or '&' or '|' or '\n') EndCommand(c.ToString());
             else if (char.IsWhiteSpace(c)) EndWord();
             else { word.Append(c); inWord = true; }
         }
+        if (quote != '\0') return ([], "an unclosed quote");
         EndCommand("");
-        return commands;
+        foreach (var (w, _) in commands)
+        {
+            var at = 0;
+            while (at < w.Count - 1 && Prefixes.Contains(w[at]) && !w[at + 1].StartsWith('-')) at++;
+            if (Keywords.Contains(w[at]) || Prefixes.Contains(w[at])) return ([], $"{w[at]} as written");
+        }
+        return (commands, null);
     }
 
-    /// <summary>The ways a shell may read words: as written, with bash's backslash escapes, and with PowerShell's backtick escapes.</summary>
-    /// <remarks>The guard judges every reading, so an escape cannot hide a program or a path from it.</remarks>
+    /// <summary>Words that run the command after them as it is; any option after one is not read.</summary>
+    static readonly HashSet<string> Prefixes = ["sudo", "command", "exec", "builtin", "noglob", "nocorrect", "."];
+
+    /// <summary>The ways a shell may read words: as written, as PowerShell does, and with bash's backslash escapes removed.</summary>
+    /// <remarks>The guard judges every reading, so a backslash cannot hide a program or a path from it.</remarks>
     public static IEnumerable<List<string>> Readings(List<string> words)
     {
         yield return words;
-        foreach (var escape in new[] { '\\', '`' })
-            if (words.Any(w => w.Contains(escape)))
-                yield return [.. words.Select(w => Unescape(w, escape))];
+        if (words.Any(w => w.Contains('\\'))) yield return [.. words.Select(w => w.Replace("\\", ""))];
     }
 
-    static string Unescape(string word, char escape)
-    {
-        var plain = new StringBuilder();
-        for (var i = 0; i < word.Length; i++)
-            if (word[i] == escape && i + 1 < word.Length) plain.Append(word[++i]);
-            else plain.Append(word[i]);
-        return plain.ToString();
-    }
-
-    /// <summary>The commands inside $(...) and backticks outside single quotes, which a shell runs before the command around them.</summary>
-    /// <remarks>In PowerShell a backtick escapes the next character; reading its text as a command only makes the guard stricter.</remarks>
-    public static List<string> Substitutions(string command)
-    {
-        var found = new List<string>();
-        var quote = '\0';
-        for (var i = 0; i < command.Length; i++)
-        {
-            var c = command[i];
-            if (quote == '\'') { if (c == '\'') quote = '\0'; }
-            else if (c == '\'' && quote == '\0') quote = '\'';
-            else if (c == '"') quote = quote == '"' ? '\0' : '"';
-            else if (c == '$' && i + 1 < command.Length && command[i + 1] == '(')
-            {
-                var (depth, j) = (0, i + 1);
-                for (; j < command.Length; j++)
-                    if (command[j] == '(') depth++;
-                    else if (command[j] == ')' && --depth == 0) break;
-                found.Add(command[(i + 2)..Math.Min(j, command.Length)]);
-                i = j;
-            }
-            else if (c == '`')
-            {
-                var end = command.IndexOf('`', i + 1);
-                if (end < 0) end = command.Length;
-                found.Add(command[(i + 1)..end]);
-                i = end;
-            }
-        }
-        return found;
-    }
-
-    /// <summary>The program a command runs, lower case, without its folder or .exe, past sudo and variable assignments.</summary>
+    /// <summary>The program a command runs, lower case, without its folder or .exe, past the prefixes and variable assignments.</summary>
     public static (string Program, List<string> Args) Program(List<string> words)
     {
         var i = 0;
-        while (i < words.Count - 1 && (words[i] is "sudo" or "command" or "exec" || words[i].Contains('='))) i++;
+        while (i < words.Count - 1 && (Prefixes.Contains(words[i]) || words[i].Contains('='))) i++;
         var name = Path.GetFileName(words[i].Replace('\\', '/')).ToLowerInvariant();
         if (name.EndsWith(".exe")) name = name[..^4];
         return (name, words[(i + 1)..]);
