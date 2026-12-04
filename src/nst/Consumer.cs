@@ -12,7 +12,8 @@ public sealed record Problem(string Text, string[] Relevant);
 public sealed record Strategy(float Semantic, float Keyword, float Relation)
 {
     public const int Width = 3;
-    public float[] Weights => [Semantic, Keyword, Relation];
+    [System.Text.Json.Serialization.JsonIgnore] public float[] Weights => [Semantic, Keyword, Relation];
+    public override string ToString() => $"semantic {Semantic} keyword {Keyword} relation {Relation}";
 }
 
 /// <summary>Uses the current capability: retrieves the knowledge a problem needs under a strategy.</summary>
