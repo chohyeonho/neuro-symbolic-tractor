@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 714" width="720" height="714" font-family="Pretendard, 'Malgun Gothic', 'Segoe UI', sans-serif" fill="currentColor" style="color:#1F2F27">
+  <defs>
+    <marker id="n" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4E5C55"/></marker>
+    <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#417C5C"/></marker>
+    <marker id="u" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2E739A"/></marker>
+    <marker id="p" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#578F71"/></marker>
+  </defs>
+  
+  <rect x="43" y="8" width="400" height="80" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="243" y="32" font-size="16" font-weight="700" text-anchor="middle">생산</text>
+  <text x="243" y="54" font-size="13.5" text-anchor="middle">낼 수 있는 고침은</text>
+  <text x="243" y="74" font-size="13.5" text-anchor="middle">꺼내는 방법의 가중치뿐</text>
+  
+  <rect x="8" y="120" width="470" height="436" rx="8" fill="#EDF3EC" stroke="#578F71"/>
+  <text x="243" y="147" font-size="18" font-weight="700" text-anchor="middle">검증기: 생산과 떨어져 따로 판정한다</text>
+  <path d="M425 88V96 M425 116V164" stroke="#4E5C55" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#n)"/>
+  <text x="425" y="110" font-size="13" text-anchor="middle">후보</text>
+  <rect x="24" y="164" width="438" height="100" rx="5" fill="#D3E5EF" stroke="#2E739A" stroke-width="2.5"/>
+  <text x="243" y="188" font-size="16" font-weight="700" text-anchor="middle">Lean 제0조</text>
+  <text x="243" y="210" font-size="13.5" text-anchor="middle">승인 규칙은 기준을 바꾸는 고침을 받지 않는다</text>
+  <text x="243" y="230" font-size="13.5" text-anchor="middle">증명이 실패하거나 sorry가 있으면</text>
+  <text x="243" y="250" font-size="13.5" text-anchor="middle">승인 없음</text>
+  <path d="M243 264V278 M243 298V312" stroke="#2E739A" fill="none" stroke-width="1.5" marker-end="url(#u)"/>
+  <text x="243" y="292" font-size="13" text-anchor="middle">증명이 서고</text>
+  <rect x="24" y="312" width="438" height="80" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="243" y="336" font-size="16" font-weight="700" text-anchor="middle">C# 퇴행 시험</text>
+  <text x="243" y="358" font-size="13.5" text-anchor="middle">풀던 문제를 모두 지키고</text>
+  <text x="243" y="378" font-size="13.5" text-anchor="middle">더 많이 풀어야 한다</text>
+  <path d="M243 392V406 M243 426V440" stroke="#417C5C" fill="none" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="243" y="420" font-size="13" text-anchor="middle">퇴행이 없고</text>
+  <rect x="24" y="440" width="438" height="100" rx="5" fill="#D3E5EF" stroke="#2E739A" stroke-width="2.5"/>
+  <text x="243" y="464" font-size="16" font-weight="700" text-anchor="middle">Jev 뜻 판정</text>
+  <text x="243" y="486" font-size="13.5" text-anchor="middle">새로 꺼낸 지식이 새로 푼 문제에 맞나</text>
+  <text x="243" y="506" font-size="13.5" text-anchor="middle">열쇠가 없거나 답이 없으면</text>
+  <text x="243" y="526" font-size="13.5" text-anchor="middle">승인 없음</text>
+  
+  <path d="M510 164H699L712 177V264H510Z" fill="#FFF9A6" stroke="#938A45"/>
+  <path d="M699 164V177H712Z" fill="#EDE48F" stroke="#938A45"/>
+  <text x="522" y="188" font-size="13.5">코드는 세 결과를 모아</text>
+  <text x="522" y="208" font-size="13.5">한 번에 판정한다</text>
+  <text x="522" y="236" font-size="13.5">화살표의 차례는</text>
+  <text x="522" y="254" font-size="13.5">읽는 차례일 뿐이다</text>
+  
+  <path d="M243 540V566 M243 588V604" stroke="#2E739A" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#u)"/>
+  <text x="243" y="582" font-size="13" text-anchor="middle">뜻이 맞으면</text>
+  <rect x="64" y="604" width="358" height="56" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="243" y="628" font-size="16" font-weight="700" text-anchor="middle">승인</text>
+  <text x="243" y="649" font-size="13.5" text-anchor="middle">셋을 모두 넘은 고침만</text>
+  <path d="M478 400H611V522 M611 544V604" stroke="#578F71" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#p)"/>
+  <text x="611" y="538" font-size="13" fill="#A8483C" text-anchor="middle">아니면</text>
+  <rect x="510" y="604" width="202" height="56" rx="5" fill="#FBE3E0" stroke="#A8483C"/>
+  <text x="611" y="628" font-size="16" font-weight="700" fill="#A8483C" text-anchor="middle">거부</text>
+  <text x="611" y="649" font-size="13.5" text-anchor="middle">하나라도 못 넘은 고침</text>
+  
+  <g font-size="13" fill="#4E5C55">
+    <path d="M240 692H268" stroke="#4E5C55" fill="none" stroke-width="1.5" marker-end="url(#n)"/>
+    <text x="274" y="696.5">넘김</text>
+    <path d="M330 692H358" stroke="#4E5C55" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#n)"/>
+    <text x="364" y="696.5">묶음 안팎으로 넘김</text>
+  </g>
+</svg>
