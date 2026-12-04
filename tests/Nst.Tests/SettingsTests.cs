@@ -14,8 +14,10 @@ public class SettingsTests
         var source = XDocument.Load(Path.Combine(Repo.Root, Source));
         var properties = source.Descendants("PropertyGroup").Elements().Select(e => e.Name.LocalName).ToList();
         // An nst setting is read at run time, so a second copy of it is its value written elsewhere.
+        // A value under four characters, such as a small count, reads as any other text, so it is not searched for.
         var values = source.Descendants("NstSetting")
             .SelectMany(s => ((string?)s.Attribute("Value") ?? s.Element("Value")?.Value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(v => v.Length >= 4)
             .ToList();
         var twice = new List<string>();
         foreach (var file in Repo.Files().Where(f => f != Source))
