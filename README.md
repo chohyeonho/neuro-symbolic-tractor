@@ -27,6 +27,20 @@ It downloads this machine's asset of the pinned release, refuses it unless its S
 into the install folder under the version. `herdr-session` then opens a Herdr session with its own server, prints what its
 pane shows, and closes it.
 
+## The guard
+
+Agent sessions run in bypass mode, so every shell call they make passes `nst guard <command> [cwd]` first. It prints why
+and fails when the call would do one of these, and passes it with exit code 0 otherwise:
+
+- git that throws away work or rewrites shared history: `reset --hard`, `clean` (not a dry run), force pushes,
+  `checkout`/`switch`/`restore` that discard changes, `stash drop`/`clear`, `branch -D`;
+- deleting a path in the machine file's `ProtectedRepos` list, or any folder holding one;
+- a commit whose message matches a pattern in the machine file's `AiCredit` list.
+
+The machine file holds what only one machine knows, so this repository names none of it. A missing list refuses every
+call it would judge: every delete without `ProtectedRepos`, every commit without `AiCredit`. The guard reads the command
+text, so a commit message kept in a file (`git commit -F`) is not checked.
+
 ## Adding an action
 
 An action is one method, and nothing else is written by hand:

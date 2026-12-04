@@ -17,6 +17,8 @@
   </ItemGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>
+    <!-- What only this machine knows (its protected repositories, the AI credit patterns a commit may not carry) lives in this file. -->
+    <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
     <!-- Herdr, the terminal layer nst drives. Pinned to v0.9.5, released 2026-10-14, the latest stable tag on 2026-12-04.
          Each asset row holds the SHA-256 that release publishes for it; nst herdr-install refuses any other bytes. -->
     <NstSetting Include="HerdrVersion" Value="0.9.5" />
