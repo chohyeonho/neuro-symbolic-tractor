@@ -63,20 +63,14 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
         var home = HomeIn(root);
-        var refusal = Repair(home, pin.Asset, pin.Sha, () => Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(Path.Combine(home, ExeName));
         return 0;
     }
 
     /// <summary>The bytes at url, or an InvalidOperationException naming the url when the download fails.</summary>
-    public static byte[] Download(string url)
-    {
-        using var http = new HttpClient();
-        try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
-        { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
-    }
+    public static byte[] Download(string url) => Pin.Download(url);
 
     /// <summary>Leaves an install of the pinned asset that is still intact alone; otherwise downloads the asset and places it,
     /// or returns why it refused.</summary>

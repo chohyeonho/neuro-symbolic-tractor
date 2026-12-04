@@ -12,12 +12,20 @@ public static class Pin
         return sha == pinned ? null : $"refused {name}: its SHA-256 {sha} is not the pinned one";
     }
 
+    /// <summary>The bytes at url, for the caller to check with Refusal; a failed download names the url.</summary>
+    public static byte[] Download(string url)
+    {
+        using var http = new HttpClient();
+        try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
+        { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
+    }
+
     /// <summary>Downloads url to path unless path is there, refusing bytes whose SHA-256 is not pinned; returns the refusal or null.</summary>
     public static string? Fetch(string url, string pinned, string path)
     {
         if (File.Exists(path)) return null;
-        using var http = new HttpClient();
-        var bytes = http.GetByteArrayAsync(url).GetAwaiter().GetResult();
+        var bytes = Download(url);
         if (Refusal(bytes, Path.GetFileName(path), pinned) is { } refusal) return refusal;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path + ".partial", bytes);

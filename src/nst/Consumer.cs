@@ -8,11 +8,16 @@ public sealed record Knowledge(string Id, string Text, string[] Keywords, string
 /// <summary>A problem and the ids of the knowledge that solves it.</summary>
 public sealed record Problem(string Text, string[] Relevant);
 
-/// <summary>A retrieval strategy: how much each feature counts. The Producer may change these weights and nothing else.</summary>
-public sealed record Strategy(float Semantic, float Keyword, float Relation)
+/// <summary>A retrieval strategy: how much each feature (semantic, keyword, relation) counts.
+/// The Producer may change these weights and nothing else.</summary>
+public sealed record Strategy(params float[] Weights)
 {
     public const int Width = 3;
-    public float[] Weights => [Semantic, Keyword, Relation];
+
+    /// <summary>Equal when every weight is equal, not when the arrays are the same object.</summary>
+    public bool Equals(Strategy? other) => other is not null && Weights.AsSpan().SequenceEqual(other.Weights);
+
+    public override int GetHashCode() => Weights.Aggregate(0, (hash, weight) => HashCode.Combine(hash, weight));
 }
 
 /// <summary>Uses the current capability: retrieves the knowledge a problem needs under a strategy.</summary>
