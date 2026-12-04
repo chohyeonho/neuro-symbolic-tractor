@@ -20,9 +20,8 @@ public sealed class ConsumerSession(Herdr herdr)
     }
 
     /// <summary>The command line that runs program in shell with every argument arriving unchanged.</summary>
-    /// <remarks>Windows PowerShell drops an empty argument and changes one holding a double quote or ending in a backslash
-    /// when it passes it to a program, and cmd expands % and reads quotes its own way, so those are refused, as is a shell
-    /// whose quoting nst does not know.</remarks>
+    /// <remarks>Refuses what the shell would change: for Windows PowerShell an empty argument, a double quote or a trailing
+    /// backslash, for cmd also a %; and a shell whose quoting nst does not know.</remarks>
     public static string Line(string shell, IReadOnlyList<string> program)
     {
         for (var i = 0; i < program.Count; i++)
