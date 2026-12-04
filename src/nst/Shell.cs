@@ -27,6 +27,38 @@ public static class Shell
         return commands;
     }
 
+    /// <summary>The commands inside $(...) and backticks outside single quotes, which a shell runs before the command around them.</summary>
+    /// <remarks>In PowerShell a backtick escapes the next character; reading its text as a command only makes the guard stricter.</remarks>
+    public static List<string> Substitutions(string command)
+    {
+        var found = new List<string>();
+        var quote = '\0';
+        for (var i = 0; i < command.Length; i++)
+        {
+            var c = command[i];
+            if (quote == '\'') { if (c == '\'') quote = '\0'; }
+            else if (c == '\'' && quote == '\0') quote = '\'';
+            else if (c == '"') quote = quote == '"' ? '\0' : '"';
+            else if (c == '$' && i + 1 < command.Length && command[i + 1] == '(')
+            {
+                var (depth, j) = (0, i + 1);
+                for (; j < command.Length; j++)
+                    if (command[j] == '(') depth++;
+                    else if (command[j] == ')' && --depth == 0) break;
+                found.Add(command[(i + 2)..Math.Min(j, command.Length)]);
+                i = j;
+            }
+            else if (c == '`')
+            {
+                var end = command.IndexOf('`', i + 1);
+                if (end < 0) end = command.Length;
+                found.Add(command[(i + 1)..end]);
+                i = end;
+            }
+        }
+        return found;
+    }
+
     /// <summary>The program a command runs, lower case, without its folder or .exe, past sudo and variable assignments.</summary>
     public static (string Program, List<string> Args) Program(List<string> words)
     {

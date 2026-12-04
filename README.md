@@ -42,8 +42,13 @@ and fails when the call would do one of these, and passes it with exit code 0 ot
 - a commit whose message matches a pattern in the machine file's `AiCredit` list.
 
 The machine file holds what only one machine knows, so this repository names none of it. A missing list refuses every
-call it would judge: every delete without `ProtectedRepos`, every commit without `AiCredit`. The guard reads the command
-text, so a commit message kept in a file (`git commit -F`) is not checked.
+call it would judge: every delete without `ProtectedRepos`, every commit without `AiCredit`.
+
+The guard reads the command text. It also judges the command handed to another shell (`bash -c`, `powershell -Command`,
+`cmd /c`, `eval`) and the commands inside `$(...)` and backticks, and refuses `-EncodedCommand`, which it cannot read.
+After `cd -` it no longer knows the folder, so it refuses a delete of a relative path. It matches `AiCredit` against the
+commit message only (`-m`, `--message`), so a commit message kept in a file (`git commit -F`) or a script a shell runs
+from a file is not checked. Any error while judging refuses the call and names the error.
 
 ## Adding an action
 

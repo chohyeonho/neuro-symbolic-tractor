@@ -45,6 +45,13 @@ public class GuardTests
     [InlineData("rm -rf ~/nst-fake-home-repo")]
     [InlineData("git commit -m \"fix\n\nCo-Authored-By: ExampleBot <bot@example.com>\"")]
     [InlineData("git commit -m \"$(cat <<'EOF'\nfix\n\nMade by [ExampleBot](https://example.com)\nEOF\n)\"")]
+    [InlineData("bash -c \"rm -rf {repo}\"")]
+    [InlineData("powershell -Command \"git reset --hard\"")]
+    [InlineData("cmd /c \"rmdir /s /q {repo}\"")]
+    [InlineData("pwsh -EncodedCommand ZwBpAHQA")]
+    [InlineData("echo `git reset --hard`")]
+    [InlineData("echo \"$(git reset --hard)\"")]
+    [InlineData("cd - && rm -rf bin")]
     public void Refuses(string command) => Assert.NotNull(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
 
     [Theory]
@@ -57,6 +64,9 @@ public class GuardTests
     [InlineData("git branch -d feature/x")]
     [InlineData("git commit -m \"fix; then git reset --hard is never run\"")]
     [InlineData("git commit -m \"Co-Authored-By: someone <a@b.c>\"")]
+    [InlineData("git commit -m fix; echo \"Co-Authored-By: ExampleBot <bot@example.com>\"")]
+    [InlineData("bash -c \"git status\"")]
+    [InlineData("cd - && git status")]
     [InlineData("rm -rf {repo}/bin")]
     [InlineData("rm -rf bin obj")]
     public void Lets_through(string command) => Assert.Null(new Guard(Machine, "machine.json").Reason(Fill(command), Cwd));
