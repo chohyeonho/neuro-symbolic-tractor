@@ -47,6 +47,10 @@
          it starts from before any verified improvement. -->
     <NstSetting Include="RetrievalTop" Value="2" />
     <NstSetting Include="InitialStrategy" Value="0;1;0" />
+    <!-- Jev, the semantic judge of verification, and the probability it must give a gained case for the change to pass. -->
+    <NstSetting Include="JevUrl" Value="https://api.typesafe.ai/v1/systemone" />
+    <NstSetting Include="JevModel" Value="jev-1.14.0" />
+    <NstSetting Include="JevFitFloor" Value="0.5" />
     <!-- The persistent store: the active strategy and the history of every verified change. -->
     <NstSetting Include="StoreDir" Value="~/.nst/store" />
     <!-- The embedding model for semantic search: multilingual-e5-small as quantized ONNX, and its sentencepiece tokenizer,
