@@ -46,8 +46,7 @@ public sealed class Herdr(string exe, int timeoutMs)
             output.WriteLine($"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture}), so nst does not install it.");
             return 1;
         }
-        using var http = new HttpClient();
-        var refusal = Repair(Home, asset, pinned, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}").GetAwaiter().GetResult());
+        var refusal = Repair(Home, asset, pinned, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}"));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(PinnedExe);
         return 0;

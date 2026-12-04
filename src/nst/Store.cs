@@ -15,8 +15,7 @@ public sealed class Store(string dir)
     public Strategy Strategy()
     {
         if (File.Exists(Active)) return JsonSerializer.Deserialize<Strategy>(File.ReadAllText(Active))!;
-        var w = Settings.Value("InitialStrategy").Split(';').Select(v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-        return new(w[0], w[1], w[2]);
+        return new([.. Settings.Value("InitialStrategy").Split(';').Select(v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture))]);
     }
 
     /// <summary>Appends a verification record; an approved one also becomes the strategy of the next run.</summary>
