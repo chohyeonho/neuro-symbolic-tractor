@@ -3,8 +3,13 @@ using Xunit;
 namespace Nst.Tests;
 
 /// <summary>The loop keeps the current strategy unless verification on held-out problems approves a change, and keeps an approved one for the next run.</summary>
-public class LoopTests
+public sealed class LoopTests : IDisposable
 {
+    /// <summary>This test's own store folder, deleted when the test ends.</summary>
+    readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
     /// <summary>A judge that finds every case fits, so that only Lean and the held-out regression gate decide.</summary>
     sealed class Agrees : IJudge
     {
@@ -16,7 +21,7 @@ public class LoopTests
     {
         Assert.Equal(0, Embedder.Install(TextWriter.Null));
         using var embedder = new Embedder();
-        var store = new Store(Directory.CreateTempSubdirectory("nst-store-").FullName);
+        var store = new Store(root);
         var before = store.Strategy();
         var code = Loop.Improve(TextWriter.Null, ConsumerTests.Baked, store, embedder, new Jev("http://127.0.0.1:9/", "model", "key"));
         Assert.Equal((1, before), (code, store.Strategy()));
@@ -28,7 +33,7 @@ public class LoopTests
     {
         Assert.Equal(0, Embedder.Install(TextWriter.Null));
         using var embedder = new Embedder();
-        var store = new Store(Directory.CreateTempSubdirectory("nst-store-").FullName);
+        var store = new Store(root);
         var baked = ConsumerTests.Baked;
         var before = store.Strategy();
         Assert.Equal(0, Loop.Improve(TextWriter.Null, baked, store, embedder, new Agrees()));
