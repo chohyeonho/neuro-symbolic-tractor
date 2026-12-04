@@ -4,12 +4,17 @@ using Xunit;
 namespace Nst.Tests;
 
 /// <summary>The store carries only an approved strategy into the next run.</summary>
-public class StoreTests
+public sealed class StoreTests : IDisposable
 {
+    /// <summary>This test's own folder, deleted when the test ends.</summary>
+    readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
     [Fact]
     public void Keeps_an_approved_strategy_for_the_next_run_and_records_a_rejected_one_without_using_it()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "nst-store-" + Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(root, "store");
         var initial = new Store(dir).Strategy();
         new Store(dir).Record(new(0.5f, 0.5f, 0), approved: false, []);
         Assert.Equal(initial, new Store(dir).Strategy());
