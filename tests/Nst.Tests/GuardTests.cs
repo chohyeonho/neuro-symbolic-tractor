@@ -14,7 +14,7 @@ public sealed class GuardTests : IDisposable
 
     Guard Guard(bool hooked = true, bool listed = true) => new(
         listed ? new Dictionary<string, IReadOnlyList<string>> { ["ProtectedRepos"] = [Repo] } : [],
-        "machine.json", Settings.Find, _ => hooked);
+        "machine.json", _ => hooked);
 
     string? Reason(string call, bool hooked = true, bool listed = true) =>
         Guard(hooked, listed).Reason(call.Replace("{repo}", Repo).Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/')), root);

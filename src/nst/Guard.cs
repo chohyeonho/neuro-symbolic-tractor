@@ -1,29 +1,17 @@
 namespace Nst;
 
 /// <summary>Judges a shell call before it runs: it lets run only calls whose every command fits a shape the allowlist names.</summary>
-/// <remarks>Deny by default. allow returns the shapes a setting lists, or null; hooked tells whether a folder's repository
+/// <remarks>Deny by default: a program runs only with an Allow setting that lists its shapes. hooked tells whether a folder's repository
 /// has nst's commit-msg hook, which checks the message git stores.</remarks>
-public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string machineFile, Func<string, string?> allow, Func<string, bool> hooked)
+public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string machineFile, Func<string, bool> hooked)
 {
     /// <summary>Prints why the call is refused and fails, or passes it with exit code 0.</summary>
-    /// <remarks>Fails closed: a machine file it cannot read, or any error while judging, refuses the call and names the error.</remarks>
+    /// <remarks>Fails closed: a machine file it cannot read, or any error while judging, throws, and the action prints it and fails.</remarks>
     [NstAction("guard", "judge a shell call run in cwd: run only commands that fit the allowlist in Directory.Build.props")]
     public static int Check(TextWriter output, string command, string cwd = "")
     {
-        string? reason;
-        IReadOnlyDictionary<string, IReadOnlyList<string>>? machine = null;
-        try { machine = Settings.Machine(); reason = null; }
-        catch (Exception e) { reason = $"nst guard could not read this machine's file ({e.GetType().Name}: {e.Message}), so it refuses the call."; }
-        if (machine is not null)
-        {
-            try
-            {
-                var guard = new Guard(machine, Settings.Value("MachineFile"), Settings.Find, CommitHook.Installed);
-                reason = guard.Reason(command, cwd.Length > 0 ? cwd : Environment.CurrentDirectory);
-            }
-            catch (Exception e) { reason = $"nst guard failed while judging the call ({e.GetType().Name}: {e.Message}), so it refuses it."; }
-        }
-        if (reason is null) return 0;
+        var guard = new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed);
+        if (guard.Reason(command, cwd.Length > 0 ? cwd : Environment.CurrentDirectory) is not { } reason) return 0;
         output.WriteLine(reason);
         return 1;
     }
@@ -43,7 +31,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     {
         var program = words[0];
         var setting = "Allow." + program;
-        if (!program.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_') || allow(setting) is not { } shapes)
+        if (!program.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_') || Settings.Find(setting) is not { } shapes)
             return $"{program} is not in nst's allowlist, so nst refuses it. To let it run, add {setting} to Directory.Build.props.";
         var args = words[1..];
         var doomed = new List<int>();
