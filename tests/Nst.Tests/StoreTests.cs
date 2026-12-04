@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The store carries only an approved strategy into the next run.</summary>
 public class StoreTests
 {
     [Fact]

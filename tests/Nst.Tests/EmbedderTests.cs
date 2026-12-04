@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The embedding model puts a query near the passage that answers it.</summary>
 public class EmbedderTests
 {
     [Fact]
