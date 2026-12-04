@@ -82,6 +82,14 @@ The build refuses an action written wrong:
 | NST004 | a build with no `NstMaxOutputLines` or no `NstMaxOutputChars` |
 | NST005 | an action name that is not lower-case letters and digits in words joined by single dashes |
 
+## GPU
+
+Work that runs in parallel runs on the GPU from the first skeleton on. `src/native/score.cu` is a CUDA kernel that scores
+every row of features under every strategy at once; `Gpu.Score` reaches it through one P/Invoke call, and a failed CUDA
+call fails the score with its CUDA error code. The build compiles the kernel with `nvcc` and copies the library next to
+`nst`, so building needs the CUDA 12.6 toolkit and, on Windows, the Visual Studio MSVC toolset named in
+`Directory.Build.props` (nvcc of CUDA 12.6 accepts the toolsets of Visual Studio 2017 to 2022 only).
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
