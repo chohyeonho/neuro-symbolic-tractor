@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The Verifier approves only what Article 0 allows, checks the Lean proof, and fails closed without the semantic judge.</summary>
 public class VerifierTests
 {
     [Theory]
