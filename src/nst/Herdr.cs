@@ -15,9 +15,9 @@ namespace Nst;
 public sealed class Herdr(string exe, int timeoutMs)
 {
     static string Version => Settings.Value("HerdrVersion");
-    static string Home => Path.Combine(Settings.Full(Settings.Value("HerdrHome")), Version);
+    static string InstallRoot => Settings.Full(Settings.Value("HerdrHome"));
+    static string HomeIn(string root) => Path.Combine(root, Version);
     static string ExeName => OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
-    static string PinnedExe => Path.Combine(Home, ExeName);
 
     /// <summary>The pinned release asset's SHA-256 and the exe's SHA-256 as installed, kept beside it, so that a damaged exe
     /// or a changed pin is found and installed again.</summary>
@@ -34,22 +34,36 @@ public sealed class Herdr(string exe, int timeoutMs)
         ? $"herdr-{(OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux")}-{arch}{(OperatingSystem.IsWindows() ? ".zip" : "")}"
         : null;
 
-    /// <summary>The pinned Herdr, as the settings name it.</summary>
-    public static Herdr Pinned() => new(PinnedExe, int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture));
+    /// <summary>This machine's release asset and its pinned SHA-256, or null when nothing is pinned for it.</summary>
+    static (string Asset, string Sha)? Pin => Asset is { } asset && Settings.Find(asset) is { } pinned ? (asset, pinned) : null;
+
+    static string NoPin => $"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture})";
+
+    /// <summary>The pinned Herdr in the install folder the settings name.</summary>
+    public static Herdr Pinned() => PinnedIn(InstallRoot);
+
+    /// <summary>The pinned Herdr installed under root; a missing or changed install is refused, never run.</summary>
+    public static Herdr PinnedIn(string root)
+    {
+        var home = HomeIn(root);
+        if (Pin is not { } pin) throw new InvalidOperationException(NoPin);
+        if (!Intact(home, pin.Sha)) throw new InvalidOperationException($"Herdr at {home} is missing or not the pinned build; run nst herdr-install");
+        return new(Path.Combine(home, ExeName), int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture));
+    }
 
     /// <summary>Installs the pinned release for this machine, unless the install there still matches its stamp.</summary>
     [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
-    public static int Install(TextWriter output)
+    public static int Install(TextWriter output) => InstallIn(output, InstallRoot);
+
+    /// <summary>Installs the pinned release under root, in a folder named for its version, and prints the exe's path.</summary>
+    public static int InstallIn(TextWriter output, string root)
     {
-        if (Asset is not { } asset || Settings.Find(asset) is not { } pinned)
-        {
-            output.WriteLine($"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture}), so nst does not install it.");
-            return 1;
-        }
+        if (Pin is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
+        var home = HomeIn(root);
         using var http = new HttpClient();
-        var refusal = Repair(Home, asset, pinned, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{asset}").GetAwaiter().GetResult());
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}").GetAwaiter().GetResult());
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
-        output.WriteLine(PinnedExe);
+        output.WriteLine(Path.Combine(home, ExeName));
         return 0;
     }
 
@@ -58,30 +72,58 @@ public sealed class Herdr(string exe, int timeoutMs)
     public static string? Repair(string dir, string asset, string pinned, Func<byte[]> download) =>
         Intact(dir, pinned) ? null : Place(download(), asset, pinned, dir);
 
-    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, or no herdr inside.</summary>
+    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, no herdr inside,
+    /// or an install in use. The asset is unpacked beside dir and swapped in whole, so dir is never left half replaced.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
         var sha = Sha(bytes);
         if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
-        var partial = dir + ".partial";
-        if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
-        Directory.CreateDirectory(partial);
-        if (asset.EndsWith(".zip", StringComparison.Ordinal)) ZipFile.ExtractToDirectory(new MemoryStream(bytes), partial);
-        else
+        var partial = $"{dir}.partial-{Guid.NewGuid():N}"; // one per run, so two installs never share it
+        try
         {
-            var file = Path.Combine(partial, "herdr");
-            File.WriteAllBytes(file, bytes);
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.CreateDirectory(partial);
+            if (asset.EndsWith(".zip", StringComparison.Ordinal)) ZipFile.ExtractToDirectory(new MemoryStream(bytes), partial);
+            else
+            {
+                var file = Path.Combine(partial, "herdr");
+                File.WriteAllBytes(file, bytes);
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            if (!File.Exists(Path.Combine(partial, ExeName))) return $"refused {asset}: it holds no {ExeName} at its root";
+            File.WriteAllText(Path.Combine(partial, Stamp), StampOf(pinned, Path.Combine(partial, ExeName)));
+            return Swap(partial, dir, asset);
         }
-        if (!File.Exists(Path.Combine(partial, ExeName)))
+        finally { Remove(partial); }
+    }
+
+    /// <summary>Moves the old install aside, moves partial in, then removes the old one; an install in use is left as it was.</summary>
+    static string? Swap(string partial, string dir, string asset)
+    {
+        var old = $"{dir}.old-{Guid.NewGuid():N}";
+        if (Directory.Exists(dir))
         {
-            Directory.Delete(partial, recursive: true);
-            return $"refused {asset}: it holds no {ExeName} at its root";
+            try { Directory.Move(dir, old); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return $"refused {asset}: {dir} is in use ({e.Message}); stop the Herdr sessions running from it and install again";
+            }
         }
-        File.WriteAllText(Path.Combine(partial, Stamp), StampOf(pinned, Path.Combine(partial, ExeName)));
-        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-        Directory.Move(partial, dir);
+        try { Directory.Move(partial, dir); }
+        catch (IOException) when (Directory.Exists(dir))
+        {
+            Remove(old);
+            return $"refused {asset}: another install placed {dir} meanwhile; install again to check it";
+        }
+        catch when (Directory.Exists(old)) { Directory.Move(old, dir); throw; }
+        Remove(old);
         return null;
+    }
+
+    /// <summary>Deletes a folder nst made aside, if it is there; one a process still holds is left for a later run.</summary>
+    static void Remove(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Whether dir holds the exe Place put there from the asset pinned now, byte for byte.</summary>

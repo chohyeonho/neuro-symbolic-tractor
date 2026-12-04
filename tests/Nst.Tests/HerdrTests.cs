@@ -5,7 +5,7 @@ using Xunit;
 namespace Nst.Tests;
 
 /// <summary>Herdr is the terminal layer: nst installs only pinned bytes, and opens, reads and closes sessions a consumer works in.</summary>
-public sealed class HerdrTests : IDisposable
+public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFixture<InstalledHerdr>
 {
     /// <summary>This test's own folder, deleted when the test ends.</summary>
     readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
@@ -58,17 +58,29 @@ public sealed class HerdrTests : IDisposable
     }
 
     [Fact]
+    public void Refuses_to_replace_an_install_in_use_and_leaves_it_whole()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps a folder whose exe is open from moving");
+        var (first, second, dir) = (Zip("herdr.exe", "first"), Zip("herdr.exe", "second"), Temp());
+        Assert.Null(Herdr.Place(first, "herdr-windows-x86_64.zip", Sha(first), dir));
+        using (File.Open(Path.Combine(dir, "herdr.exe"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Contains("in use", Herdr.Place(second, "herdr-windows-x86_64.zip", Sha(second), dir));
+        Assert.True(Herdr.Intact(dir, Sha(first)));
+        Assert.Equal([dir], Directory.GetDirectories(root));
+    }
+
+    [Fact]
     public void Names_a_missing_herdr_as_the_reason_a_session_cannot_open()
     {
         var missing = Path.Combine(Temp(), "herdr.exe");
         Assert.Contains(missing, Assert.Throws<InvalidOperationException>(() => new Herdr(missing, 1000).Open(root)).Message);
+        Assert.Contains("herdr-install", Assert.Throws<InvalidOperationException>(() => Herdr.PinnedIn(Temp())).Message); // an install that is not intact is never run
     }
 
     [Fact]
     public void Opens_reads_and_closes_a_session_through_the_pinned_herdr()
     {
-        Assert.Equal(0, Herdr.Install(TextWriter.Null));
-        var herdr = Herdr.Pinned();
+        var herdr = installed.Herdr;
         var session = herdr.Open(root);
         try
         {
@@ -95,8 +107,7 @@ public sealed class HerdrTests : IDisposable
     [Fact]
     public void Starts_a_consumer_program_in_its_pane_with_every_argument_whole()
     {
-        Assert.Equal(0, Herdr.Install(TextWriter.Null));
-        var herdr = Herdr.Pinned();
+        var herdr = installed.Herdr;
         // git prints "nst.probe a b" only when "nst.probe=a b" arrived as one argument; the typed line never holds those words.
         var (session, _) = new ConsumerSession(herdr).Start(["git", "-c", "nst.probe=a b", "config", "--get-regexp", "nst.probe"], root);
         try
@@ -108,4 +119,19 @@ public sealed class HerdrTests : IDisposable
         }
         finally { herdr.Close(session); }
     }
+}
+
+/// <summary>The pinned Herdr, installed once into a temp folder for the tests that run it, and deleted after them.</summary>
+public sealed class InstalledHerdr : IDisposable
+{
+    readonly string root = Directory.CreateTempSubdirectory("nst-herdr-").FullName;
+    readonly Lazy<Herdr> herdr;
+
+    public InstalledHerdr() => herdr = new(() =>
+        Herdr.InstallIn(TextWriter.Null, root) == 0 ? Herdr.PinnedIn(root) : throw new InvalidOperationException("the pinned Herdr did not install"));
+
+    /// <summary>The installed Herdr, downloaded on first use.</summary>
+    public Herdr Herdr => herdr.Value;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
 }
