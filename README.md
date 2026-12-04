@@ -121,8 +121,11 @@ Article 0: self-improvement cannot weaken the system that verifies it. A change 
 the criteria that approve changes. A candidate from the Producer is only strategy weights, and the Verifier judges it on
 its own, apart from the Producer:
 
-- Lean: `lean/Article0.lean` states the approval rule and proves that it never admits a change to the criteria, that an
-  approved change keeps every solved problem, solves strictly more, and has the semantic judge's agreement. Its toolchain
+- Lean: `lean/Article0.lean` models the approval rule as `verify` and proves, for that model, that it never admits a
+  change to the criteria and that an approved change keeps every solved problem, solves strictly more, and has the
+  semantic judge's agreement. Lean proves nothing about the C# code itself. What ties them is a list of cases at the end
+  of the file: Lean checks each, and `VerifierTests` runs `Verifier.Approve` on the same lines and expects the same
+  answers. The criteria theorem has no C# case, since a C# candidate is three weights and cannot name a criterion. Its toolchain
   is pinned in `lean/lean-toolchain` (Lean v4.36.0, released 2026-11-16, the latest stable on 2026-12-04; install
   [elan](https://github.com/leanprover/elan)). The Verifier checks the proofs before every verdict and approves nothing
   while they fail or hold a `sorry`.

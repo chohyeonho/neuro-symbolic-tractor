@@ -2,8 +2,16 @@
 # Article 0
 
 Self-improvement cannot weaken the system that verifies it. A change may retune a strategy; it may never touch
-the criteria that approve changes. `Verifier.Approve` in C# is this `verify`, and nst refuses to approve anything
-while this file fails to check.
+the criteria that approve changes.
+
+What this file proves is about the model below, not about the C# code. How the two meet:
+
+- `Verifier.Approve` in C# decides `verify .weights`. The cases at the end of this file are checked here by Lean, and
+  `VerifierTests` runs `Verifier.Approve` on the same lines and expects the same answers.
+- `never_criteria` holds in the model only. A C# candidate is a `Strategy`, three weights with no way to name a
+  criterion, so C# never has a `.criteria` change to decide and no test can make that theorem fire there.
+
+nst approves nothing while this file fails to check.
 -/
 
 namespace Nst
@@ -63,5 +71,15 @@ theorem no_regression : ∀ (b a : List Bool), keepsEvery b a = true →
     | succ j => simpa using no_regression bs as hk.2 j (by simpa using hb)
   | [], _ :: _, hk, _, _ => by simp [keepsEvery] at hk
   | _ :: _, [], hk, _, _ => by simp [keepsEvery] at hk
+
+/-! ## Cases
+
+One line per case, in this exact form; `VerifierTests` reads these lines and runs `Verifier.Approve` on each. -/
+
+example : verify .weights [true, false] [true, true] true = true := by decide
+example : verify .weights [true, false] [false, true] true = false := by decide
+example : verify .weights [true, false] [true, false] true = false := by decide
+example : verify .weights [true, false] [true, true] false = false := by decide
+example : verify .weights [true] [true, true] true = false := by decide
 
 end Nst
