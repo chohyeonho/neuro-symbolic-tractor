@@ -79,6 +79,22 @@ no local generative model. The model and its tokenizer are pinned like Herdr, to
 dotnet run --project src/nst -c Release -- model-install
 ```
 
+## Verification and Article 0
+
+Article 0: self-improvement cannot weaken the system that verifies it. A change may retune a strategy; it never touches
+the criteria that approve changes. A candidate from the Producer is only strategy weights, and the Verifier judges it on
+its own, apart from the Producer:
+
+- Lean: `lean/Article0.lean` states the approval rule and proves that it never admits a change to the criteria, that an
+  approved change keeps every solved problem, solves strictly more, and has the semantic judge's agreement. Its toolchain
+  is pinned in `lean/lean-toolchain` (Lean v4.36.0, released 2026-11-16, the latest stable on 2026-12-04; install
+  [elan](https://github.com/leanprover/elan)). The Verifier checks the proofs before every verdict and approves nothing
+  while they fail or hold a `sorry`.
+- C#: the regression gate runs the current strategy and the candidate on every known problem; a candidate that loses one
+  solved problem, or solves no more, is refused.
+- Jev: a web API that judges whether the knowledge the candidate newly retrieves fits each problem it newly solves. Its key
+  comes from `JEV_API_KEY` or `~/.config/typesafe/api_key`; without a key or an answer, nothing is approved.
+
 ## Build and test
 
 ```sh
