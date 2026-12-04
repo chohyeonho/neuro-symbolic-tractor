@@ -1,3 +1,4 @@
+using System.Globalization;
 using Xunit;
 
 namespace Nst.Tests;
@@ -10,8 +11,10 @@ public class ProducerTests
     {
         Assert.Equal(0, Embedder.Install(TextWriter.Null));
         using var embedder = new Embedder();
-        var consumer = new Consumer(ConsumerTests.World, embedder);
-        var best = Producer.Propose(consumer, ConsumerTests.Problems, new(0, 1, 0))[0];
-        Assert.Equal([true, true], consumer.Solved(ConsumerTests.Problems, [best])[0]);
+        var (knowledge, problems, _) = ConsumerTests.Baked;
+        var consumer = new Consumer(knowledge, embedder);
+        var step = float.Parse(Settings.Value("ProducerGridStep"), CultureInfo.InvariantCulture);
+        var best = new Producer(consumer, step).Propose(problems, new(0, 1, 0))[0];
+        Assert.All(consumer.Solved(problems, [best])[0], Assert.True);
     }
 }
