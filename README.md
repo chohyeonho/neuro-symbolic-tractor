@@ -36,6 +36,26 @@ refuses any other shell. An element Windows PowerShell or cmd would drop or chan
 in a backslash, or a `%` in cmd) is refused. Herdr answers once the line is queued, so whether the program started shows
 in the pane. The session stays open for the consumer; attach to it with Herdr to watch it.
 
+## The guard
+
+`nst guard <command> [cwd]` judges a shell call before it runs, and denies by default: it lets a call run only when every
+command in it fits a shape the allowlist names. For now it is a command only: nothing in this repository makes a session
+call it yet.
+
+- It reads only plain commands of plain words joined by `;`, `&&`, `||`, `|` or new lines. A word is plain characters or
+  one whole quoted string: single quotes, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
+  redirections, groups, globs and anything else bash and PowerShell might read differently are refused.
+- The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
+  named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
+  today: building and testing nst, running its actions, everyday git without force, and `rm`.
+- A path a shape marks as deleted may not be a path in the machine file's `ProtectedRepos` list or a folder holding one.
+  Without that list every delete is refused.
+- `git commit` runs only in a repository with nst's commit-msg hook. `nst commit-hook` installs it into the repository of
+  the current folder, and leaves another commit-msg hook in place. git hands the hook the message it is about to store,
+  trailers included, and the hook stops a commit whose message matches a pattern in the machine file's `AiCredit` list,
+  or every commit without that list.
+- Any error while judging refuses the call and names the error.
+
 ## Adding an action
 
 An action is one method, and nothing else is written by hand:
