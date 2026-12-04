@@ -2,6 +2,7 @@ using Xunit;
 
 namespace Nst.Tests;
 
+/// <summary>The Consumer finds what a problem needs by keyword, and needs semantic weight for a situation it has not seen.</summary>
 public class ConsumerTests
 {
     /// <summary>A small world: knowledge first applied to status messages, and a new error message nothing names by keyword.</summary>
