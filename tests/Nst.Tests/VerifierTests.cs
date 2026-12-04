@@ -23,8 +23,12 @@ public class VerifierTests
         Assert.Null(Verifier.Proved(Path.Combine(AppContext.BaseDirectory, "lean")));
         var broken = Directory.CreateTempSubdirectory("nst-lean-").FullName;
         File.Copy(Path.Combine(AppContext.BaseDirectory, "lean", "lean-toolchain"), Path.Combine(broken, "lean-toolchain"));
-        File.WriteAllText(Path.Combine(broken, "Article0.lean"), "theorem weakened : 1 = 2 := by sorry\n");
-        Assert.NotNull(Verifier.Proved(broken));
+        try
+        {
+            File.WriteAllText(Path.Combine(broken, "Article0.lean"), "theorem weakened : 1 = 2 := by sorry\n");
+            Assert.NotNull(Verifier.Proved(broken));
+        }
+        finally { Directory.Delete(broken, recursive: true); }
     }
 
     [Fact]
