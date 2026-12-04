@@ -46,11 +46,20 @@ public class ActionTests
     public void Prints_usage_and_fails_on_a_call_no_action_takes(params string[] args) =>
         Assert.StartsWith("1:usage:\n  nst say <word> [times]  print a word some times", Run(args));
 
+    [Fact]
+    public void Prints_usage_and_passes_when_asked_for_help() => Assert.StartsWith("0:usage:\n", Run("--help"));
+
+    [Fact]
+    public void Lists_every_action_as_json_from_the_model_that_runs_it() =>
+        Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]}]\n",
+            Run("actions", "--json"));
+
     [Theory]
     [InlineData("NST004", "public static int A(TextWriter o) => 0;", null)]
     [InlineData("NST001", "public static void Bad(TextWriter o) { }")]
     [InlineData("NST001", "public static int Bad(TextWriter o, double x) => 0;")]
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"a\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"actions\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.WriteLine(1); return 0; }")]
     public void Refuses_an_action_written_wrong(string id, string member, string? cap = "5")
     {

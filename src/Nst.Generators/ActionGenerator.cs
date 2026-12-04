@@ -70,6 +70,8 @@ public sealed class ActionGenerator : IIncrementalGenerator
         public Location? Where;
     }
 
+    static readonly Action[] Reserved = [new() { Name = "actions" }, new() { Name = "--help" }];
+
     sealed class Parameter
     {
         public string Name = "", Type = "";
@@ -107,10 +109,19 @@ public sealed class ActionGenerator : IIncrementalGenerator
         return action;
     }
 
+    static string Json(string s)
+    {
+        var b = new StringBuilder("\"");
+        foreach (var c in s)
+            b.Append(c switch { '"' => "\\\"", '\\' => "\\\\", < ' ' => $"\\u{(int)c:x4}", _ => c.ToString() });
+        return b.Append('"').ToString();
+    }
+
     static void Emit(SourceProductionContext context, ImmutableArray<Action> actions, int? cap)
     {
         foreach (var problem in actions.SelectMany(a => a.Problems)) context.ReportDiagnostic(problem);
-        foreach (var twin in actions.GroupBy(a => a.Name).Where(g => g.Count() > 1).SelectMany(g => g.Skip(1)))
+        // "actions" and "--help" are nst's own words, so an action by either name is a twin of them.
+        foreach (var twin in actions.Concat(Reserved).GroupBy(a => a.Name).Where(g => g.Count() > 1).SelectMany(g => g.Where(a => a.Where is not null).Skip(g.Any(a => a.Where is null) ? 0 : 1)))
             context.ReportDiagnostic(Diagnostic.Create(Duplicate, twin.Where, twin.Name));
         if (cap is null) { context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None)); return; }
 
@@ -131,6 +142,9 @@ public sealed class ActionGenerator : IIncrementalGenerator
         }
         var usage = string.Join(",\n            ", actions.Select(a =>
             SymbolDisplay.FormatLiteral(string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]"))) + "  " + a.Help, quote: true)));
+        var model = "[" + string.Join(",", actions.Select(a =>
+            $"{{\"name\":{Json(a.Name)},\"help\":{Json(a.Help)},\"parameters\":[" + string.Join(",", a.Parameters.Select(p =>
+                $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}}}")) + "]}")) + "]";
 
         context.AddSource("NstActions.g.cs", $$"""
             namespace Nst
@@ -146,6 +160,9 @@ public sealed class ActionGenerator : IIncrementalGenerator
                         {{usage}}
                     };
 
+                    /// <summary>Every action, its help and its parameters, as one JSON array: what nst actions --json prints.</summary>
+                    public const string Model = {{SymbolDisplay.FormatLiteral(model, quote: true)}};
+
                     /// <summary>Runs the action args name, printing through the line cap; unknown or ill-formed calls print usage and return 1.</summary>
                     public static int Run(string[] args, global::System.IO.TextWriter writer)
                     {
@@ -154,11 +171,15 @@ public sealed class ActionGenerator : IIncrementalGenerator
                         {
                             switch (args.Length > 0 ? args[0] : "")
                             {
-            {{cases}}                                default: break;
+            {{cases}}                                case "actions" when args.Length == 2 && args[1] == "--json":
+                                    output.WriteLine(Model);
+                                    return 0;
+                                default: break;
                             }
                             output.WriteLine("usage:");
                             foreach (var line in Usage) output.WriteLine("  nst " + line);
-                            return 1;
+                            output.WriteLine("  nst actions --json  every action as JSON");
+                            return args.Length == 1 && args[0] == "--help" ? 0 : 1;
                         }
                         finally { output.Flush(); }
                     }
