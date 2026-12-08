@@ -407,6 +407,30 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.Equal((ChatState.Printed, "b"), (records[1].State, records[1].Session));
     }
 
+    [Fact]
+    public void C14_a_sent_message_whose_producer_comes_back_in_another_session_is_sent_there_and_never_takes_an_answer_at_its_old_mark()
+    {
+        // The message never reaches session a; session b already holds an equal message and a reply to it at a's mark.
+        var producer = new FakeProducer { LagReads = 1000 };
+        producer.AfterSend = text =>
+        {
+            if (producer.Session == "b") return;
+            producer.Switch("b");
+            producer.Answer = _ => "b's earlier reply";
+            producer.Record("hi");
+            producer.Answer = t => "answer: " + t;
+            producer.LagReads = 0;
+        };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        Assert.Equal(["hi", "hi"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        Assert.Equal(0, Count(shown, "b's earlier reply"));
+        Assert.Equal(1, Count(shown, Answered(1, "answer: hi")));
+        var record = Assert.Single(Journal());
+        Assert.Equal((ChatState.Printed, "b", 2L), (record.State, record.Session, record.Mark));
+    }
+
     /// <summary>The one line that shows message id as unknown.</summary>
     static int UnknownLines(string shown, long id) => Reasons(shown).Count(r => r.StartsWith($"nst: message {id}: unknown:", StringComparison.Ordinal));
 

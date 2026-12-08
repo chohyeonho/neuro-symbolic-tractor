@@ -514,7 +514,8 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     /// <summary>Whether the transcript holds m after its mark, and its whole answer once the producer's turn ended.</summary>
     (bool Seen, string? Answer) Look(ChatRecord m)
     {
-        if (m.Mark < 0) return (false, null);
+        // A mark indexes one session's transcript, so it is never read against another session's.
+        if (m.Mark < 0 || Moved(m)) return (false, null);
         var entries = producer.After(m.Mark);
         var at = -1;
         for (var i = 0; i < entries.Count && at < 0; i++)
