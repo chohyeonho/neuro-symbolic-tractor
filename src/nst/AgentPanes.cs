@@ -109,7 +109,7 @@ public sealed class AgentPanes(Herdr herdr)
     public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd)
     {
         var name = SessionName(cwd);
-        return Held(name, () => herdr.Running(name) ? (name, (Opened?)null) : (name, Up(program, cwd)));
+        return Held<(string, Opened?)>(name, () => herdr.Running(name) ? (name, null) : (name, Up(program, cwd)));
     }
 
     /// <summary>Refuses a program with a control character, which a terminal acts on instead of passing, whatever the shell.</summary>
