@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # C# is read from source without a build, so the check does not depend on the SDK the build pins.
+      # C# is read from source without a build, but CodeQL still restores packages with the SDK global.json pins; a runner without it resolves fewer dependencies.
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           # A pinned CLI, so the run never falls back from the feature flags to whatever the action ships.
@@ -84,13 +84,17 @@ jobs:
           persist-credentials: false
 
       - name: Fail on a suppression without a rule and a reason
-        # A suppression names its rule and a reason: the legacy comment that silences every CodeQL query on a line fails, a Semgrep skip passes only as 'nosemgrep: rule-id -- reason', and codeql[rule-id] needs text after it.
+        # In C# files, the code both scanners read, a suppression names its rule and a reason: the legacy comment that silences every CodeQL query on a line fails, a Semgrep skip (nosemgrep or nosem, any case) passes only as 'nosemgrep: rule-id -- reason', and codeql[rule-id] (any case) needs text after it; a grep that errors fails the step.
         run: |
           git config --global --add safe.directory "$PWD"
+          found() { git ls-files -z -- '*.cs' | xargs -0 -r sh -c 'grep -nHiE -e "$0" -- "$@"; [ $? -le 1 ]' "$1"; }
+          found '(^|[^[:alnum:]_])l[g]tm([^[:alnum:]_]|$)' > /tmp/lgtm.txt
+          found '(^|[^[:alnum:]_])nos[e]m(grep)?([^[:alnum:]_]|$)' > /tmp/nosem.txt
+          found 'c[o]deql\[' > /tmp/codeql.txt
           {
-            git ls-files -z | xargs -0 grep -nEi 'l[g]tm'
-            git ls-files -z | xargs -0 grep -nE 'nos[e]mgrep' | grep -vE 'nos[e]mgrep:[[:space:]]*[A-Za-z0-9_.-]+[[:space:]]+--[[:space:]]+[^[:space:]]'
-            git ls-files -z | xargs -0 grep -nE 'c[o]deql\[[^]]*\]' | grep -vE 'c[o]deql\[[^]]+\][[:space:]]*[^[:space:]]'
+            cat /tmp/lgtm.txt
+            grep -viE 'nos[e]m(grep)?:[[:space:]]*[A-Za-z0-9_.-]+(,[[:space:]]*[A-Za-z0-9_.-]+)*[[:space:]]+--[[:space:]]+[^[:space:]]' /tmp/nosem.txt
+            grep -viE 'c[o]deql\[[^]]+\][[:space:]]*[^[:space:]]' /tmp/codeql.txt
           } > /tmp/suppressions.txt || true
           cat /tmp/suppressions.txt
           test ! -s /tmp/suppressions.txt
