@@ -488,12 +488,14 @@ public class VerifierContractTests
     }
 
     /// <summary>What JevHttp throws at a loopback server that reads the request head, writes reply, and then sends nothing
-    /// more while keeping the connection open.</summary>
-    static async Task<Exception?> SendToStalledServer(string reply, int timeoutMs)
+    /// more while keeping the connection open; whether the server had written the reply by the time JevHttp threw; and how
+    /// long JevHttp took.</summary>
+    static async Task<(Exception? Fault, bool ReplyWritten, TimeSpan Elapsed)> SendToStalledServer(string reply, int timeoutMs)
     {
         using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
         using var release = new CancellationTokenSource();
+        var written = new TaskCompletionSource();
         var server = Task.Run(async () =>
         {
             using var client = await listener.AcceptTcpClientAsync(release.Token);
@@ -508,12 +510,16 @@ public class VerifierContractTests
             }
             await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(reply), release.Token);
             await stream.FlushAsync(release.Token);
+            written.SetResult();
             await Task.Delay(Timeout.Infinite, release.Token);
         });
         try
         {
             var url = $"http://127.0.0.1:{((System.Net.IPEndPoint)listener.LocalEndpoint).Port}/";
-            return await Record.ExceptionAsync(() => Task.Run(() => new JevHttp(url, timeoutMs).Send("{}", "k")).WaitAsync(TimeSpan.FromMinutes(1)));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The minute is only a guard against a hang; a TimeoutException from it has not JevHttp's message.
+            var fault = await Record.ExceptionAsync(() => Task.Run(() => new JevHttp(url, timeoutMs).Send("{}", "k")).WaitAsync(TimeSpan.FromMinutes(1)));
+            return (fault, written.Task.IsCompleted, clock.Elapsed);
         }
         finally
         {
@@ -526,15 +532,18 @@ public class VerifierContractTests
     [Fact]
     public async Task C17_jev_http_throws_the_status_of_a_failed_reply_without_waiting_for_its_body()
     {
-        var fault = await SendToStalledServer("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"error\":", 5000);
+        var (fault, _, _) = await SendToStalledServer("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"error\":", 5000);
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, Assert.IsType<HttpRequestException>(fault).StatusCode);
     }
 
     [Fact]
     public async Task C17_jev_http_times_out_on_a_success_whose_body_stalls()
     {
-        var fault = await SendToStalledServer("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"answers\":", 1000);
-        Assert.IsType<TimeoutException>(fault);
+        var (fault, replyWritten, elapsed) = await SendToStalledServer("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"answers\":", 1000);
+        // The deadline fired on the body, after the server wrote its head, and JevHttp's own deadline fired, not the guard minute.
+        Assert.True(replyWritten, "the server had not written its reply head, so the deadline fired before the body");
+        Assert.Equal("Jev did not answer within 1000 ms", Assert.IsType<TimeoutException>(fault).Message);
+        Assert.True(elapsed < TimeSpan.FromSeconds(30), $"JevHttp took {elapsed}");
     }
 
     [Theory]
