@@ -125,6 +125,9 @@ public sealed class ChatConsole(Stream input, Stream output) : IChatPane
 /// <summary>The JSON file holding every accepted message and its state, replaced whole on each change.</summary>
 public sealed class ChatJournal(string file)
 {
+    /// <summary>The chat journal of the agents' session, next to the machine file.</summary>
+    public static string Of(string session) => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json");
+
     static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>Every message in the journal, in id order.</summary>
@@ -493,7 +496,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
         var (herdr, files) = (Herdr.Pinned(), AgentFiles.Of(machine));
         var link = new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files);
-        var journal = new ChatJournal(Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json"));
+        var journal = new ChatJournal(ChatJournal.Of(session));
         var limits = ChatLimits.Configured();
         // One window per session, so two never send the same journaled message.
         using var one = new Mutex(false, @"Global\" + session + ".chat");

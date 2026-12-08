@@ -45,3 +45,19 @@ calls the Jev web API.
 - **S8** The chat window checks each answer before it prints it. A refused answer does not print. One reason line
   `nst: message N: ...` prints in its place, with the quoted line, and the message ends as `Refused` with the reason
   kept. The answer stays in the producer's transcript, and the message is not sent again.
+
+## At the hand-off
+
+The same check runs before a work order goes out, since a worker that took a misread order has already started by the
+time the answer is checked. The case: order 0150 told a consumer to cut the EditMode tests because of his 01:39 question.
+
+- **S9** `nst order` checks the task before it journals it, with `OrderCheck`, against his newest message in the chat
+  journal of the agents' session. With no message there, the task is journaled unchecked.
+- **S10** His newest message is a question when it ends with a question mark. When it is a question, the task holds its
+  text, and the task changes code (it says cut, remove, delete, drop, rewrite, refactor, replace, rename, revert, change,
+  fix or branch), the order is refused unless the task quotes in double quotes six characters or more of an earlier
+  message of his. A question of his is not an instruction (owner rule ambiguous-line-ask-before-flip, 11-30 04:28).
+  Jev is not asked.
+- **S11** Otherwise the task goes through `SaidCheck` with the task in the reply's place: his related lines are recalled
+  for his newest message and the task, and the same threshold and failures apply (S1 to S7). A refused order is not
+  journaled; `nst order` prints the reason after `nst:` and exits 1.

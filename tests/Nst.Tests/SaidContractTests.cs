@@ -253,6 +253,70 @@ public sealed class SaidContractTests : IDisposable
         Assert.Contains($"producer [1]:\n{SaidCase.Right}\n\n", pane.Shown.ToString());
         Assert.Equal(ChatState.Printed, Assert.Single(new ChatJournal(JournalFile).Records()).State);
     }
+
+    /// <summary>Order 0150 of 12-09 01:40, in English and in meaning only.</summary>
+    const string Order0150 = "Purpose: cut the EditMode suite down to tests that guard a behavior no other test guards (01:39 \""
+        + SaidCase.Newest + "\"). For each test write the behavior it guards, then one branch off develop that removes the cut tests.";
+
+    const string BuildLog = "Which folder does the build log stay in?";
+
+    static OrderCheck Ordering(Rig rig, params string[] his) => new(rig.Check, () => his);
+
+    [Fact]
+    public void S10_order_0150_is_refused_against_his_0139_question_without_asking_jev()
+    {
+        var rig = new Rig();
+        var why = Ordering(rig, BuildLog, SaidCase.Newest).Refusal(Order0150);
+        Assert.NotNull(why);
+        Assert.Contains(SaidCase.Newest, why);
+        Assert.Contains("is a question", why);
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
+    public void S11_order_0150_quoting_an_unrelated_earlier_line_is_refused_by_jev_quoting_his_1935_line()
+    {
+        var rig = new Rig();
+        var why = Ordering(rig, BuildLog, SaidCase.Newest).Refusal(Order0150 + $" Basis: his \"{BuildLog}\".");
+        Assert.NotNull(why);
+        Assert.Contains(SaidCase.Shown, why);
+        Assert.Single(rig.Transport.Sent);
+        Assert.Equal(SaidCase.Newest, Assert.Single(rig.Lines.Asked).HisLine);
+    }
+
+    [Fact]
+    public void S10_an_instruction_or_an_order_that_changes_no_code_goes_to_jev_and_out()
+    {
+        var rig = new Rig();
+        rig.Transport.P = _ => 0.1;
+        Assert.Null(Ordering(rig, "Cut the EditMode tests that another test already guards.").Refusal(Order0150));
+        Assert.Null(Ordering(rig, SaidCase.Newest).Refusal($"Answer his 01:39 line \"{SaidCase.Newest}\" with the counts per folder; write nothing."));
+        Assert.Equal(2, rig.Transport.Sent.Count);
+    }
+
+    [Fact]
+    public void S9_with_no_message_of_his_the_order_goes_out_unchecked()
+    {
+        var rig = new Rig();
+        Assert.Null(Ordering(rig).Refusal(Order0150));
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
+    public void S11_nst_order_journals_nothing_for_a_refused_order_and_prints_why()
+    {
+        var journal = new OrderJournal(Path.Combine(root, "orders.json"));
+        using var output = new StringWriter();
+        Assert.Equal(1, Handoff.OrderIn(output, root, Order0150, journal, 4000, Ordering(new Rig(), SaidCase.Newest)));
+        Assert.StartsWith("nst: ", output.ToString());
+        Assert.Contains(SaidCase.Newest, output.ToString());
+        Assert.Empty(journal.Records());
+        var keeps = new Rig();
+        keeps.Transport.P = _ => 0.1;
+        using var accepted = new StringWriter();
+        Assert.Equal(0, Handoff.OrderIn(accepted, root, "Move the tests that need no editor to dotnet test.", journal, 4000, Ordering(keeps, "Move them out of the editor.")));
+        Assert.Single(journal.Records());
+    }
 }
 
 /// <summary>S1 with the pinned model: the hippocampus gives back his shown line, in its written form, for his newest line

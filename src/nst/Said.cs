@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Nst;
 
@@ -30,12 +31,13 @@ public sealed class SaidCheck : IReplyCheck
     readonly IHisLines lines;
     readonly Jev judge;
     readonly double floor;
+    readonly string what;
 
-    /// <summary>A check of a reply against the lines lines retrieves, judged by judge, refusing at floor or above.</summary>
-    public SaidCheck(IHisLines lines, Jev judge, double floor)
+    /// <summary>A check of a reply, called what in its reasons, against the lines lines retrieves, judged by judge, refusing at floor or above.</summary>
+    public SaidCheck(IHisLines lines, Jev judge, double floor, string what = "answer")
     {
         if (floor is not (>= 0 and <= 1)) throw new ArgumentOutOfRangeException(nameof(floor), floor, "is not a probability from 0 to 1");
-        (this.lines, this.judge, this.floor) = (lines, judge, floor);
+        (this.lines, this.judge, this.floor, this.what) = (lines, judge, floor, what);
     }
 
     /// <summary>The floor verification uses, JevFitFloor.</summary>
@@ -46,14 +48,14 @@ public sealed class SaidCheck : IReplyCheck
         IReadOnlyList<string> related;
         // Only the type: a message may hold a path or his words.
         try { related = lines.For(hisLine, reply); }
-        catch (Exception e) { return $"the answer is held back: his related lines could not be retrieved ({e.GetType().Name})"; }
+        catch (Exception e) { return $"the {what} is held back: his related lines could not be retrieved ({e.GetType().Name})"; }
         if (related.Count == 0) return null;
         var problem = $"His newest line: {hisLine}\nThe reply to it: {reply}";
         var answer = judge.Ask([.. related.Select(line => new JevCase(problem, [line]))], Question);
-        if (answer.Fit is not { } p) return $"the answer is held back: it was not checked against his related lines: {answer.Error}";
+        if (answer.Fit is not { } p) return $"the {what} is held back: it was not checked against his related lines: {answer.Error}";
         var worst = Enumerable.Range(0, p.Length).MaxBy(i => p[i]);
         return p[worst] >= floor
-            ? $"the answer is held back: its reading of his line \"{hisLine}\" contradicts or ignores his line \"{related[worst]}\" (Jev {p[worst].ToString(CultureInfo.InvariantCulture)})"
+            ? $"the {what} is held back: its reading of his line \"{hisLine}\" contradicts or ignores his line \"{related[worst]}\" (Jev {p[worst].ToString(CultureInfo.InvariantCulture)})"
             : null;
     }
 }
@@ -75,4 +77,35 @@ public sealed class HippocampusLines(EpisodeStore store, Store strategies, Func<
     public static string Line(Episode episode) => $"[{episode.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)}] {episode.Situation.Words}";
 
     public void Dispose() => (made as IDisposable)?.Dispose();
+}
+
+/// <summary>Holds back a work order made from his newest message before it goes out: a question taken as an order to change
+/// code, or a reading Jev finds against his recalled lines.</summary>
+/// <remarks>his gives his chat messages, oldest first. See contracts/said-vs-answer.md S9 to S11.</remarks>
+public sealed partial class OrderCheck(IReplyCheck said, Func<IReadOnlyList<string>> his)
+{
+    [GeneratedRegex(@"\b(cut|cuts|remove|removes|delete|deletes|drop|drops|rewrite|refactor|replace|rename|revert|change|changes|fix|fixes|branch)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ChangeWord();
+
+    [GeneratedRegex("\"([^\"]{6,})\"")]
+    private static partial Regex Quoted();
+
+    /// <summary>Whether his line is a question: it ends with a question mark.</summary>
+    public static bool IsQuestion(string line) => line.TrimEnd() is { Length: > 0 } t && t[^1] is '?' or '？';
+
+    /// <summary>Null when the task may be journaled, else why not.</summary>
+    public string? Refusal(string task)
+    {
+        var lines = his().Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+        if (lines.Count == 0) return null;
+        var newest = lines[^1];
+        var earlier = lines.Take(lines.Count - 1).Where(l => Plain(l) != Plain(newest)).Select(Plain).ToList();
+        if (IsQuestion(newest) && Plain(task).Contains(Plain(newest), StringComparison.Ordinal) && ChangeWord().IsMatch(task)
+            && !Quoted().Matches(task).Select(m => Plain(m.Groups[1].Value)).Any(q => earlier.Any(l => l.Contains(q, StringComparison.Ordinal))))
+            return $"the order is held back: his newest line \"{newest}\" is a question, and the order changes code because of it without quoting an "
+                + "earlier line of his as its basis; answer his question, and ask before changing work (ambiguous-line-ask-before-flip, 11-30 04:28)";
+        return said.Refusal(newest, task);
+    }
+
+    static string Plain(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

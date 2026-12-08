@@ -199,7 +199,9 @@ line, the cause and what to do instead.
 Before the chat window prints the producer's answer, it recalls his lines for his message and the answer, and asks Jev
 whether the answer's reading of his message contradicts or ignores each of them. At `JevFitFloor` or above, or when Jev
 gives no answer, the answer does not print: a reason line quotes his line it went against, and the message ends as
-`Refused`. `contracts/said-vs-answer.md` states each clause, and `SaidContractTests` tests them.
+`Refused`. `nst order` holds a work order the same way before it journals it, and also refuses one that changes code
+because of a question of his unless it quotes an earlier line of his as its basis. `contracts/said-vs-answer.md` states
+each clause, and `SaidContractTests` tests them.
 
 ### The GPU, and where it is missing
 
