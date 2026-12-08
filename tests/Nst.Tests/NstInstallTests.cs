@@ -27,6 +27,20 @@ public sealed class NstInstallTests : IDisposable
     }
 
     [Fact]
+    public void The_installed_nst_deletes_the_old_exe_an_install_it_ran_left_beside_it()
+    {
+        var bin = Path.Combine(root, "bin");
+        var path = Path.Combine(root, "other");
+        using (var output = new StringWriter())
+            Assert.True(new NstInstall(bin, () => path, p => path = p).Into(output, Settings.Value("NstProject")) == 0, output.ToString());
+        var exe = Assert.Single(Directory.GetFiles(bin));
+        // What an install run by this exe leaves: its own image, renamed aside and still mapped when the install ended.
+        File.Copy(exe, $"{exe}.old-{Guid.NewGuid():N}");
+        Proc.Run(exe, [], null, 30000);
+        Assert.Equal([exe], Directory.GetFiles(bin));
+    }
+
+    [Fact]
     public void Keeps_the_old_nst_when_the_path_cannot_be_written()
     {
         var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;

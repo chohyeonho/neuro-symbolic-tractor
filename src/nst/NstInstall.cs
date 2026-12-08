@@ -92,6 +92,15 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         return path.Split(Path.PathSeparator).Any(p => p.Trim().Length > 0 && string.Equals(Norm(p), Norm(folder), cmp));
     }
 
+    /// <summary>Deletes the old exes an install left beside the running nst at exe, which Windows kept while that nst ran.</summary>
+    /// <remarks>An nst exe run from anywhere else, as dotnet runs it in a build folder, deletes nothing.</remarks>
+    public static void Sweep(string? exe)
+    {
+        if (exe is null || !Path.GetFileName(exe).Equals(ExeName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
+        try { foreach (var old in Directory.GetFiles(Path.GetDirectoryName(exe)!, Path.GetFileName(exe) + ".old-*")) TryDelete(old); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+    }
+
     static void TryDelete(string file)
     {
         try { File.Delete(file); }
