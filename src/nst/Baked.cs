@@ -23,12 +23,14 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
     public string Json() => JsonSerializer.Serialize(this, Options).ReplaceLineEndings("\n") + "\n";
 
     /// <summary>Reads the authored form: under "# Knowledge", a "## id" heading, "Keywords:" and "Related:" lines and the text;
-    /// under "# Problems", one "- problem -> id, id" line per problem.</summary>
-    /// <remarks>Refuses an id written twice, a problem without its ids, and a relation or problem naming an id nobody wrote.</remarks>
+    /// under "# Problems" and "# Held-out problems", one "- problem -> id, id" line per problem.</summary>
+    /// <remarks>Refuses an id written twice, a problem without its ids, a relation or problem naming an id nobody wrote, and a
+    /// problem that is both known and held out.</remarks>
     public static Baked Parse(string markdown)
     {
         var knowledge = new List<Knowledge>();
         var problems = new List<Problem>();
+        var heldOut = new List<Problem>();
         string section = "", id = "";
         string[] keywords = [], related = [];
         var text = new List<string>();
@@ -47,18 +49,30 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
             else if (section == "Knowledge" && id.Length > 0 && line.StartsWith("Keywords:", StringComparison.Ordinal)) keywords = Items(line["Keywords:".Length..]);
             else if (section == "Knowledge" && id.Length > 0 && line.StartsWith("Related:", StringComparison.Ordinal)) related = Items(line["Related:".Length..]);
             else if (section == "Knowledge" && id.Length > 0 && line.Length > 0) text.Add(line);
-            else if (section == "Problems" && line.StartsWith("- ", StringComparison.Ordinal))
+            else if (section is "Problems" or "Held-out problems" && line.StartsWith("- ", StringComparison.Ordinal))
             {
                 var arrow = line.LastIndexOf(" -> ", StringComparison.Ordinal);
                 if (arrow < 0) throw new FormatException($"a problem needs ' -> ' and the ids that solve it: {line}");
-                problems.Add(new(line[2..arrow].Trim(), Items(line[(arrow + 4)..])));
+                (section == "Problems" ? problems : heldOut).Add(new(line[2..arrow].Trim(), Items(line[(arrow + 4)..])));
             }
         }
         Close();
         if (knowledge.GroupBy(k => k.Id).FirstOrDefault(g => g.Count() > 1) is { } twice) throw new FormatException($"knowledge {twice.Key} is written twice");
         var ids = knowledge.Select(k => k.Id).ToHashSet();
-        var unknown = knowledge.SelectMany(k => k.Related).Concat(problems.SelectMany(p => p.Relevant)).Where(r => !ids.Contains(r)).Distinct().ToList();
-        return unknown.Count == 0 ? new([.. knowledge], [.. problems]) : throw new FormatException($"unknown knowledge ids: {string.Join(", ", unknown)}");
+        var unknown = knowledge.SelectMany(k => k.Related).Concat(problems.Concat(heldOut).SelectMany(p => p.Relevant)).Where(r => !ids.Contains(r)).Distinct().ToList();
+        if (unknown.Count > 0) throw new FormatException($"unknown knowledge ids: {string.Join(", ", unknown)}");
+        var baked = new Baked([.. knowledge], [.. problems]) { HeldOut = [.. heldOut] };
+        return baked.Overlap() is { } both ? throw new FormatException(Both + both) : baked;
+    }
+
+    /// <summary>What a refused overlap says, before the problem's text.</summary>
+    public const string Both = "a problem is both known and held out: ";
+
+    /// <summary>The first held-out problem whose trimmed text is also a known problem's, or null when there is none.</summary>
+    public string? Overlap()
+    {
+        var known = (Problems ?? []).Select(p => p.Text.Trim()).ToHashSet(StringComparer.Ordinal);
+        return (HeldOut ?? []).Select(p => p.Text.Trim()).FirstOrDefault(known.Contains);
     }
 
     [NstAction("bake", "bake the knowledge written in Markdown at source into the JSON a run reads, at target")]
