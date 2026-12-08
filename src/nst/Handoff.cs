@@ -7,7 +7,12 @@ using System.Text.Json.Nodes;
 namespace Nst;
 
 /// <summary>The handoff's limits: the longest task, the orders out with consumers at once, the tries to hand one order, and a consumer's time for its result.</summary>
-public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, int ResultMs);
+public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, int ResultMs)
+{
+    /// <summary>The limits Directory.Build.props sets.</summary>
+    public static HandoffLimits Configured() =>
+        new(Settings.Positive("OrderTaskMax"), Settings.Positive("ConsumerMax"), Settings.Positive("OrderHandTries"), Settings.Positive("OrderResultMs"));
+}
 
 /// <summary>Where an order got to; Done and Failed end it.</summary>
 public enum OrderState { Queued, Handing, Handed, Done, Failed }
