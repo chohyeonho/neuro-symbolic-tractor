@@ -20,6 +20,9 @@ jobs:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # On a pull request the action would keep only results on changed lines; a fork's pull request is gated by this run alone, so it gets the whole tree.
+    env:
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: false
     # The repository is public, so the results also go to its Security tab.
     permissions:
       contents: read
