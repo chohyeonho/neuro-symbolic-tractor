@@ -83,8 +83,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # A suppression names its rule and a reason: the legacy comment that silences every CodeQL query on a line fails, a Semgrep skip passes only as 'nosemgrep: rule-id -- reason', and codeql[rule-id] needs text after it.
       - name: Fail on a suppression without a rule and a reason
+        # A suppression names its rule and a reason: the legacy comment that silences every CodeQL query on a line fails, a Semgrep skip passes only as 'nosemgrep: rule-id -- reason', and codeql[rule-id] needs text after it.
         run: |
           git config --global --add safe.directory "$PWD"
           {
@@ -95,5 +95,6 @@ jobs:
           cat /tmp/suppressions.txt
           test ! -s /tmp/suppressions.txt
 
-      # Scans every tracked file but those .semgrepignore lists, tests included; any finding fails the job.
-      - run: semgrep scan --config p/csharp --metrics=off --error
+      - name: Scan with Semgrep's C# rules
+        # Scans every tracked file but those .semgrepignore lists, tests included; any finding fails the job.
+        run: semgrep scan --config p/csharp --metrics=off --error
