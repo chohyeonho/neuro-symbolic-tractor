@@ -213,7 +213,8 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     ? $"                    int a{i} = {p.Default ?? "0"};\n                    if ({given} && !int.TryParse(args[{i + 1}], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out a{i})) break;\n"
                     : $"                    string a{i} = {given} ? args[{i + 1}] : {p.Default ?? "\"\""};\n");
             }
-            cases.Append($"                    return {a.Call}(output{string.Concat(Enumerable.Range(0, a.Parameters.Count).Select(i => $", a{i}"))});\n                }}\n");
+            // Typed as TextWriter, the writer cannot pick a generic overload of the action's name over the action itself.
+            cases.Append($"                    return {a.Call}((global::System.IO.TextWriter)output{string.Concat(Enumerable.Range(0, a.Parameters.Count).Select(i => $", a{i}"))});\n                }}\n");
         }
         var usage = string.Join(",\n            ", actions.Select(a =>
             SymbolDisplay.FormatLiteral(string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]"))) + "  " + a.Help, quote: true)));
