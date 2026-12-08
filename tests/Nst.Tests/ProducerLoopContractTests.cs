@@ -539,7 +539,8 @@ public sealed class ProducerLoopContractTests : IDisposable
 
     /// <summary>A loop judged by the real Verifier over the standard world, with a Lean that checks and a Jev that agrees.</summary>
     Loop Verified(FakeRetrieval retrieval) =>
-        new(retrieval, new VerifierJudge(new Verifier(retrieval, new Jev(new AgreeingJev(), "jev-test", () => "test-key"), new CheckingLean(), "Article0.lean",
+        new(retrieval, new VerifierJudge(new Verifier(retrieval, new Jev(new AgreeingJev(), "jev-test", () => "test-key"), new CheckingLean(),
+            Path.Combine(AppContext.BaseDirectory, "lean", "Article0.lean"),
             double.Parse(Settings.Value("JevFitFloor"), CultureInfo.InvariantCulture))), Seed(Current), Step, Most);
 
     [Fact]
