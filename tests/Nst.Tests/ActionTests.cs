@@ -87,6 +87,10 @@ public class ActionTests
         Assert.EndsWith("x\nspilled\n", Run("spill", (Cap("NstMaxOutputLines") * 2).ToString()));
 
     [Fact]
+    public void Keeps_every_line_of_a_failure_reason_joined_on_one_line() =>
+        Assert.Equal("1:Error: cannot connect | Caused by: | os error 2\n", Run("spill", "0", "Error: cannot connect\n\nCaused by:\n  os error 2"));
+
+    [Fact]
     public void Keeps_a_long_failure_reason_after_spent_output_within_both_caps()
     {
         var (lines, chars) = (Cap("NstMaxOutputLines"), Cap("NstMaxOutputChars"));

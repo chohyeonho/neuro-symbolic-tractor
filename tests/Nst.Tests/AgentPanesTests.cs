@@ -145,6 +145,28 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void A_consumer_tab_whose_shell_stands_elsewhere_is_closed_and_a_control_character_opens_none()
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        // The pane's shell reports root as its folder, as a profile that changes folder would leave it.
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"label\":\"producer\",\"workspace_id\":\"w1\"}]}}"],
+            ["tab create"] = ["{\"result\":{\"root_pane\":{\"tab_id\":\"w1:t2\",\"pane_id\":\"w1:p2\"}}}"],
+            ["pane process-info"] = [$"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"bash\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(root)}}}]}}}}}}"],
+        });
+        string[] Calls() => File.Exists(Path.Combine(dir, "calls.txt")) ? File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()).ToArray() : [];
+        var panes = new AgentPanes(herdr);
+
+        Assert.Contains("control character", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git", "a\nb"], "s", work, "consumer")).Message);
+        Assert.DoesNotContain("tab create", Calls());
+        Assert.Contains($"not {work}", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git"], "s", work, "consumer")).Message);
+        Assert.Contains("tab close", Calls());
+        Assert.DoesNotContain("pane run", Calls());
+    }
+
+    [Fact]
     public void The_machine_files_work_folder_wins_over_the_folder_nst_runs_in()
     {
         var work = Directory.CreateDirectory(Temp()).FullName;

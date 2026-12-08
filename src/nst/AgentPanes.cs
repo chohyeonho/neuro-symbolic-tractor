@@ -29,19 +29,39 @@ public sealed class AgentPanes(Herdr herdr)
     }
 
     /// <summary>A consumer tab labeled label in the running session name, in folder, running program; returns its pane and the folder Herdr reports for it.</summary>
-    /// <remarks>A missing folder, a session that is not running and a label another tab has are refused before any tab opens.</remarks>
+    /// <remarks>A missing folder, a session that is not running, a label another tab has and a control character in program
+    /// are refused before any tab opens. Any later failure, such as a shell profile that moved the shell to another folder,
+    /// closes the new tab again, so its label stays free.</remarks>
     public (string Pane, string Folder) Consumer(IReadOnlyList<string> program, string name, string folder, string label)
     {
         if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
+        NoControlCharacter(program);
         if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");
         var tabs = herdr.Tabs(name);
         if (tabs.Any(t => t.Label == label)) throw new InvalidOperationException($"no consumer tab opened: the session already has a tab labeled {label}; give another name");
         var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
-        var pane = herdr.NewTab(session, label, folder);
-        var opened = herdr.PaneFolder(session, pane);
-        herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program));
-        return (pane, opened);
+        var (tab, pane) = herdr.NewTab(session, label, folder);
+        try
+        {
+            var opened = herdr.PaneFolder(session, pane);
+            if (!SameFolder(opened, folder))
+                throw new InvalidOperationException($"consumer tab closed: its shell stands in {opened}, not {folder}; the shell's profile changes the folder");
+            herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program));
+            return (pane, opened);
+        }
+        catch
+        {
+            // The failure that brought us here stays the error; a tab that will not close is left to the owner.
+            try { herdr.CloseTab(session, tab); }
+            catch (InvalidOperationException) { }
+            throw;
+        }
     }
+
+    /// <summary>Whether two paths name the same folder, ignoring case where Windows does.</summary>
+    static bool SameFolder(string a, string b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>The session name of a folder, the same on every run, so a later nst up in that folder finds the session.</summary>
     public static string SessionName(string folder)
@@ -52,21 +72,33 @@ public sealed class AgentPanes(Herdr herdr)
     }
 
     /// <summary>The folder's session: the running one if there is one, else one Up opens; Opened is null when it was running.</summary>
+    /// <remarks>Another nst up for the same folder on this machine waits until this one is done, so only one opens the session.</remarks>
     public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd)
     {
         var name = SessionName(cwd);
-        return herdr.Running(name) ? (name, null) : (name, Up(program, cwd));
+        using var one = new Mutex(false, name);
+        // A holder that died leaves the mutex abandoned, and the wait then owns it.
+        try { one.WaitOne(); }
+        catch (AbandonedMutexException) { }
+        try { return herdr.Running(name) ? (name, null) : (name, Up(program, cwd)); }
+        finally { one.ReleaseMutex(); }
+    }
+
+    /// <summary>Refuses a program with a control character, which a terminal acts on instead of passing, whatever the shell.</summary>
+    static void NoControlCharacter(IReadOnlyList<string> program)
+    {
+        for (var i = 0; i < program.Count; i++)
+            if (program[i].Any(char.IsControl))
+                throw new InvalidOperationException($"AgentProgram element {i} holds a control character (U+{(int)program[i].First(char.IsControl):X4}), which a terminal acts on instead of passing.");
     }
 
     /// <summary>The command line that runs program in shell with every argument arriving unchanged, or a refusal naming why it cannot.</summary>
     public static string Line(string shell, IReadOnlyList<string> program)
     {
+        NoControlCharacter(program);
         for (var i = 0; i < program.Count; i++)
         {
             var a = program[i];
-            // A line break or an escape typed into a terminal acts instead of arriving.
-            if (a.Any(char.IsControl))
-                throw new InvalidOperationException($"AgentProgram element {i} holds a control character (U+{(int)a.First(char.IsControl):X4}), which a terminal acts on instead of passing.");
             // cmd expands ! too when delayed expansion is on, and nst cannot see whether it is.
             var changed = shell switch
             {

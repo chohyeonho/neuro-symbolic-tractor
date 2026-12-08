@@ -83,10 +83,10 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     if (budget.Take(value)) inner.Write(value);
                 }
                 public override void Flush() => inner.Flush();
-                /// <summary>Writes the first line of a failure's reason in the room the budget kept for it, never splitting a surrogate pair.</summary>
+                /// <summary>Writes a failure's reason, its lines joined by ' | ', in the room the budget kept for it, never splitting a surrogate pair.</summary>
                 public void WriteReason(string reason)
                 {
-                    var line = reason.Split('\n')[0].TrimEnd('\r');
+                    var line = global::System.Text.RegularExpressions.Regex.Replace(reason.Trim(), @"\s*\r?\n\s*", " | ");
                     var room = budget.ReasonRoom() - CoreNewLine.Length;
                     if (room < 0) return;
                     if (line.Length > room)

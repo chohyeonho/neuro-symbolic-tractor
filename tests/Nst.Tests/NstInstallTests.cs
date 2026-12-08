@@ -25,4 +25,11 @@ public sealed class NstInstallTests : IDisposable
         var (_, shown, _) = Proc.Run(exe, [], null, 30000);
         Assert.Contains("nst up", shown);
     }
+
+    [Fact]
+    public void Finds_the_folder_on_the_path_when_the_entry_holds_a_variable()
+    {
+        Environment.SetEnvironmentVariable("NST_TEST_ROOT", root);
+        Assert.True(NstInstall.OnPath($"C:\\other{Path.PathSeparator}%NST_TEST_ROOT%{Path.DirectorySeparatorChar}bin", Path.Combine(root, "bin")));
+    }
 }
