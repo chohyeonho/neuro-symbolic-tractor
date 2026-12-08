@@ -276,7 +276,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
     }
 
     /// <summary>Every control character but line feed and tab as its U+XXXX escape, so no answer drives the pane's terminal.</summary>
-    static string Escaped(string text)
+    internal static string Escaped(string text)
     {
         var shown = new StringBuilder(text.Length);
         foreach (var c in text)
@@ -286,7 +286,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
     }
 
     /// <summary>Text on one line, its line breaks as spaces and other control characters escaped.</summary>
-    static string Line(string text) => Escaped(string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+    internal static string Line(string text) => Escaped(string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
 
     void Say(long? id, string reason) => Show((id is null ? "nst: " : $"nst: message {id}: ") + Line(reason) + "\n");
 
