@@ -149,6 +149,60 @@ The build refuses an action written wrong:
 | NST004 | a build with no `NstMaxOutputLines` or no `NstMaxOutputChars` |
 | NST005 | an action name that is not lower-case letters and digits in words joined by single dashes |
 
+## Retrieval
+
+The Consumer retrieves, from the knowledge written down, what a problem needs. Each piece of knowledge has its text, the
+keywords that name it, and the pieces it relates to. For each problem and each piece there are three scores:
+
+| Score | Worked out on | What it is |
+| --- | --- | --- |
+| semantic | GPU | the cosine of the problem's and the piece's embeddings |
+| keyword | CPU | the share of the piece's keywords the problem names |
+| relation | CPU | the best keyword score among the pieces it relates to, either way |
+
+A strategy is three weights, one per score, in that order. Each strategy adds the weighted scores and keeps, highest first,
+at most `RetrievalLimit` pieces that score above zero. A problem is solved when every piece it needs is among them.
+
+Knowledge is written in Markdown, in `knowledge/knowledge.md`: under `# Knowledge`, one `## name` heading per piece with its
+`Keywords:` and `Related:` lines and its text; under `# Problems`, one `- problem -> name, name` line per problem with the
+pieces that solve it. Baking refuses a relation or problem that names a piece nobody wrote. A run reads only the baked JSON,
+and `BakedTests` fails when the two files drift apart, so change the Markdown and bake again.
+
+```sh
+dotnet run --project src/nst -c Release -- model-install
+dotnet run --project src/nst -c Release -- bake knowledge/knowledge.md knowledge/baked.json
+dotnet run --project src/nst -c Release -- retrieve knowledge/baked.json "write the status line the build prints"
+```
+
+`retrieve` prints the names of what the stored strategy retrieves for the problem.
+
+The store, in the folder `StoreDir` names, keeps two files. `strategy.json` is the approved strategy every run starts from;
+before any approval it is `InitialStrategy` in `Directory.Build.props`. `history.jsonl` has one line per verdict on a
+candidate: when, the candidate, whether it was approved, and the evidence. A rejected candidate is recorded and never
+becomes the next run's strategy. An approved one is written whole aside and moved over `strategy.json`, so a write that
+stops halfway leaves the last approved strategy as it was.
+
+### The GPU, and where it is missing
+
+Work that runs in parallel runs on the GPU from the first skeleton on, and falls back to the CPU where the GPU is missing.
+
+- `src/native/score.cu` is a CUDA kernel that scores every row under every strategy at once; `Gpu` reaches it through
+  P/Invoke. The build compiles it with `nvcc` inside the developer environment of the MSVC toolset `NstMsvcToolset` names,
+  since nvcc of CUDA 12.6 accepts the toolsets of Visual Studio 2017 to 2022 only, and copies `nst_score.dll` next to nst.
+  A machine without `nvcc` builds no library and says so; there, or where CUDA finds no GPU, the CPU computes the same
+  scores. Once the kernel runs, a failed CUDA call fails the score with its CUDA error code.
+- Semantic scores come from a small embedding model, multilingual-e5-small, on ONNX Runtime: on the GPU through DirectML
+  when it opens, on the CPU otherwise. An embedding model turns text into a vector and generates nothing, so nst still runs
+  no local generative model. The model and its tokenizer are not in this repository. `model-install` downloads them from
+  the revisions `EmbedModel` and `EmbedTokenizer` pin, refuses both unless each SHA-256 is the pinned one, and keeps files
+  that already match; nst refuses to open a model whose bytes are not the pinned ones. To change the model, change both
+  addresses and both SHA-256 in one pull request. A model of another family also needs `Embedder.cs` changed: the
+  `query: ` and `passage: ` prefixes and the token id shift are e5's.
+
+The tests that run the model install it once per machine into `nst-tests` under the temp folder, never into the home
+folder, so their first run downloads it. A test of the GPU or DirectML path is skipped, with the reason, on a machine that
+falls back to the CPU; the CPU path is tested on every machine.
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
