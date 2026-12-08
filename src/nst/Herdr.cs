@@ -145,7 +145,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     public static bool Intact(string dir, string pinned)
     {
         var (exe, stamp) = (Path.Combine(dir, ExeName), Path.Combine(dir, Stamp));
-        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir is the install folder nst chose, never outside input
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir comes from the local HerdrHome setting or a caller-made temp folder, never from network or request input
         return File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp) == StampOf(pinned, exe);
     }
 
