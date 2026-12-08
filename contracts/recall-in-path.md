@@ -23,11 +23,11 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
 ## The query
 
 - **R4** The query is one problem text, its lines joined by a line feed: his prompt; then his earlier chat lines, the
-  last `RecallContextLines` messages of the chat journal before the one whose text is the prompt; then the tasks of
-  the last `RecallContextLines` open work orders (Queued, Handing or Handed) of the order journal, which is the
+  last `PromptQueryLines` messages of the chat journal before the one whose text is the prompt; then the tasks of
+  the last `PromptQueryLines` open work orders (Queued, Handing or Handed) of the order journal, which is the
   producer's work state. A line holds only what the journals hold; nothing is guessed.
 - **R5** The cases are what `Recall` gives for that problem under the strategy the Verifier last approved (`Store`,
-  else `InitialStrategy`), at most `RecallLimit` (3). A case is called up when a cue of the query names it and its score
+  else `InitialStrategy`), at most `RecallLimit`. A case is called up when a cue of the query names it and its score
   under the strategy is above zero, and the cases linked to it by a shared cause or by id come with it. None called up
   is 0 cases, and the hook then prints nothing.
 
@@ -60,4 +60,5 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
 
 - **R10** `nst up` does not register the hook for the producer agent yet. The producer's Claude Code settings need a
   UserPromptSubmit command hook that runs `nst recall-hook`. No nst action runs the Verifier over the problem set yet;
-  `RecallJournal.Problems` hands it to whoever does.
+  `RecallJournal.Problems` hands it to whoever does. The said-vs-answer path does not add misfit rows yet;
+  `RecallJournal.Misfit` takes who marks the case, for when it does.
