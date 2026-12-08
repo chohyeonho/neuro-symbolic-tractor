@@ -54,6 +54,16 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
             Assert.Contains("batch file", Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("powershell", ["npm.cmd", "config", "get", a])).Message);
     }
 
+    [Theory]
+    [InlineData("bash")]
+    [InlineData("sh")]
+    public void Refuses_every_character_cmd_reads_in_a_batch_launchers_arguments_in_git_bash_too(string shell)
+    {
+        // Git Bash starts a .cmd it is named through cmd as well, so the POSIX quotes do not keep cmd from reading these.
+        foreach (var a in new[] { "50%", "x^y", "a&echo_INJECTED", "a|b", "a<b", "a>b", "wow!" })
+            Assert.Contains("batch file", Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, [@"C:\Users\me\AppData\Roaming\npm\agent.cmd", a])).Message);
+    }
+
     [Fact]
     public void Passes_a_percent_sign_to_a_launcher_that_is_no_batch_file() =>
         Assert.Equal("& 'agent.exe' '50%'", AgentPanes.Line("powershell", ["agent.exe", "50%"]));
