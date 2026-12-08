@@ -302,7 +302,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         return m;
     }
 
-    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here")]
+    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and prints their lines here")]
     public static int Open(TextWriter output)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -313,7 +313,8 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
-        var link = new HerdrAgent(Herdr.Pinned(), session, AgentPanes.ProducerTab, AgentFiles.Of(machine));
+        var (herdr, files) = (Herdr.Pinned(), AgentFiles.Of(machine));
+        var link = new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files);
         var journal = new ChatJournal(Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json"));
         var limits = ChatLimits.Configured();
         // One window per session, so two never send the same journaled message.
@@ -325,7 +326,12 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             using var console = ChatConsole.Standard();
-            new ChatWindow(console, link, journal, limits).Run();
+            // The handoff prints its order lines in the same pane, so both write through one lock.
+            var pane = new LockedPane(console);
+            var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
+            handoff.Start();
+            try { new ChatWindow(pane, link, journal, limits).Run(); }
+            finally { handoff.Stop(); }
             return 0;
         }
         finally

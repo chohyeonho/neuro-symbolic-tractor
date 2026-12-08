@@ -252,6 +252,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Set once the pane closed or the session went, after which Step does nothing.</summary>
     bool stopped;
 
+    /// <summary>Whether Step stopped for good, because the pane closed or the session is gone.</summary>
+    public bool Stopped => stopped;
+
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
@@ -477,5 +480,83 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     {
         try { pane.Write(text); }
         catch (IOException e) { throw new PaneClosed(e); }
+    }
+}
+
+/// <summary>A chat pane whose writes take one lock, so the chat window and the handoff never interleave their text.</summary>
+public sealed class LockedPane(IChatPane pane) : IChatPane
+{
+    readonly Lock gate = new();
+
+    public string? ReadLine() => pane.ReadLine();
+
+    public void Write(string text)
+    {
+        lock (gate) pane.Write(text);
+    }
+}
+
+/// <summary>Steps a handoff on a thread of its own until stopped; a step that fails prints its reason, but not the same reason
+/// twice in a row, and the next step runs a fresh handoff.</summary>
+public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
+{
+    /// <summary>How often nst chat steps its handoff.</summary>
+    public const int StepMs = 250;
+
+    readonly ManualResetEventSlim stop = new();
+
+    Thread? thread;
+
+    /// <summary>The loop nst chat runs beside its window: a handoff over pane, the consumer tabs of session through herdr, and
+    /// the session's order journal, with the limits Directory.Build.props sets.</summary>
+    public static HandoffLoop Over(IChatPane pane, Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, AgentFiles files)
+    {
+        var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
+        var (hooks, startMs) = (Settings.Full(Settings.Value("GuardHooks")), Settings.Positive("HerdrTimeoutMs"));
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, machine, hooks, files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
+    }
+
+    public void Start()
+    {
+        thread = new Thread(Run) { IsBackground = true, Name = "handoff" };
+        thread.Start();
+    }
+
+    /// <summary>Stops stepping and waits for a step under way to end.</summary>
+    public void Stop()
+    {
+        stop.Set();
+        thread?.Join();
+    }
+
+    /// <summary>Whether the loop ended within ms, by Stop or because its handoff stopped.</summary>
+    public bool Ended(int ms) => thread is null || thread.Join(ms);
+
+    void Run()
+    {
+        var handoff = make();
+        string? said = null;
+        while (true)
+        {
+            try
+            {
+                handoff.Step();
+                // The pane closed or the session went; the chat window sees the same and ends too.
+                if (handoff.Stopped) return;
+                said = null;
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                handoff = make();
+                var reason = ChatWindow.Line(e.Message);
+                if (reason != said)
+                {
+                    try { pane.Write($"nst: {reason}\n"); }
+                    catch (IOException) { return; }
+                    said = reason;
+                }
+            }
+            if (stop.Wait(stepMs)) return;
+        }
     }
 }
