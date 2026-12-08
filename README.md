@@ -48,16 +48,18 @@ public static int Say(TextWriter output, string word, int times = 2) { ... }
 
 At build time the action generator (`src/Nst.Generators`) bakes every `[NstAction]` into `Nst.Actions`:
 registration, argument parsing (`string` and `int`, a default makes an argument optional), usage (`nst --help`), the action
-model as JSON (`nst actions --json`), and the output cap.
-Every call prints through the cap, the trusted limit `NstMaxOutputLines` in `Directory.Build.props`, so no action can print
-more lines than it allows. The build refuses an action written wrong:
+model as JSON (`nst actions --json`), and the output caps.
+The caps are the trusted limits `NstMaxOutputLines` and `NstMaxOutputChars` in `Directory.Build.props`, enforced while the
+call runs: the action's `TextWriter`, `Console.Out` and `Console.Error` share one budget of lines and characters, so no
+action prints more than they allow, however it prints, short of opening the raw output stream itself.
+The build refuses an action written wrong:
 
 | Rule | Refuses |
 | --- | --- |
-| NST001 | a method that is not static, does not return `int`, or does not take a `TextWriter` first and then only `string` or `int` |
+| NST001 | a method that is not static, public or internal, and not generic in a type that is public or internal and not generic; that does not return `int`; or that does not take a `TextWriter` first and then only `string` or `int` passed by value |
 | NST002 | two actions with one name, or an action named `actions` or `--help` |
-| NST003 | an action that writes to `Console` instead of its `TextWriter`, around the cap |
-| NST004 | a build with no `NstMaxOutputLines` |
+| NST003 | an action that writes to `Console` in its own body instead of its `TextWriter` |
+| NST004 | a build with no `NstMaxOutputLines` or no `NstMaxOutputChars` |
 | NST005 | an action name that is not lower-case letters and digits in words joined by single dashes |
 
 ## Build and test

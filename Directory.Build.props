@@ -11,9 +11,11 @@
   <!-- Trusted limits: baked into the generated action runtime, out of reach of the code of any one action. -->
   <PropertyGroup>
     <NstMaxOutputLines>120</NstMaxOutputLines>
+    <NstMaxOutputChars>20000</NstMaxOutputChars>
   </PropertyGroup>
   <ItemGroup>
     <CompilerVisibleProperty Include="NstMaxOutputLines" />
+    <CompilerVisibleProperty Include="NstMaxOutputChars" />
   </ItemGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>

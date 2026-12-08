@@ -13,12 +13,13 @@ namespace Nst.Generators;
 public sealed class ActionGenerator : IIncrementalGenerator
 {
     const string Attribute = "Nst.NstActionAttribute";
-    const string CapProperty = "NstMaxOutputLines";
+    const string LinesProperty = "NstMaxOutputLines";
+    const string CharsProperty = "NstMaxOutputChars";
 
-    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is static, returns int, and takes a TextWriter first, then only string or int parameters");
+    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is public or internal, static and not generic, in a type that is public or internal and not generic; it returns int and takes a TextWriter first, then only string or int parameters passed by value");
     static readonly DiagnosticDescriptor Duplicate = Rule("NST002", "Two [NstAction] methods share the name '{0}'");
-    static readonly DiagnosticDescriptor ConsoleUse = Rule("NST003", "An [NstAction] method writes to its TextWriter, never to Console, so the output cap holds");
-    static readonly DiagnosticDescriptor NoCap = Rule("NST004", "The trusted limit " + CapProperty + " is not set in Directory.Build.props");
+    static readonly DiagnosticDescriptor ConsoleUse = Rule("NST003", "An [NstAction] method writes to its TextWriter, never to Console, so the caller that passed the writer gets all it prints");
+    static readonly DiagnosticDescriptor NoCap = Rule("NST004", "The trusted limit {0} is not set in Directory.Build.props");
 
     static readonly DiagnosticDescriptor BadName = Rule("NST005", "The [NstAction] name '{0}' is not lower-case words of letters and digits joined by single dashes");
 
@@ -43,19 +44,35 @@ public sealed class ActionGenerator : IIncrementalGenerator
                 public NstActionAttribute(string name, string help) { }
             }
 
-            /// <summary>Passes text through until it has written its line cap, then drops the rest.</summary>
+            /// <summary>The lines and characters one call may still print, shared by every writer the call prints through.</summary>
+            internal sealed class NstBudget
+            {
+                readonly int maxLines, maxChars;
+                int lines, chars;
+                public NstBudget(int maxLines, int maxChars) { this.maxLines = maxLines; this.maxChars = maxChars; }
+                /// <summary>Whether c may still be printed, counting it if so.</summary>
+                public bool Take(char c)
+                {
+                    lock (this)
+                    {
+                        if (lines >= maxLines || chars >= maxChars) return false;
+                        chars++;
+                        if (c == '\n') lines++;
+                        return true;
+                    }
+                }
+            }
+
+            /// <summary>Passes text through while its budget lasts, then drops the rest.</summary>
             internal sealed class NstCappedWriter : global::System.IO.TextWriter
             {
                 readonly global::System.IO.TextWriter inner;
-                readonly int cap;
-                int lines;
-                public NstCappedWriter(global::System.IO.TextWriter inner, int cap) { this.inner = inner; this.cap = cap; }
+                readonly NstBudget budget;
+                public NstCappedWriter(global::System.IO.TextWriter inner, NstBudget budget) { this.inner = inner; this.budget = budget; }
                 public override global::System.Text.Encoding Encoding => inner.Encoding;
                 public override void Write(char value)
                 {
-                    if (lines >= cap) return;
-                    inner.Write(value);
-                    if (value == '\n') lines++;
+                    if (budget.Take(value)) inner.Write(value);
                 }
                 public override void Flush() => inner.Flush();
             }
@@ -68,10 +85,13 @@ public sealed class ActionGenerator : IIncrementalGenerator
         var actions = context.SyntaxProvider.ForAttributeWithMetadataName(Attribute,
             static (node, _) => node is MethodDeclarationSyntax,
             static (c, _) => Describe((IMethodSymbol)c.TargetSymbol, c.Attributes[0], (MethodDeclarationSyntax)c.TargetNode, c.SemanticModel)).Collect();
-        var cap = context.AnalyzerConfigOptionsProvider.Select(static (o, _) =>
-            o.GlobalOptions.TryGetValue("build_property." + CapProperty, out var v) && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (int?)null);
-        context.RegisterSourceOutput(actions.Combine(cap), static (c, pair) => Emit(c, pair.Left, pair.Right));
+        var caps = context.AnalyzerConfigOptionsProvider.Select(static (o, _) => (Lines: Limit(o, LinesProperty), Chars: Limit(o, CharsProperty)));
+        context.RegisterSourceOutput(actions.Combine(caps), static (c, pair) => Emit(c, pair.Left, pair.Right.Lines, pair.Right.Chars));
     }
+
+    /// <summary>The trusted limit the build property name sets, or null when it is not set to a whole number.</summary>
+    static int? Limit(Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider options, string name) =>
+        options.GlobalOptions.TryGetValue("build_property." + name, out var v) && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
 
     sealed class Action
     {
@@ -102,8 +122,10 @@ public sealed class ActionGenerator : IIncrementalGenerator
             Where = syntax.Identifier.GetLocation(),
         };
         var ps = method.Parameters;
-        var shaped = method.IsStatic && method.ReturnType.SpecialType == SpecialType.System_Int32
+        // The baked call is written in this assembly outside the method's type, without type arguments, passing each value as is.
+        var shaped = method.IsStatic && !method.IsGenericMethod && Reachable(method) && method.ReturnType.SpecialType == SpecialType.System_Int32
             && ps.Length > 0 && ps[0].Type.ToDisplayString() == "System.IO.TextWriter"
+            && ps.All(p => p.RefKind == RefKind.None)
             && ps.Skip(1).All(p => p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
         if (!shaped) action.Problems.Add(Diagnostic.Create(Shape, action.Where));
         if (!IsName(action.Name)) action.Problems.Add(Diagnostic.Create(BadName, action.Where, action.Name));
@@ -123,6 +145,16 @@ public sealed class ActionGenerator : IIncrementalGenerator
         return action;
     }
 
+    /// <summary>Whether the method and every type around it are public or internal, and none of those types is generic.</summary>
+    static bool Reachable(IMethodSymbol method)
+    {
+        static bool Open(Accessibility a) => a is Accessibility.Public or Accessibility.Internal;
+        if (!Open(method.DeclaredAccessibility)) return false;
+        for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+            if (!Open(type.DeclaredAccessibility) || type.IsGenericType) return false;
+        return true;
+    }
+
     static string Json(string s)
     {
         var b = new StringBuilder("\"");
@@ -131,13 +163,15 @@ public sealed class ActionGenerator : IIncrementalGenerator
         return b.Append('"').ToString();
     }
 
-    static void Emit(SourceProductionContext context, ImmutableArray<Action> actions, int? cap)
+    static void Emit(SourceProductionContext context, ImmutableArray<Action> actions, int? lines, int? chars)
     {
         foreach (var problem in actions.SelectMany(a => a.Problems)) context.ReportDiagnostic(problem);
         // "actions" and "--help" are nst's own words, so an action by either name is a twin of them.
         foreach (var twin in actions.Concat(Reserved).GroupBy(a => a.Name).Where(g => g.Count() > 1).SelectMany(g => g.Where(a => a.Where is not null).Skip(g.Any(a => a.Where is null) ? 0 : 1)))
             context.ReportDiagnostic(Diagnostic.Create(Duplicate, twin.Where, twin.Name));
-        if (cap is null) { context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None)); return; }
+        if (lines is null) context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None, LinesProperty));
+        if (chars is null) context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None, CharsProperty));
+        if (lines is null || chars is null) return;
 
         var cases = new StringBuilder();
         foreach (var a in actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()))
@@ -167,7 +201,10 @@ public sealed class ActionGenerator : IIncrementalGenerator
                 internal static class Actions
                 {
                     /// <summary>The trusted line cap: no call prints more lines than this.</summary>
-                    public const int MaxOutputLines = {{cap}};
+                    public const int MaxOutputLines = {{lines}};
+
+                    /// <summary>The trusted character cap: no call prints more characters than this, however long its lines.</summary>
+                    public const int MaxOutputChars = {{chars}};
 
                     public static readonly string[] Usage =
                     {
@@ -177,11 +214,33 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     /// <summary>Every action, its help and its parameters, as one JSON array: what nst actions --json prints.</summary>
                     public const string Model = {{SymbolDisplay.FormatLiteral(model, quote: true)}};
 
-                    /// <summary>Runs the action args name, printing through the line cap; unknown or ill-formed calls print usage and return 1,
-                    /// and an action that throws prints the exception's message and returns 1, so no action catches for itself.</summary>
+                    static readonly object Gate = new object(); // Console is one per process, so one call runs at a time.
+
+                    /// <summary>Runs the action args name; unknown or ill-formed calls print usage and return 1, and an action that throws
+                    /// prints the exception's message and returns 1. Its writer and Console share the caps while it runs.</summary>
                     public static int Run(string[] args, global::System.IO.TextWriter writer)
                     {
-                        var output = new global::Nst.NstCappedWriter(writer, MaxOutputLines);
+                        lock (Gate)
+                        {
+                            var budget = new global::Nst.NstBudget(MaxOutputLines, MaxOutputChars);
+                            var (stdout, stderr) = (global::System.Console.Out, global::System.Console.Error);
+                            var output = new global::Nst.NstCappedWriter(writer, budget);
+                            var error = new global::Nst.NstCappedWriter(stderr, budget);
+                            global::System.Console.SetOut(output);
+                            global::System.Console.SetError(error);
+                            try { return Call(args, output); }
+                            finally
+                            {
+                                output.Flush();
+                                error.Flush();
+                                global::System.Console.SetOut(stdout);
+                                global::System.Console.SetError(stderr);
+                            }
+                        }
+                    }
+
+                    static int Call(string[] args, global::Nst.NstCappedWriter output)
+                    {
                         try
                         {
                             switch (args.Length > 0 ? args[0] : "")
@@ -197,7 +256,6 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             return args.Length == 1 && args[0] == "--help" ? 0 : 1;
                         }
                         catch (global::System.Exception e) { output.WriteLine(e.Message); return 1; }
-                        finally { output.Flush(); }
                     }
                 }
             }
