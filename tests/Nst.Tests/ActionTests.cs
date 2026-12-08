@@ -199,6 +199,20 @@ public class ActionTests
     public void Calls_the_action_even_beside_a_generic_overload_of_its_name() =>
         Assert.Equal(0, Invoke("public static int A(TextWriter o) => 0; public static int A<T>(T o) => 42;", "500", "a").Code);
 
+    [Fact]
+    public void Prints_a_reply_whole_or_fails_with_the_reason_instead_of_cutting_it()
+    {
+        const string member = "public static int A(TextWriter o, int n) { NstCappedWriter.WriteWhole(o, new string('x', n)); return 0; }";
+        Assert.Equal((0, new string('x', 10) + Environment.NewLine), Invoke(member, "500", "a", "10"));
+        var (code, printed) = Invoke(member, "500", "a", "1000");
+        Assert.Equal(1, code);
+        Assert.StartsWith("the reply is 1000 characters", printed);
+    }
+
+    [Fact]
+    public void Writes_a_reply_escaped_only_where_json_needs_it() =>
+        Assert.Equal("{\"folder\":\"/a&b<c>/café\",\"q\":\"\\\"\"}", Reply.Text(new System.Text.Json.Nodes.JsonObject { ["folder"] = "/a&b<c>/café", ["q"] = "\"" }));
+
     /// <summary>Compiles member as action "a" under a character cap, runs the generated runtime with args, and returns its code and what it printed.</summary>
     static (int Code, string Printed) Invoke(string member, string chars, params string[] args)
     {
