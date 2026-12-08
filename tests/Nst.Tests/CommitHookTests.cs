@@ -50,6 +50,21 @@ public sealed class CommitHookTests : IDisposable
         Assert.Equal(0, Git("commit", "--allow-empty", "-m", "fix"));
     }
 
+    /// <summary>A foreign hook that quotes nst's marker below its second line is neither replaced nor counted as nst's.</summary>
+    [Fact]
+    public void Treats_a_hook_as_nst_s_only_when_its_second_line_is_the_marker()
+    {
+        Assert.Equal(0, Git("init", "-q"));
+        var hooks = Path.Combine(root, ".git", "hooks");
+        Assert.Equal(0, Git("config", "core.hooksPath", hooks.Replace('\\', '/')));
+        Directory.CreateDirectory(hooks);
+        const string foreign = "#!/bin/sh\n./check-message \"$1\"\n# nst commit-msg hook\n";
+        File.WriteAllText(Path.Combine(hooks, "commit-msg"), foreign);
+        Assert.False(CommitHook.Installed(root));
+        Assert.NotNull(CommitHook.Write(hooks, "exec true"));
+        Assert.Equal(foreign, File.ReadAllText(Path.Combine(hooks, "commit-msg")));
+    }
+
     [Fact]
     public void Leaves_another_commit_msg_hook_in_place()
     {
