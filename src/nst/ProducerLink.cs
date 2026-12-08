@@ -48,8 +48,8 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 }
 
 /// <summary>One agent session's transcript: a JSONL file the agent appends to, read as the owner's messages and the agent's answers.</summary>
-/// <remarks>A position is a line's index. The owner's message is a user line whose content is text and is not marked as meta;
-/// each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.</remarks>
+/// <remarks>A position is a line's index. The owner's message is a user line whose content is text and is not marked as meta,
+/// or a queued command attachment of the prompt kind, which is how a prompt that arrived mid-turn is written; each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.</remarks>
 public sealed class Transcript(string file)
 {
     /// <summary>What one line holds: its kind, its text, the message it belongs to and whether that message stops the turn.</summary>
@@ -124,18 +124,18 @@ public sealed class Transcript(string file)
         JsonNode? node;
         try { node = Settings.Json(text); }
         catch (JsonException) { return Other; }
+        // A prompt that arrives while the agent is mid-turn is folded into that turn: the agent writes it only as a queued
+        // command attachment, with no user line. The queue's own lines stay Other, since the one that takes it may hold no text.
+        if (node is JsonObject queued && queued["attachment"] is JsonObject attachment
+            && Text(attachment["type"]) == "queued_command" && Text(attachment["commandMode"]) == "prompt")
+            return Said(attachment["prompt"]) is { } prompt ? new("user", prompt, null, false) : Other;
         if (node is not JsonObject entry || entry["message"] is not JsonObject message) return Other;
         var type = Text(entry["type"]);
         var content = message["content"];
         var meta = entry["isMeta"] is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
         if (type == "user" && Text(message["role"]) == "user" && !meta)
-        {
             // Tool results come back as user lines too, but their content is no text.
-            if (Text(content) is { } said) return new("user", said, null, false);
-            if (content is JsonArray parts && parts.Count > 0 && parts.All(p => Text(p?["type"]) == "text"))
-                return new("user", string.Join("\n", parts.Select(p => Text(p?["text"]) ?? "")), null, false);
-            return Other;
-        }
+            return Said(content) is { } said ? new("user", said, null, false) : Other;
         if (type == "assistant")
         {
             var said = content is JsonArray blocks ? string.Concat(blocks.Where(b => Text(b?["type"]) == "text").Select(b => Text(b?["text"]) ?? "")) : "";
@@ -144,6 +144,15 @@ public sealed class Transcript(string file)
             return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use");
         }
         return Other;
+    }
+
+    /// <summary>The owner's text in content: a string, or a list of parts that are all text; null for anything else.</summary>
+    static string? Said(JsonNode? content)
+    {
+        if (Text(content) is { } said) return said;
+        if (content is JsonArray parts && parts.Count > 0 && parts.All(p => Text(p?["type"]) == "text"))
+            return string.Join("\n", parts.Select(p => Text(p?["text"]) ?? ""));
+        return null;
     }
 
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

@@ -23,7 +23,7 @@ public sealed class ChatLinkTests : IDisposable
 
     static string ToolResult() => new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["content"] = "ok" }) } }.ToJsonString();
 
-    static string Block(string message, string stop, string type, string text = "") => new JsonObject
+    internal static string Block(string message, string stop, string type, string text = "") => new JsonObject
     {
         ["type"] = "assistant",
         ["message"] = new JsonObject
@@ -33,9 +33,29 @@ public sealed class ChatLinkTests : IDisposable
         },
     }.ToJsonString();
 
-    static string Bookkeeping() => new JsonObject { ["type"] = "system", ["subtype"] = "stop_hook_summary" }.ToJsonString();
+    internal static string Bookkeeping() => new JsonObject { ["type"] = "system", ["subtype"] = "stop_hook_summary" }.ToJsonString();
 
-    static void Append(string file, params string[] lines) => File.AppendAllText(file, string.Concat(lines.Select(l => l + "\n")), Utf8);
+    /// <summary>The lines the agent writes for a prompt that arrives while it is mid-turn: the queue taking it, the queue
+    /// handing it over, and the prompt folded into the running turn as an attachment of the kind mode.</summary>
+    internal static string[] Queued(string text, string mode = "prompt") =>
+    [
+        new JsonObject { ["type"] = "queue-operation", ["operation"] = "enqueue", ["sessionId"] = "s-1" }.ToJsonString(),
+        new JsonObject { ["type"] = "queue-operation", ["operation"] = "remove", ["sessionId"] = "s-1", ["content"] = text }.ToJsonString(),
+        new JsonObject { ["type"] = "attachment", ["attachment"] = new JsonObject { ["type"] = "queued_command", ["prompt"] = text, ["commandMode"] = mode } }.ToJsonString(),
+    ];
+
+    internal static void Append(string file, params string[] lines) => File.AppendAllText(file, string.Concat(lines.Select(l => l + "\n")), Utf8);
+
+    [Fact]
+    public void A_prompt_queued_while_the_agent_was_mid_turn_reads_as_the_owners_message_and_a_queued_notice_does_not()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        var transcript = new Transcript(file);
+        Append(file, [Owner("busy"), Block("m1", "tool_use", "text", "working"), Block("m1", "tool_use", "tool_use"), ToolResult(),
+            .. Queued("a notice", "task-notification"), .. Queued("hi " + Korean), Block("m2", "end_turn", "text", "hello"), Bookkeeping()]);
+        var entries = transcript.After(4);
+        Assert.Equal([(9L, "user", "hi " + Korean, false), (10, "assistant", "hello", true)], entries.Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
+    }
 
     [Fact]
     public void A_transcript_gives_owner_messages_and_answer_blocks_and_ends_the_turn_only_once_the_reply_was_written_whole()
