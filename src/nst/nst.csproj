@@ -13,6 +13,16 @@
   <ItemGroup>
     <None Include="../../lean/Article0.lean;../../lean/lean-toolchain" Link="lean/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The SHA-256 of lean/Article0.lean, compiled into nst as Article0Sha256: the Verifier refuses a copy with other bytes,
+       so a file that Lean checks but that no longer holds Article 0 approves nothing. -->
+  <Target Name="NstArticle0Hash" BeforeTargets="GetAssemblyAttributes">
+    <GetFileHash Files="$(MSBuildProjectDirectory)/../../lean/Article0.lean" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="NstArticle0Sha256" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="Article0Sha256" Value="$(NstArticle0Sha256)" />
+    </ItemGroup>
+  </Target>
 
   <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs opens, and copied next to nst and to every project that
        references it. A machine without nvcc builds no library, and nst scores on the CPU there. -->
