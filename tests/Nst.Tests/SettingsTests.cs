@@ -9,9 +9,9 @@ public class SettingsTests
 {
     const string Source = "Directory.Build.props";
 
-    /// <summary>Paths of the files git tracks or would add, relative to the root.</summary>
+    /// <summary>Paths of the files git tracks or would add, relative to the root; git writes them as raw UTF-8, whatever the console's code page.</summary>
     static IReadOnlyList<string> Files() =>
-        Proc.Run("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], Repo.Root).Out
+        Proc.Run("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], Repo.Root, encoding: new System.Text.UTF8Encoding(false)).Out
             .Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(f => File.Exists(Path.Combine(Repo.Root, f))).ToList();
 
     [Fact]
