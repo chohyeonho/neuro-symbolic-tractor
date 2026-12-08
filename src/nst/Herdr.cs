@@ -316,6 +316,20 @@ public sealed class Herdr(string exe, int timeoutMs)
         return (Field<string>(created, "tab create", "result", "root_pane", "tab_id"), Field<string>(created, "tab create", "result", "root_pane", "pane_id"));
     }
 
+    /// <summary>The pane and tab of each agent Herdr recognizes in the running session name.</summary>
+    public IReadOnlyList<(string Pane, string Tab)> Agents(string name) =>
+        Field<JsonArray>(Json(name, "agent", "list"), "agent list", "result", "agents")
+            .Select(a => (Field<string>(a, "agent list", "pane_id"), Field<string>(a, "agent list", "tab_id"))).ToList();
+
+    /// <summary>The ids of the processes in the foreground of one pane of the running session name.</summary>
+    public IReadOnlyList<long> Foreground(string name, string pane) =>
+        ((Field<JsonObject>(Json(name, "pane", "process-info", "--pane", pane), "pane process-info", "result", "process_info")["foreground_processes"] as JsonArray) ?? [])
+            .Select(p => Field<long>(p, "pane process-info", "pid")).ToList();
+
+    /// <summary>Submits text, followed by Enter, as one prompt to the agent in one pane of the running session name.</summary>
+    /// <remarks>Herdr answers once the prompt is written; that the agent took it shows only in the agent's own record.</remarks>
+    public void Prompt(string name, string pane, string text) => Json(name, "agent", "prompt", pane, text);
+
     /// <summary>Closes one of the session's tabs.</summary>
     public void CloseTab(Session session, string tab) => Json(session.Name, "tab", "close", tab);
 
