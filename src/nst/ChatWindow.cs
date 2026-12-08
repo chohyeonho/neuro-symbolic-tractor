@@ -4,7 +4,7 @@ using System.Text;
 namespace Nst;
 
 /// <summary>The chat window: sends each message typed in the pane to the producer and prints the answer in the same pane.</summary>
-public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits)
+public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits, IReplyCheck? check = null)
 {
     /// <summary>A line the pane gave, or why a line could not be read.</summary>
     sealed record Typed(string? Line, string? Unreadable);
@@ -269,8 +269,15 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
     }
 
+    /// <summary>Prints the answer to m, or in its place the reason the check refused it; either way m ends.</summary>
     void Print(ChatRecord m, string answer)
     {
+        if (check?.Refusal(m.Text, answer) is { } refused)
+        {
+            Say(m.Id, refused);
+            Put(m with { State = ChatState.Refused, Reason = refused });
+            return;
+        }
         Show($"producer [{m.Id}]:\n{Escaped(answer)}\n\n");
         Put(m with { State = ChatState.Printed });
     }
@@ -326,11 +333,14 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             using var console = ChatConsole.Standard();
+            // Each answer is held against his lines the hippocampus recalls for it before it prints (contracts/said-vs-answer.md).
+            using var lines = new HippocampusLines(new EpisodeStore(), new Store(), () => new Embedder());
+            var said = new SaidCheck(lines, Jev.Configured(), SaidCheck.Floor());
             // The handoff prints its order lines in the same pane, so both write through one lock.
             var pane = new LockedPane(console);
             var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
             handoff.Start();
-            try { new ChatWindow(pane, link, journal, limits).Run(); }
+            try { new ChatWindow(pane, link, journal, limits, said).Run(); }
             finally { handoff.Stop(); }
             return 0;
         }

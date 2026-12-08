@@ -202,6 +202,11 @@ Right after each episode come those linked to it: those it names or that name it
 turn like either of the episodes with one cause brings them all. It prints at most `RecallLimit` of them, each with his
 line, the cause and what to do instead.
 
+Before the chat window prints the producer's answer, it recalls his lines for his message and the answer, and asks Jev
+whether the answer's reading of his message contradicts or ignores each of them. At `JevFitFloor` or above, or when Jev
+gives no answer, the answer does not print: a reason line quotes his line it went against, and the message ends as
+`Refused`. `contracts/said-vs-answer.md` states each clause, and `SaidContractTests` tests them.
+
 ### The GPU, and where it is missing
 
 Work that runs in parallel runs on the GPU from the first skeleton on, and falls back to the CPU where the GPU is missing.

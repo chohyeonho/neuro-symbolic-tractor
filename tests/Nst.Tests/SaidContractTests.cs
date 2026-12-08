@@ -1,0 +1,281 @@
+using System.Globalization;
+using System.Net.Http;
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace Nst.Tests;
+
+/// <summary>The case of contracts/said-vs-answer.md: his lines of 12-08 19:35 and 12-09 01:39 and the reading that ignored
+/// the first, in English and in meaning only.</summary>
+static class SaidCase
+{
+    /// <summary>His line the session was shown at 01:41, as the hippocampus writes it.</summary>
+    public const string Shown = "[12-08 19:35] Didn't we decide to move whatever can move out of the Unity tests to somewhere else?";
+
+    /// <summary>His newest line, 01:39.</summary>
+    public const string Newest = "189 EditMode tests? Do you think that number makes sense?";
+
+    /// <summary>The reading that ignored the shown line.</summary>
+    public const string Wrong = "Too many tests, so I will cut them.";
+
+    /// <summary>A reading that keeps the shown line: he meant to move the tests out of the editor.</summary>
+    public const string Right = "Most of them need no editor, so I will move those out of the Unity EditMode tests.";
+
+    /// <summary>A line of his about something else.</summary>
+    public const string Unrelated = "[12-08 21:49] Which folder does the build log stay in?";
+}
+
+/// <summary>contracts/said-vs-answer.md, one test or more per clause, named by its id, with Jev and his lines faked.</summary>
+public sealed class SaidContractTests : IDisposable
+{
+    /// <summary>This test's own folder, named by the time it was made and deleted when the test ends; the journal lives here.</summary>
+    readonly string root = Directory.CreateTempSubdirectory($"nst-said-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
+    /// <summary>His related lines from a list; it can be made to throw, and keeps what it was asked.</summary>
+    sealed class FakeLines : IHisLines
+    {
+        public string[] Lines = [SaidCase.Shown];
+        public Exception? Fault;
+        public readonly List<(string HisLine, string Reply)> Asked = [];
+
+        public IReadOnlyList<string> For(string hisLine, string reply)
+        {
+            Asked.Add((hisLine, reply));
+            return Fault is not null ? throw Fault : Lines;
+        }
+    }
+
+    /// <summary>A Jev that keeps every request and gives question i the probability P(i), unless Reply says otherwise.</summary>
+    sealed class FakeTransport : IJevTransport
+    {
+        public readonly List<(JsonObject Request, string Key)> Sent = [];
+        public Func<JsonObject, string>? Reply;
+        public Func<int, double> P = _ => 0.9;
+
+        public string Send(string request, string key)
+        {
+            var body = JsonNode.Parse(request)!.AsObject();
+            Sent.Add((body, key));
+            return Reply is not null ? Reply(body) : Answer(body, P);
+        }
+
+        public static string Answer(JsonObject request, Func<int, double> p) => new JsonObject
+        {
+            ["answers"] = new JsonObject(request["questions"]!.AsObject().Select((q, i) => KeyValuePair.Create(q.Key, (JsonNode?)new JsonObject { ["noul"] = p(i) }))),
+        }.ToJsonString();
+    }
+
+    /// <summary>A check over fakes; one SaidCheck for the rig's life, so a later reply sees whatever an earlier one left.</summary>
+    sealed class Rig
+    {
+        public static readonly double Floor = double.Parse(Settings.Value("JevFitFloor"), CultureInfo.InvariantCulture);
+
+        public readonly FakeLines Lines = new();
+        public readonly FakeTransport Transport = new();
+        public string? Key = "test-key";
+        SaidCheck? check;
+
+        public SaidCheck Check => check ??= new(Lines, new Jev(Transport, "jev-test", () => Key), Floor);
+
+        public string? Refusal(string reply = SaidCase.Wrong) => Check.Refusal(SaidCase.Newest, reply);
+    }
+
+    static string[] Questions(JsonObject request) => [.. request["questions"]!.AsObject().Select(q => q.Key)];
+
+    [Fact]
+    public void Case_a_reply_that_reads_his_test_count_as_cut_them_against_his_shown_line_is_refused_with_that_line_quoted()
+    {
+        var rig = new Rig();
+        var why = rig.Refusal(SaidCase.Wrong);
+        Assert.NotNull(why);
+        Assert.Contains(SaidCase.Shown, why);
+        Assert.Contains(SaidCase.Newest, why);
+    }
+
+    [Fact]
+    public void Case_a_reply_that_reads_it_as_moving_the_tests_out_of_the_editor_goes_out()
+    {
+        var rig = new Rig();
+        rig.Transport.P = _ => 0.1;
+        Assert.Null(rig.Refusal(SaidCase.Right));
+    }
+
+    [Fact]
+    public void S2_no_related_line_lets_the_reply_go_out_without_asking_jev()
+    {
+        var rig = new Rig();
+        rig.Lines.Lines = [];
+        Assert.Null(rig.Refusal());
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
+    public void S3_one_request_one_case_per_related_line_in_order_asking_whether_the_reading_contradicts_or_ignores_it()
+    {
+        var rig = new Rig();
+        rig.Lines.Lines = [SaidCase.Shown, SaidCase.Unrelated];
+        rig.Transport.P = _ => 0.1;
+        Assert.Null(rig.Refusal());
+        Assert.Equal([(SaidCase.Newest, SaidCase.Wrong)], rig.Lines.Asked);
+        var (request, key) = Assert.Single(rig.Transport.Sent);
+        Assert.Equal("test-key", key);
+        Assert.Equal("jev-test", (string)request["model"]!);
+        Assert.Equal(["c0", "c1"], Questions(request));
+        var state = (string)request["state"]!;
+        Assert.Contains(SaidCase.Newest, state);
+        Assert.Contains(SaidCase.Wrong, state);
+        Assert.True(state.IndexOf(SaidCase.Shown, StringComparison.Ordinal) is >= 0 and var at && at < state.IndexOf(SaidCase.Unrelated, StringComparison.Ordinal), state);
+        Assert.All(request["questions"]!.AsObject(), q => Assert.Contains("contradicts or ignores", (string)q.Value!["instructions"]!));
+    }
+
+    [Fact]
+    public void S4_a_probability_at_the_floor_refuses_and_one_just_below_it_goes_out()
+    {
+        var at = new Rig();
+        at.Transport.P = _ => Rig.Floor;
+        Assert.NotNull(at.Refusal());
+        var below = new Rig();
+        below.Transport.P = _ => Math.BitDecrement(Rig.Floor);
+        Assert.Null(below.Refusal());
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(-0.1)]
+    [InlineData(1.1)]
+    public void S4_a_floor_that_is_no_probability_throws(double floor) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SaidCheck(new FakeLines(), new Jev(new FakeTransport(), "jev-test", () => "k"), floor));
+
+    [Fact]
+    public void S5_the_refusal_quotes_the_line_with_the_highest_probability_the_first_on_a_tie()
+    {
+        const string other = "[12-08 19:40] Then which tests need the editor at all?";
+        var rig = new Rig();
+        rig.Lines.Lines = [SaidCase.Unrelated, SaidCase.Shown, other];
+        rig.Transport.P = i => i == 0 ? 0.6 : 0.875;
+        var why = rig.Refusal()!;
+        Assert.Contains(SaidCase.Shown, why);
+        Assert.DoesNotContain(other, why);
+        Assert.DoesNotContain(SaidCase.Unrelated, why);
+        Assert.Contains("0.875", why);
+    }
+
+    [Fact]
+    public void S6_a_missing_key_refuses_without_a_request()
+    {
+        var rig = new Rig { Key = " " };
+        Assert.Contains("JEV_API_KEY", rig.Refusal());
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
+    public void S6_an_unreachable_jev_refuses_naming_the_exception_type_only()
+    {
+        var rig = new Rig();
+        rig.Transport.Reply = _ => throw new HttpRequestException("secret-detail");
+        var why = rig.Refusal()!;
+        Assert.Contains(nameof(HttpRequestException), why);
+        Assert.DoesNotContain("secret-detail", why);
+    }
+
+    [Theory]
+    [InlineData("not json secret-body")]
+    [InlineData("""{"answers":{}}""")]
+    [InlineData("""{"answers":{"c0":{"noul":"0.9"}}}""")]
+    [InlineData("""{"answers":{"c0":{"noul":1.5}}}""")]
+    public void S6_an_answer_that_is_no_probability_refuses_and_holds_no_reply_body(string reply)
+    {
+        var rig = new Rig();
+        rig.Transport.Reply = _ => reply;
+        var why = rig.Refusal()!;
+        Assert.NotNull(why);
+        Assert.DoesNotContain("secret-body", why);
+    }
+
+    [Fact]
+    public void S6_a_retrieval_that_throws_refuses_naming_the_exception_type()
+    {
+        var rig = new Rig();
+        rig.Lines.Fault = new IOException("secret-path");
+        var why = rig.Refusal()!;
+        Assert.Contains(nameof(IOException), why);
+        Assert.DoesNotContain("secret-path", why);
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
+    public void S7_a_fault_gone_by_the_next_reply_lets_that_reply_be_judged()
+    {
+        var rig = new Rig { Key = null };
+        Assert.NotNull(rig.Refusal(SaidCase.Right));
+        rig.Key = "test-key";
+        rig.Transport.P = _ => 0.1;
+        Assert.Null(rig.Refusal(SaidCase.Right));
+    }
+
+    static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3);
+
+    string JournalFile => Path.Combine(root, "chat.json");
+
+    ChatWindow Window(FakePane pane, FakeProducer producer, IReplyCheck check) => new(pane, producer, new ChatJournal(JournalFile), Limits, check);
+
+    [Fact]
+    public void S8_the_chat_window_prints_a_reason_quoting_his_line_in_place_of_a_refused_answer_and_never_resends()
+    {
+        var rig = new Rig();
+        var producer = new FakeProducer { Answer = _ => SaidCase.Wrong };
+        var pane = new FakePane(SaidCase.Newest);
+        Window(pane, producer, rig.Check).Run();
+        var shown = pane.Shown.ToString();
+        Assert.DoesNotContain(SaidCase.Wrong, shown);
+        Assert.DoesNotContain("producer [1]:", shown);
+        var reason = Assert.Single(shown.Split('\n'), l => l.StartsWith("nst: message 1:", StringComparison.Ordinal));
+        Assert.Contains(SaidCase.Shown, reason);
+        var record = Assert.Single(new ChatJournal(JournalFile).Records());
+        Assert.Equal(ChatState.Refused, record.State);
+        Assert.Contains(SaidCase.Shown, record.Reason);
+        var again = new FakePane();
+        Window(again, producer, rig.Check).Run();
+        Assert.Equal([SaidCase.Newest], producer.Sends);
+        Assert.Equal("", again.Shown.ToString());
+    }
+
+    [Fact]
+    public void S8_the_chat_window_prints_an_answer_the_check_lets_go_out()
+    {
+        var rig = new Rig();
+        rig.Transport.P = _ => 0.1;
+        var producer = new FakeProducer { Answer = _ => SaidCase.Right };
+        var pane = new FakePane(SaidCase.Newest);
+        Window(pane, producer, rig.Check).Run();
+        Assert.Contains($"producer [1]:\n{SaidCase.Right}\n\n", pane.Shown.ToString());
+        Assert.Equal(ChatState.Printed, Assert.Single(new ChatJournal(JournalFile).Records()).State);
+    }
+}
+
+/// <summary>S1 with the pinned model: the hippocampus gives back his shown line, in its written form, for his newest line
+/// and the reply, and not a line of his about something else.</summary>
+[Collection(nameof(InstalledModel))]
+public sealed class SaidRecallTests(InstalledModel model) : IDisposable
+{
+    readonly string root = Directory.CreateTempSubdirectory($"nst-said-hippocampus-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
+    static Episode Of(string id, string at, string form, string words, string cause) =>
+        new(id, DateTimeOffset.Parse(at, CultureInfo.InvariantCulture), new([form], words), "heard his line", Feeling.None, cause, "Answer what he asked, in the sense of this line.", []);
+
+    [Fact]
+    public void S1_his_related_lines_are_the_episodes_the_turn_recalls_each_with_its_time()
+    {
+        var store = new EpisodeStore(Path.Combine(root, "hippocampus"));
+        store.Add(Of("1208-1935-move-tests", "2026-12-08T19:35:00+09:00", "tests",
+            "Didn't we decide to move whatever can move out of the Unity tests to somewhere else?", "Tests that need no editor stayed in the Unity tests."));
+        store.Add(Of("1208-2149-build-log", "2026-12-08T21:49:00+09:00", "folder",
+            "Which folder does the build log stay in?", "The build log folder was not named."));
+        using var lines = new HippocampusLines(store, new Store(root), () => new Embedder(model.Home));
+        Assert.Equal([SaidCase.Shown], lines.For(SaidCase.Newest, SaidCase.Wrong));
+    }
+}

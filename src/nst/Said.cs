@@ -1,0 +1,78 @@
+using System.Globalization;
+
+namespace Nst;
+
+/// <summary>Whether a reply may go out to him.</summary>
+public interface IReplyCheck
+{
+    /// <summary>Null when the reply to his line may go out, else why not.</summary>
+    string? Refusal(string hisLine, string reply);
+}
+
+/// <summary>His lines related to a turn, each as [MM-dd HH:mm] and his words.</summary>
+public interface IHisLines
+{
+    /// <summary>His lines retrieved for his newest line and the reply to it, in the order retrieved.</summary>
+    IReadOnlyList<string> For(string hisLine, string reply);
+}
+
+/// <summary>Holds back a reply whose reading of his newest line contradicts or ignores his related lines just retrieved.</summary>
+/// <remarks>Jev judges each related line; one at or above the floor refuses the reply. See contracts/said-vs-answer.md.</remarks>
+public sealed class SaidCheck : IReplyCheck
+{
+    /// <summary>What Jev is asked of each related line.</summary>
+    public static readonly JevQuestion Question = new(
+        "The problem is his newest line and the reply to it; the retrieved knowledge is an earlier line of his. "
+        + "Is the reply's reading of his newest line one that contradicts or ignores that earlier line, or what it says his newest line is about?",
+        "It does: the reading goes against the earlier line, or leaves out what the earlier line says.",
+        "It does not: the reading agrees with the earlier line, or the earlier line is about something else.");
+
+    readonly IHisLines lines;
+    readonly Jev judge;
+    readonly double floor;
+
+    /// <summary>A check of a reply against the lines lines retrieves, judged by judge, refusing at floor or above.</summary>
+    public SaidCheck(IHisLines lines, Jev judge, double floor)
+    {
+        if (floor is not (>= 0 and <= 1)) throw new ArgumentOutOfRangeException(nameof(floor), floor, "is not a probability from 0 to 1");
+        (this.lines, this.judge, this.floor) = (lines, judge, floor);
+    }
+
+    /// <summary>The floor verification uses, JevFitFloor.</summary>
+    public static double Floor() => double.Parse(Settings.Value("JevFitFloor"), CultureInfo.InvariantCulture);
+
+    public string? Refusal(string hisLine, string reply)
+    {
+        IReadOnlyList<string> related;
+        // Only the type: a message may hold a path or his words.
+        try { related = lines.For(hisLine, reply); }
+        catch (Exception e) { return $"the answer is held back: his related lines could not be retrieved ({e.GetType().Name})"; }
+        if (related.Count == 0) return null;
+        var problem = $"His newest line: {hisLine}\nThe reply to it: {reply}";
+        var answer = judge.Ask([.. related.Select(line => new JevCase(problem, [line]))], Question);
+        if (answer.Fit is not { } p) return $"the answer is held back: it was not checked against his related lines: {answer.Error}";
+        var worst = Enumerable.Range(0, p.Length).MaxBy(i => p[i]);
+        return p[worst] >= floor
+            ? $"the answer is held back: its reading of his line \"{hisLine}\" contradicts or ignores his line \"{related[worst]}\" (Jev {p[worst].ToString(CultureInfo.InvariantCulture)})"
+            : null;
+    }
+}
+
+/// <summary>His related lines from the hippocampus: the episodes a turn recalls under the stored strategy.</summary>
+/// <remarks>The embedder is made on the first turn that has episodes to rank, and disposed with this.</remarks>
+public sealed class HippocampusLines(EpisodeStore store, Store strategies, Func<ITextEmbedder> embedder) : IHisLines, IDisposable
+{
+    ITextEmbedder? made;
+
+    public IReadOnlyList<string> For(string hisLine, string reply)
+    {
+        if (store.All().Count == 0) return [];
+        var recall = new Recall(store, made ??= embedder(), Gpu.Shared, Settings.Positive("RecallLimit"));
+        return [.. recall.For(new(hisLine, reply, Feeling.None), strategies.Strategy()).Select(r => Line(r.Episode))];
+    }
+
+    /// <summary>The episode's line of his as [MM-dd HH:mm] and his words, the time in the episode's own offset.</summary>
+    public static string Line(Episode episode) => $"[{episode.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)}] {episode.Situation.Words}";
+
+    public void Dispose() => (made as IDisposable)?.Dispose();
+}

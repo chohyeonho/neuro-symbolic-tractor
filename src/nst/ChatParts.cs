@@ -12,8 +12,8 @@ public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, in
         new(Settings.Positive("ChatMessageMax"), Settings.Positive("ChatDeliveryMs"), Settings.Positive("ChatAnswerMs"), Settings.Positive("ChatSendTries"));
 }
 
-/// <summary>Where a journaled message got to; Printed, Unanswered, Unsent and Unknown end it.</summary>
-public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unknown }
+/// <summary>Where a journaled message got to; Printed, Unanswered, Unsent, Unknown and Refused end it.</summary>
+public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unknown, Refused }
 
 /// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, why it
 /// ended badly, and the producer's session whose transcript that position is in.</summary>
