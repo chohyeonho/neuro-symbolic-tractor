@@ -61,10 +61,6 @@ public sealed class Transcript(string file)
     /// blocked the stop and the turn goes on.</summary>
     enum Says { Ended, Nothing, Blocked }
 
-    /// <summary>Lines the agent writes beside the turn, outside its chain, whenever a prompt is queued or a request is made, so
-    /// also while its Stop hooks run.</summary>
-    static readonly HashSet<string> Beside = ["queue-operation", "api-request", "api-request-blob", "data-flow-records", "prompt_snapshot"];
-
     readonly List<Line> lines = [];
 
     /// <summary>The position of each line by its uuid.</summary>
@@ -176,10 +172,12 @@ public sealed class Transcript(string file)
             return Said(attachment["prompt"]) is { } prompt ? new("user", prompt, null, false) : Other;
         if (node is not JsonObject entry) return Other;
         var type = Text(entry["type"]);
-        if (type is not null && Beside.Contains(type)) return Other with { After = Says.Nothing };
-        // Each Stop hook that ran leaves an attachment; one that blocked the stop means the turn goes on.
-        if (entry["attachment"] is JsonObject hook && Text(hook["hookEvent"]) == "Stop")
-            return Other with { After = Text(hook["type"]) == "hook_blocking_error" ? Says.Blocked : Says.Nothing };
+        // Only the conversation's own lines say where the turn is; the agent writes its bookkeeping, such as requests, queue
+        // operations and the session's title and mode, beside the turn at any time, also while its Stop hooks run.
+        if (type is not ("user" or "assistant" or "system" or "attachment")) return Other with { After = Says.Nothing };
+        if (type == "attachment")
+            return Other with { After = entry["attachment"] is JsonObject hook && Text(hook["hookEvent"]) == "Stop" && Text(hook["type"]) == "hook_blocking_error" ? Says.Blocked : Says.Nothing };
+        if (type == "system") return Other with { After = Text(entry["subtype"]) == "stop_hook_summary" && Blocks(entry) ? Says.Blocked : Says.Ended };
         if (entry["message"] is not JsonObject message) return Other;
         var content = message["content"];
         var meta = entry["isMeta"] is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
@@ -196,6 +194,15 @@ public sealed class Transcript(string file)
             return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use");
         }
         return Other;
+    }
+
+    /// <summary>Whether a Stop hooks' summary shows a hook blocked the stop, so the turn goes on: feedback in hookErrors from a
+    /// hook that did not fail, and no hook that stopped the agent altogether.</summary>
+    static bool Blocks(JsonObject summary)
+    {
+        if (summary["preventedContinuation"] is JsonValue prevented && prevented.GetValueKind() == JsonValueKind.True) return false;
+        var failed = (summary["failedHookErrorIndexes"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : -1).ToHashSet();
+        return summary["hookErrors"] is JsonArray errors && Enumerable.Range(0, errors.Count).Any(i => !failed.Contains(i));
     }
 
     /// <summary>The owner's text in content: a string, or a list of parts that are all text; null for anything else.</summary>
