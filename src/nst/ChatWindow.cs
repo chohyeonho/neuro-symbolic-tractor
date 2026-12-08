@@ -412,6 +412,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
             if (!producer.Running())
             {
                 (seen, answer) = Look(m);
+                if (seen && m.State != ChatState.Delivered) m = Put(m with { State = ChatState.Delivered });
                 if (answer is not null) { Late(); Print(m, answer); return null; }
                 // Before the transcript holds it, the producer never took it; after, it did and must not get it twice.
                 if (!seen) return m;

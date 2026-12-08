@@ -331,6 +331,22 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
+    public void C13_a_pane_closed_mid_answer_first_seen_after_the_producer_stopped_leaves_the_message_delivered()
+    {
+        var answer = string.Concat(Enumerable.Repeat("abcdefghij", 10));
+        // The message lands on the second look, the one after the producer is found stopped.
+        var producer = new FakeProducer { Answer = _ => answer, LagReads = 2 };
+        producer.AfterSend = _ => producer.DownFor = 1;
+        Window(new FakePane("hi") { CloseAfterChars = 30 }, producer).Run();
+        Assert.Equal(ChatState.Delivered, Assert.Single(Journal()).State);
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Equal(1, Count(pane.Shown.ToString(), Answered(1, answer)));
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
     public void C13_an_unknown_messages_late_answer_cut_by_a_closing_pane_prints_whole_at_the_next_start()
     {
         var answer = string.Concat(Enumerable.Repeat("abcdefghij", 100));
