@@ -48,10 +48,8 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 }
 
 /// <summary>One agent session's transcript: a JSONL file the agent appends to, read as the owner's messages and the agent's answers.</summary>
-/// <remarks>A position is a line's index. The owner's message is a user line whose content is text and is not marked as meta,
-/// or a queued command attachment of the prompt kind, which is how a prompt that arrived mid-turn is written; each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.
-/// Each line names the line it follows by parentUuid, so an answer block's chain runs back to the owner's message it answers.
-/// A queue line, even one that hands a prompt over, is no owner's message: only the attachment or the user line shows the agent took it.</remarks>
+/// <remarks>A position is a line's index. The owner's message is a text user line not marked as meta, or a queued prompt attachment;
+/// an answer block is an assistant line, its chain of parentUuid running back to the message it answers.</remarks>
 public sealed class Transcript(string file)
 {
     /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn, its
