@@ -57,6 +57,16 @@ public class ActionTests
     }
 
     [Fact]
+    public void Counts_a_lone_carriage_return_as_a_line_end_toward_the_cap()
+    {
+        var cap = Cap("NstMaxOutputLines");
+        var reader = new StringReader(Run("say", string.Concat(Enumerable.Repeat("x\r", cap * 2)), "1")["0:".Length..]);
+        var lines = 0;
+        while (reader.ReadLine() is not null) lines++;
+        Assert.Equal(cap - Actions.ReasonLines, lines);
+    }
+
+    [Fact]
     public void Prints_at_most_the_trusted_character_cap_however_long_the_line() =>
         Assert.Equal("0:".Length + Cap("NstMaxOutputChars") - Actions.ReasonChars, Run("say", new string('x', Cap("NstMaxOutputChars") * 2), "1").Length);
 
