@@ -436,7 +436,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     }
 
     /// <summary>Whether a transcript text is the message, whatever line ends or outer white space the producer's side gave it.</summary>
-    static bool Same(string transcript, string message) => Plain(transcript) == Plain(message);
+    internal static bool Same(string transcript, string message) => Plain(transcript) == Plain(message);
 
     static string Plain(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
 
@@ -447,7 +447,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     }
 
     /// <summary>Every control character but line feed and tab as its U+XXXX escape, so no answer drives the pane's terminal.</summary>
-    static string Escaped(string text)
+    internal static string Escaped(string text)
     {
         var shown = new StringBuilder(text.Length);
         foreach (var c in text)
@@ -457,7 +457,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     }
 
     /// <summary>Text on one line, its line breaks as spaces and other control characters escaped.</summary>
-    static string Line(string text) => Escaped(string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+    internal static string Line(string text) => Escaped(string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
 
     void Say(long? id, string reason) => Show((id is null ? "nst: " : $"nst: message {id}: ") + Line(reason) + "\n");
 
