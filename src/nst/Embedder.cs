@@ -108,7 +108,7 @@ public sealed class Embedder : ITextEmbedder, IDisposable
             for (var t = 0; t < row.Length; t++)
                 for (var d = 0; d < width; d++) v[d] += flat[(b * length + t) * width + d];
             var norm = MathF.Sqrt(v.Sum(x => x * x));
-            return norm == 0 ? v : v.Select(x => x / norm).ToArray();
+            return norm <= 0 ? v : v.Select(x => x / norm).ToArray();
         }).ToArray();
     }
 

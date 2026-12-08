@@ -14,7 +14,7 @@ public sealed class BakedTests : IDisposable
     public void The_baked_file_is_what_baking_the_written_knowledge_gives()
     {
         var target = Path.Combine(root, "baked.json");
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(0, Baked.Bake(output, Path.Combine(Repo.Root, "knowledge", "knowledge.md"), target));
         Assert.Equal($"8 knowledge, 4 problems: {target}", output.ToString().Trim());
         Assert.Equal(File.ReadAllText(target), File.ReadAllText(Path.Combine(Repo.Root, "knowledge", "baked.json")).ReplaceLineEndings("\n"));

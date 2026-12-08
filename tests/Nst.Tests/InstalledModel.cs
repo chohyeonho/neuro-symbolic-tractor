@@ -11,7 +11,7 @@ public sealed class InstalledModel
     public InstalledModel() => home = new(() =>
     {
         var dir = Path.Combine(Path.GetTempPath(), "nst-tests", "multilingual-e5-small");
-        var output = new StringWriter();
+        using var output = new StringWriter();
         var timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs"));
         return Embedder.InstallIn(output, dir, url => Pin.Download(url, timeout)) == 0 ? dir : throw new InvalidOperationException(output.ToString());
     });
