@@ -144,6 +144,7 @@ public class ActionTests
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.Out.Write(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.SetError(o); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.Error.WriteLine(1); return 0; }")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { Console.@WriteLine(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { TextWriter w = Console.Out; w.Write(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.OpenStandardOutput().WriteByte(1); return 0; }")]
     [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"say \\\"hi\\\"\", \"h\")] public static int B(TextWriter o) => 0;")]
