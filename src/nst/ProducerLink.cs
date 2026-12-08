@@ -49,13 +49,15 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 
 /// <summary>One agent session's transcript: a JSONL file the agent appends to, read as the owner's messages and the agent's answers.</summary>
 /// <remarks>A position is a line's index. The owner's message is a text user line not marked as meta, or a queued prompt attachment;
-/// an answer block is an assistant line, its chain of parentUuid running back to the message it answers.</remarks>
+/// an answer block is an assistant line, its chain of parentUuid running back to the message it answers.
+/// A tool call the guard denied comes back as a user line holding an error tool result whose text carries the guard's lead.</remarks>
 public sealed class Transcript(string file)
 {
     /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn, its
-    /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, and what it
-    /// says about a stopping reply before it.</summary>
-    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null, Says After = Says.Ended);
+    /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, what it says
+    /// about a stopping reply before it, and the guard's reasons on a denied line.</summary>
+    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null,
+        Says After = Says.Ended, IReadOnlyList<string>? Denied = null);
 
     /// <summary>What a line says about a stopping reply before it: that the turn ended there, nothing yet, or that a Stop hook
     /// blocked the stop and the turn goes on.</summary>
@@ -88,6 +90,7 @@ public sealed class Transcript(string file)
         {
             var line = lines[i];
             if (line.Role == "user") entries.Add(new(i, "user", line.Text, false, i));
+            else if (line.Role == "denied") entries.AddRange(line.Denied!.Select(reason => new TranscriptEntry(i, "denied", reason, false, line.Owner)));
             else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner));
         }
         return entries;
@@ -189,8 +192,12 @@ public sealed class Transcript(string file)
         // A meta user line is the agent's own note, such as a Stop hook's feedback, and is no message of the owner.
         if (type == "user" && meta) return Other with { After = Says.Nothing };
         if (type == "user" && Text(message["role"]) == "user")
+        {
             // Tool results come back as user lines too, but their content is no text.
-            return Said(content) is { } said ? new("user", said, null, false) : Other;
+            if (Said(content) is { } said) return new("user", said, null, false);
+            if (content is JsonArray results && Denials(results) is { Count: > 0 } denied) return new("denied", "", null, false, Denied: denied);
+            return Other;
+        }
         if (type == "assistant")
         {
             var said = content is JsonArray blocks ? string.Concat(blocks.Where(b => Text(b?["type"]) == "text").Select(b => Text(b?["text"]) ?? "")) : "";
@@ -217,6 +224,22 @@ public sealed class Transcript(string file)
         if (content is JsonArray parts && parts.Count > 0 && parts.All(p => Text(p?["type"]) == "text"))
             return string.Join("\n", parts.Select(p => Text(p?["text"]) ?? ""));
         return null;
+    }
+
+    /// <summary>The guard's reason in each error tool result among blocks, from its lead on, dropping what the agent program wrapped before it.</summary>
+    static List<string> Denials(JsonArray blocks)
+    {
+        var reasons = new List<string>();
+        foreach (var block in blocks)
+        {
+            if (Text(block?["type"]) != "tool_result" || block?["is_error"] is not JsonValue error || error.GetValueKind() != JsonValueKind.True) continue;
+            var said = block["content"] is JsonArray parts
+                ? string.Join("\n", parts.Where(p => Text(p?["type"]) == "text").Select(p => Text(p?["text"]) ?? ""))
+                : Text(block["content"]) ?? "";
+            var at = said.IndexOf(Guard.DenyLead, StringComparison.Ordinal);
+            if (at >= 0) reasons.Add(said[at..].TrimEnd());
+        }
+        return reasons;
     }
 
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
