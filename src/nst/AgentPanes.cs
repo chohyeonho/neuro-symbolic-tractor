@@ -28,7 +28,7 @@ public sealed class AgentPanes(Herdr herdr)
             var opened = herdr.PaneFolder(session, session.Pane);
             if (!SameFolder(opened, cwd))
                 throw new InvalidOperationException($"agents' session closed: the producer's shell stands in {opened}, not {cwd}; the shell's profile changes the folder");
-            herdr.Run(session, session.Pane, Line(herdr.PaneShell(session, session.Pane), program));
+            herdr.Run(session, session.Pane, Line(herdr.PaneShell(session, session.Pane), program, cwd));
             return new(session, session.Pane);
         }
         catch { herdr.Abandon(session); throw; }
@@ -58,7 +58,7 @@ public sealed class AgentPanes(Herdr herdr)
             var opened = herdr.PaneFolder(session, pane);
             if (!SameFolder(opened, folder))
                 throw new InvalidOperationException($"consumer tab closed: its shell stands in {opened}, not {folder}; the shell's profile changes the folder");
-            herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program));
+            herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program, folder));
             return (pane, opened);
         }
         catch (Exception e) { throw Closed(session, label, tab, e); }
@@ -120,10 +120,13 @@ public sealed class AgentPanes(Herdr herdr)
                 throw new InvalidOperationException($"AgentProgram element {i} holds a control character (U+{(int)program[i].First(char.IsControl):X4}), which a terminal acts on instead of passing.");
     }
 
-    /// <summary>The command line that runs program in shell with every argument arriving unchanged, or a refusal naming why it cannot.</summary>
-    public static string Line(string shell, IReadOnlyList<string> program)
+    /// <summary>The command line that, in shell, first moves to folder (when given) and then runs program with every argument arriving unchanged, or a refusal naming why it cannot.</summary>
+    /// <remarks>A shell's location can differ from its process folder, as after a PowerShell profile's Set-Location, so the line moves there itself and starts nothing when the move fails.</remarks>
+    public static string Line(string shell, IReadOnlyList<string> program, string? folder = null)
     {
         NoControlCharacter(program);
+        if (folder is not null && (folder.Any(char.IsControl) || shell == "cmd" && (folder.Contains('"') || folder.Contains('%') || folder.Contains('!'))))
+            throw new InvalidOperationException($"{shell} would not move to {folder} unchanged: a control character or, in cmd, a double quote, % or !.");
         for (var i = 0; i < program.Count; i++)
         {
             var a = program[i];
@@ -140,15 +143,18 @@ public sealed class AgentPanes(Herdr herdr)
             if (shell is "powershell" or "pwsh" && a.Contains('%') && Batch(program[0]))
                 throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd expands % in its arguments.");
         }
+        // fish reads \\ and \' inside single quotes; the POSIX shells read nothing there but the closing quote.
+        string Fish(string a) => "'" + a.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
+        string Posix(string a) => "'" + a.Replace("'", "'\\''") + "'";
         var line = shell switch
         {
-            "powershell" or "pwsh" => "& " + string.Join(' ', program.Select(a => "'" + PowerShellQuoted(a) + "'")),
-            "cmd" => string.Join(' ', program.Select(a => "\"" + a + "\"")),
-            // fish reads \\ and \' inside single quotes; the POSIX shells read nothing there but the closing quote.
-            "fish" => string.Join(' ', program.Select(a => "'" + a.Replace("\\", "\\\\").Replace("'", "\\'") + "'")),
+            "powershell" or "pwsh" => (folder is null ? "" : $"Set-Location -LiteralPath '{PowerShellQuoted(folder)}' -ErrorAction Stop; ")
+                + "& " + string.Join(' ', program.Select(a => "'" + PowerShellQuoted(a) + "'")),
+            "cmd" => (folder is null ? "" : $"cd /d \"{folder}\" && ") + string.Join(' ', program.Select(a => "\"" + a + "\"")),
+            "fish" => (folder is null ? "" : $"cd {Fish(folder)} && ") + string.Join(' ', program.Select(Fish)),
             // Git Bash and MSYS2 rewrite path-like arguments such as --prefix=/opt for Windows programs unless told not to.
             "sh" or "bash" or "zsh" or "dash" or "ksh" or "mksh" or "ash" or "yash" =>
-                NoPathConversion + string.Join(' ', program.Select(a => "'" + a.Replace("'", "'\\''") + "'")),
+                (folder is null ? "" : $"cd -- {Posix(folder)} && ") + NoPathConversion + string.Join(' ', program.Select(Posix)),
             _ => throw new InvalidOperationException($"nst does not know how {shell}, the pane's shell, quotes arguments, so it sends no AgentProgram."),
         };
         if (shell == "cmd" && line.Length > CmdLineMax)

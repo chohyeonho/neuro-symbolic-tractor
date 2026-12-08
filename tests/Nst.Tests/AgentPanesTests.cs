@@ -104,6 +104,9 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         // cmd refuses ! (delayed expansion may be on), so it gets every other element.
         var values = Hard.Where(v => shell != "cmd" || !v.Contains('!')).ToList();
         var lines = values.Select((v, i) => AgentPanes.Line(shell, ["git", "config", "--file", cfg, $"nst.v{i}", v])).ToList();
+        // The line moves to the folder itself, so the program starts there whatever folder the shell stood in.
+        var folder = Directory.CreateDirectory(Path.Combine(dir, "it's [a] b $HOME")).FullName;
+        lines.Add(AgentPanes.Line(shell, ["git", "init", "-q", "moved"], folder));
         var script = Path.Combine(dir, shell switch { "powershell" => "probe.ps1", "cmd" => "probe.cmd", "fish" => "probe.fish", _ => "probe.sh" });
         if (shell == "cmd") lines.Insert(0, "@chcp 65001 >nul");
         File.WriteAllText(script, string.Join(shell is "powershell" or "cmd" ? "\r\n" : "\n", lines) + "\n", new System.Text.UTF8Encoding(shell == "powershell"));
@@ -112,6 +115,19 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
         Assert.True(code == 0, o + e);
         for (var i = 0; i < values.Count; i++) Assert.Equal(values[i], ConfigValue(cfg, $"nst.v{i}"));
+        Assert.True(Directory.Exists(Path.Combine(folder, "moved")), $"git init ran outside {folder}");
+    }
+
+    [Fact]
+    public void Starts_nothing_when_powershell_cannot_move_to_the_folder()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows() && OnPath("git"), "this host has no Windows PowerShell or git");
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var script = Path.Combine(dir, "probe.ps1");
+        File.WriteAllText(script, AgentPanes.Line("powershell", ["git", "init", "-q", "moved"], Path.Combine(dir, "missing")) + "\r\n", new System.Text.UTF8Encoding(true));
+        var run = Runner("powershell", script)!;
+        Proc.Run(run[0], run[1..], dir, 60000);
+        Assert.False(Directory.Exists(Path.Combine(dir, "moved")));
     }
 
     [Fact]
