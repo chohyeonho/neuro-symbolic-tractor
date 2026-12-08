@@ -96,7 +96,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
-    public void Opens_a_producer_tab_and_a_consumer_tab_each_running_the_program_with_every_argument_whole()
+    public void Opens_only_a_producer_tab_running_the_program_with_every_argument_whole()
     {
         Assert.SkipUnless(OnPath("git"), "this host has no git on PATH");
         var herdr = installed.Herdr;
@@ -106,16 +106,50 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
             "-c", @"nst.shell=$HOME `x` a\b", "config", "--get-regexp", "nst"], root);
         try
         {
-            Assert.NotEqual(up.Producer, up.Consumer);
-            foreach (var pane in new[] { up.Producer, up.Consumer })
-            {
-                Wait.Until(() => said.All(herdr.Read(up.Session, pane).Contains), Settings.Positive("HerdrTimeoutMs"), 200);
-                var shown = herdr.Read(up.Session, pane);
-                Assert.All(said, s => Assert.Contains(s, shown));
-            }
-            Assert.True(herdr.Running(up.Session.Name));
+            Wait.Until(() => said.All(herdr.Read(up.Session, up.Producer).Contains), Settings.Positive("HerdrTimeoutMs"), 200);
+            var shown = herdr.Read(up.Session, up.Producer);
+            Assert.All(said, s => Assert.Contains(s, shown));
+            Assert.Equal([AgentPanes.ProducerTab], herdr.Tabs(up.Session.Name).Select(t => t.Label));
         }
         finally { herdr.Close(up.Session); }
+    }
+
+    [Fact]
+    public void A_consumer_tab_opens_in_the_folder_the_producer_names()
+    {
+        var herdr = installed.Herdr;
+        var work = Directory.CreateDirectory(Temp()).FullName;
+        var up = new AgentPanes(herdr).Up(["git", "--version"], root);
+        try
+        {
+            var (_, folder) = new AgentPanes(herdr).Consumer(["git", "--version"], up.Session.Name, work, "consumer-a");
+            Assert.Equal(Path.TrimEndingDirectorySeparator(work), folder, ignoreCase: OperatingSystem.IsWindows());
+            Assert.Equal([AgentPanes.ProducerTab, "consumer-a"], herdr.Tabs(up.Session.Name).Select(t => t.Label));
+        }
+        finally { herdr.Close(up.Session); }
+    }
+
+    [Fact]
+    public void Refuses_a_consumer_tab_in_a_missing_folder_or_under_a_taken_label()
+    {
+        var herdr = installed.Herdr;
+        var up = new AgentPanes(herdr).Up(["git", "--version"], root);
+        try
+        {
+            var panes = new AgentPanes(herdr);
+            Assert.Contains("is not a folder", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git"], up.Session.Name, Temp(), "consumer")).Message);
+            Assert.Contains("already has a tab labeled producer", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git"], up.Session.Name, root, AgentPanes.ProducerTab)).Message);
+            Assert.Equal([AgentPanes.ProducerTab], herdr.Tabs(up.Session.Name).Select(t => t.Label));
+        }
+        finally { herdr.Close(up.Session); }
+    }
+
+    [Fact]
+    public void The_machine_files_work_folder_wins_over_the_folder_nst_runs_in()
+    {
+        var work = Directory.CreateDirectory(Temp()).FullName;
+        Assert.Equal(work, AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>> { ["WorkFolder"] = [work] }, root));
+        Assert.Equal(root, AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>>(), root));
     }
 
     [Fact]

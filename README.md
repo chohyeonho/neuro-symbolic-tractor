@@ -31,8 +31,25 @@ Herdr session with its own server, prints what its pane shows, and closes it.
 
 ## The agents' session
 
-`nst up` opens an nst session in Herdr in the current folder and starts the agents in it: the first tab, `producer`, runs
-the producer agent and the second tab, `consumer`, runs the consumer agent. Both run the program the machine file's
+`nst up` opens the agents' nst session in Herdr with one tab, `producer`, which runs the producer agent in the agents'
+work folder: the machine file's `WorkFolder`, else the folder `nst up` runs in. The machine file holds it as a list of one
+path, as every key there is a list:
+
+```json
+{ "WorkFolder": ["<the folder the agents work in>"] }
+```
+
+No consumer agent starts with it. The producer opens one where that work is, when it needs one:
+
+```sh
+nst consumer <folder> [<name>]
+```
+
+It opens a tab labeled `<name>` (default `consumer`) in the running session, in `<folder>`, starts the consumer agent
+there, and prints the tab, its pane and the folder Herdr reports for it as JSON. It refuses a folder that does not exist,
+a session that is not running, and a name another tab has.
+
+Every agent runs the program the machine file's
 `AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
 cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
 (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
@@ -48,14 +65,13 @@ dotnet run --project src/nst -c Release -- install
 It publishes nst as one exe into the folder `NstBin` in `Directory.Build.props` names and puts that folder on the user PATH.
 The exe needs the .NET 10 runtime. Run it again after pulling to install the new nst.
 
-A folder has one session, named from the folder's path, so `nst up` finds it again. If it is running, `nst up` attaches
-to it; if not, it opens it and attaches. Detach in Herdr and the session keeps running; type `nst up` in the same folder to
-come back. Run without a terminal, as from a script, `nst up` prints the session, whether it opened it, and the attach
+The work folder has one session, named from its path, so `nst up` finds it again from any folder. If it is running,
+`nst up` attaches to it; if not, it opens it and attaches. Detach in Herdr and the session keeps running; type `nst up`
+to come back. Run without a terminal, as from a script, `nst up` prints the session, whether it opened it, and the attach
 command as JSON instead. Herdr answers once each line is queued, so whether an agent started shows in its tab.
 
-What to check in Herdr: open PowerShell in this folder and type `nst up`. The nst session shows two tabs, `producer` and
-`consumer`, and each shows its agent started in this folder. Detach, type `nst up` again, and the same two agents are
-there.
+What to check in Herdr: open PowerShell anywhere and type `nst up`. The nst session shows one tab, `producer`, with the
+producer agent started in the work folder. Detach, type `nst up` again, and the same producer is there.
 
 ## Adding an action
 

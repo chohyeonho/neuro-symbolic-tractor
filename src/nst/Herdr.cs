@@ -204,6 +204,19 @@ public sealed class Herdr(string exe, int timeoutMs)
         return Path.GetFileNameWithoutExtension(Field<string>(shell, "pane process-info", "argv0").Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
     }
 
+    /// <summary>The folder the shell in one of the session's panes stands in, once that shell is in the foreground.</summary>
+    public string PaneFolder(Session session, string pane)
+    {
+        JsonNode? shell = null;
+        Wait.For(ms => (shell = ForegroundShell(session, pane, ms)) is not null, timeoutMs, $"herdr pane {pane} reported no shell in the foreground");
+        return Path.TrimEndingDirectorySeparator(Field<string>(shell, "pane process-info", "cwd"));
+    }
+
+    /// <summary>The label and workspace of each tab of the running session name, in the order they stand.</summary>
+    public IReadOnlyList<(string Label, string Workspace)> Tabs(string name) =>
+        Field<JsonArray>(Json(name, "tab", "list"), "tab list", "result", "tabs")
+            .Select(t => (Field<string>(t, "tab list", "label"), Field<string>(t, "tab list", "workspace_id"))).ToList();
+
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
     JsonNode? ForegroundShell(Session session, string pane, int ms)
     {
