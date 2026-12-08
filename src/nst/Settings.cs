@@ -8,9 +8,14 @@ namespace Nst;
 /// <remarks>Every failure is an InvalidOperationException naming the setting or the file.</remarks>
 public static class Settings
 {
-    /// <summary>The one way nst reads JSON it did not write: text that is not JSON, or that repeats a key in an object, throws a JsonException.</summary>
-    /// <remarks>A repeated key fails the parse here, not the first read of its object, which would throw an ArgumentException.</remarks>
-    public static JsonNode? Json(string text) => JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false });
+    /// <summary>The one way nst reads JSON it did not write: text that is not JSON, that repeats a key in an object, or that has a lone surrogate in a key, throws a JsonException.</summary>
+    /// <remarks>A repeated key fails the parse here, not the first read of its object, which would throw an ArgumentException.
+    /// The parser reports a lone surrogate in a key as an InvalidOperationException; it becomes a JsonException too.</remarks>
+    public static JsonNode? Json(string text)
+    {
+        try { return JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false }); }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException) { throw new JsonException(e.Message, e); }
+    }
 
     public static string Value(string name) => Find(name) ?? throw new InvalidOperationException($"{name} is missing from Directory.Build.props");
 
