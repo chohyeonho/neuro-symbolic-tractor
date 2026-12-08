@@ -77,6 +77,47 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Contains("herdr-install", Assert.Throws<InvalidOperationException>(() => Herdr.PinnedIn(Temp())).Message); // an install that is not intact is never run
     }
 
+    /// <summary>A stand-in herdr in dir that answers each call, named by its two words, with the next of its answers, then
+    /// keeps the last; any other call answers {}. Each call's two words are added to calls.txt.</summary>
+    static Herdr Fake(string dir, Dictionary<string, string[]> answers)
+    {
+        var win = OperatingSystem.IsWindows();
+        var script = new System.Text.StringBuilder(win ? "@echo off\r\necho %3 %4>> \"%~dp0calls.txt\"\r\n" : "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$3 $4\" >> \"$d/calls.txt\"\n");
+        foreach (var (call, said) in answers)
+            for (var i = 0; i < said.Length; i++)
+            {
+                var (mark, last) = ($"{call.Replace(' ', '-')}-{i}", i == said.Length - 1);
+                script.Append(win
+                    ? $"if \"%3 %4\"==\"{call}\" {(last ? "" : $"if not exist \"%~dp0{mark}\" ")}(type nul> \"%~dp0{mark}\" & echo {said[i]}& exit /b 0)\r\n"
+                    : $"if [ \"$3 $4\" = \"{call}\" ]{(last ? "" : $" && [ ! -e \"$d/{mark}\" ]")}; then touch \"$d/{mark}\"; echo '{said[i]}'; exit 0; fi\n");
+            }
+        script.Append(win ? "echo {}\r\n" : "echo '{}'\n");
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, win ? "herdr.cmd" : "herdr");
+        File.WriteAllText(exe, script.ToString());
+        if (!win) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return new(exe, 5000);
+    }
+
+    [Fact]
+    public void Deletes_a_session_that_did_not_stop_and_throws_the_first_failure()
+    {
+        var dir = Temp();
+        var herdr = Fake(dir, new() { ["session stop"] = ["{\"stopped\":false}"], ["session delete"] = ["{\"error\":\"busy\"}"] });
+        Assert.Contains("did not stop", Assert.Throws<InvalidOperationException>(() => herdr.Close(new("s", "p"))).Message);
+        Assert.Contains("session delete", File.ReadAllText(Path.Combine(dir, "calls.txt")));
+    }
+
+    [Fact]
+    public void Waits_for_the_pane_shell_while_a_profile_program_holds_the_foreground()
+    {
+        var dir = Temp();
+        static string Info(int pid, string argv0) => $"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":{pid},\"argv0\":\"{argv0}\"}}]}}}}}}";
+        var herdr = Fake(dir, new() { ["pane process-info"] = [Info(9, "starship"), Info(7, "-bash")] });
+        Assert.Equal("bash", herdr.PaneShell(new("s", "p")));
+        Assert.Equal(2, File.ReadAllLines(Path.Combine(dir, "calls.txt")).Count(l => l.Trim() == "pane process-info"));
+    }
+
     [Fact]
     public void Opens_reads_and_closes_a_session_through_the_pinned_herdr()
     {
@@ -112,8 +153,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         var (session, _) = new ConsumerSession(herdr).Start(["git", "-c", "nst.probe=a b", "config", "--get-regexp", "nst.probe"], root);
         try
         {
-            var until = Environment.TickCount64 + int.Parse(Settings.Value("HerdrTimeoutMs"));
-            while (!herdr.Read(session).Contains("nst.probe a b") && Environment.TickCount64 < until) Thread.Sleep(200);
+            Wait.Until(() => herdr.Read(session).Contains("nst.probe a b"), int.Parse(Settings.Value("HerdrTimeoutMs")), 200);
             Assert.Contains("nst.probe a b", herdr.Read(session));
             Assert.True(herdr.Running(session.Name));
         }

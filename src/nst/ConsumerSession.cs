@@ -16,7 +16,7 @@ public sealed class ConsumerSession(Herdr herdr)
             herdr.Run(session, line);
             return (session, line);
         }
-        catch { herdr.Close(session); throw; }
+        catch { herdr.Abandon(session); throw; }
     }
 
     /// <summary>The command line that runs program in shell with every argument arriving unchanged.</summary>

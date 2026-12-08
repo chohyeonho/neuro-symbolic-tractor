@@ -147,18 +147,13 @@ public sealed class Herdr(string exe, int timeoutMs)
         using var server = Start(Server(name));
         try
         {
-            var until = Environment.TickCount64 + timeoutMs;
-            while (!Running(name))
-            {
-                if (Environment.TickCount64 > until) throw new InvalidOperationException($"herdr session {name} did not start");
-                Thread.Sleep(100);
-            }
+            if (!Wait.Until(() => Running(name), timeoutMs)) throw new InvalidOperationException($"herdr session {name} did not start");
             var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
             return new(name, (string)created["result"]!["root_pane"]!["pane_id"]!);
         }
         catch
         {
-            try { Close(new(name, "")); } catch (InvalidOperationException) { }
+            Abandon(new(name, ""));
             if (!server.HasExited) server.Kill(entireProcessTree: true);
             throw;
         }
@@ -175,13 +170,22 @@ public sealed class Herdr(string exe, int timeoutMs)
     }
 
     /// <summary>The name of the shell running in the session's pane, lower case without .exe, such as powershell or bash.</summary>
+    /// <remarks>A fresh pane may still run its profile's programs in the foreground, so this waits up to the timeout for the
+    /// shell itself to be there.</remarks>
     public string PaneShell(Session session)
     {
-        var info = Json(session.Name, "pane", "process-info", "--pane", session.Pane)["result"]!["process_info"]!;
-        var shell = info["foreground_processes"]!.AsArray().FirstOrDefault(p => p!["pid"]?.GetValue<long>() == info["shell_pid"]?.GetValue<long>())
-            ?? throw new InvalidOperationException($"herdr pane {session.Pane} reports no shell");
+        JsonNode? shell = null;
+        if (!Wait.Until(() => (shell = ForegroundShell(session)) is not null, timeoutMs))
+            throw new InvalidOperationException($"herdr pane {session.Pane} reports no shell in the foreground after {timeoutMs} ms");
         // A login shell names itself with a leading dash, as -bash.
-        return Path.GetFileNameWithoutExtension(((string)shell["argv0"]!).Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
+        return Path.GetFileNameWithoutExtension(((string)shell!["argv0"]!).Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
+    }
+
+    /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
+    JsonNode? ForegroundShell(Session session)
+    {
+        var info = Json(session.Name, "pane", "process-info", "--pane", session.Pane)["result"]!["process_info"]!;
+        return info["foreground_processes"]?.AsArray().FirstOrDefault(p => p!["pid"]?.GetValue<long>() is { } pid && pid == info["shell_pid"]?.GetValue<long>());
     }
 
     /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
@@ -192,11 +196,26 @@ public sealed class Herdr(string exe, int timeoutMs)
     public string Read(Session session) => Call(session.Name, "pane", "read", session.Pane, "--source", "recent-unwrapped").Out;
 
     /// <summary>Stops the session's server and forgets the session.</summary>
+    /// <remarks>The session is deleted even when it did not stop; the first failure is the one thrown.</remarks>
     public void Close(Session session)
     {
-        if (Json(session.Name, "session", "stop", session.Name, "--json")["stopped"]?.GetValue<bool>() != true)
-            throw new InvalidOperationException($"herdr session {session.Name} did not stop");
-        Json(session.Name, "session", "delete", session.Name, "--json");
+        InvalidOperationException? first = null;
+        try
+        {
+            if (Json(session.Name, "session", "stop", session.Name, "--json")["stopped"]?.GetValue<bool>() != true)
+                first = new($"herdr session {session.Name} did not stop");
+        }
+        catch (InvalidOperationException e) { first = e; }
+        try { Json(session.Name, "session", "delete", session.Name, "--json"); }
+        catch (InvalidOperationException) when (first is not null) { }
+        if (first is not null) throw first;
+    }
+
+    /// <summary>Closes a session after another failure, which stays the error: a failure to close is dropped.</summary>
+    public void Abandon(Session session)
+    {
+        try { Close(session); }
+        catch (InvalidOperationException) { }
     }
 
     public bool Running(string name) =>
@@ -209,7 +228,8 @@ public sealed class Herdr(string exe, int timeoutMs)
         var herdr = Pinned();
         var session = herdr.Open(Environment.CurrentDirectory);
         try { output.Write(herdr.Read(session)); }
-        finally { herdr.Close(session); }
+        catch { herdr.Abandon(session); throw; }
+        herdr.Close(session);
         return 0;
     }
 
