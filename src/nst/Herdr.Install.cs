@@ -57,19 +57,10 @@ public sealed partial class Herdr
     {
         if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
         var home = HomeIn(root);
-        var refusal = Repair(home, pin.Asset, pin.Sha, () => Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(Path.Combine(home, ExeName));
         return 0;
-    }
-
-    /// <summary>The bytes at url, or an InvalidOperationException naming the url when the download fails.</summary>
-    public static byte[] Download(string url)
-    {
-        using var http = new HttpClient();
-        try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
-        { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
     }
 
     /// <summary>Leaves an install of the pinned asset that is still intact alone; otherwise downloads the asset and places it,
@@ -89,8 +80,7 @@ public sealed partial class Herdr
     /// an install in use, or a disk that refuses the files. The asset is unpacked beside dir and swapped in whole, so dir is never left half replaced.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
-        var sha = Sha(bytes);
-        if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        if (Pin.Refusal(bytes, asset, pinned) is { } refusal) return refusal;
         var partial = $"{dir}.partial-{Guid.NewGuid():N}"; // one per run, so two installs never share it
         try
         {
