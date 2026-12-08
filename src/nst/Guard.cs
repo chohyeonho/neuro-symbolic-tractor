@@ -19,18 +19,29 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     }
 
     /// <summary>Why the shell call, run in cwd, is refused, or null when it may run.</summary>
+    /// <remarks>The commit hook is checked before any command runs, so a delete in the same call, before the commit or beside it
+    /// in a pipe, could remove it first: a call that commits may delete nothing.</remarks>
     public string? Reason(string call, string cwd)
     {
         var (commands, unread) = Shell.Read(call);
         if (unread is not null)
             return $"nst guard reads only plain commands of plain words joined by ;, &&, || or |, and this call holds {unread}, so it refuses it.";
+        var (deletes, commits) = (false, false);
         foreach (var words in commands)
-            if (Judge(words, cwd) is { } refused) return refused;
-        return null;
+        {
+            if (Judge(words, cwd, out var deleting) is { } refused) return refused;
+            deletes |= deleting;
+            commits |= words is ["git", "commit", ..];
+        }
+        return deletes && commits
+            ? "nst runs git commit only in a call that deletes nothing, since a delete could remove the commit-msg hook nst checked before the call ran. Run the delete and the commit as separate calls."
+            : null;
     }
 
-    string? Judge(List<string> words, string cwd)
+    /// <summary>Why the command words is refused, or null; deleting tells whether it deletes a path.</summary>
+    string? Judge(List<string> words, string cwd, out bool deleting)
     {
+        deleting = false;
         var program = words[0];
         var setting = "Allow." + program;
         if (!program.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_') || Settings.Find(setting) is not { } shapes)
@@ -42,6 +53,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
             return $"{string.Join(' ', words)} fits no shape in {setting}, so nst refuses it. To let it run, add its shape to {setting} in Directory.Build.props.";
         foreach (var at in doomed)
             if (Protected(args[at], cwd) is { } refused) return refused;
+        deleting = doomed.Count > 0;
         if (program == "git" && args is ["commit", ..] && !hooked(cwd))
             return "nst lets git commit run only in a repository with nst's commit-msg hook, which checks the stored message for AI credit lines. Run nst commit-hook there first.";
         return null;
