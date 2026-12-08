@@ -176,9 +176,8 @@ public sealed class GuardTests : IDisposable
         Assert.NotNull(Reason("rm -rf bin", listed: false));
 
     /// <summary>Runs nst's guard-hook as a separate process, as an agent would, with payload on standard input; returns what it printed.</summary>
-    /// <remarks>The hook reads a machine file of this test's own, which protects repo (Repo when null), and never this machine's real one.
-    /// The payload goes in as UTF-8, as an agent writes it. codePage, when not 0, starts the hook through cmd in a console of its own
-    /// whose code page cmd sets first, as a terminal an agent runs in may have.</remarks>
+    /// <remarks>The hook reads a machine file of this test's own, protecting repo (Repo when null), never this machine's real one. The payload
+    /// goes in as UTF-8, as an agent writes it; codePage, when not 0, runs the hook in a console of its own set to that code page.</remarks>
     (int Code, string Out) Hook(string payload, string? repo = null, int codePage = 0)
     {
         var nst = typeof(Nst.Guard).Assembly.Location;
