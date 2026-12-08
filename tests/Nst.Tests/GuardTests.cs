@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Nst.Tests;
@@ -60,4 +62,62 @@ public sealed class GuardTests : IDisposable
     [Fact]
     public void Refuses_every_delete_when_the_machine_file_lists_no_protected_repositories() =>
         Assert.NotNull(Reason("rm -rf bin", listed: false));
+
+    /// <summary>Runs nst's guard-hook as a separate process, as an agent would, with payload on standard input; returns what it printed.</summary>
+    static (int Code, string Out) Hook(string payload)
+    {
+        var nst = typeof(Nst.Guard).Assembly.Location;
+        using var hook = Process.Start(new ProcessStartInfo("dotnet", [nst, "guard-hook"])
+            { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        hook.StandardInput.Write(payload);
+        hook.StandardInput.Close();
+        var output = hook.StandardOutput.ReadToEndAsync();
+        hook.StandardError.ReadToEnd();
+        hook.WaitForExit();
+        return (hook.ExitCode, output.Result);
+    }
+
+    static string Payload(string command) => new JsonObject { ["tool_name"] = "Bash", ["tool_input"] = new JsonObject { ["command"] = command } }.ToJsonString();
+
+    [Theory]
+    [InlineData("git reset --hard", "Allow.git")]
+    [InlineData("not json", "nst guard failed")]
+    public void The_hook_denies_a_refused_or_unreadable_call_with_its_reason(string call, string reason)
+    {
+        var (code, output) = Hook(call == "not json" ? call : Payload(call));
+        Assert.Equal(0, code);
+        var decision = JsonNode.Parse(output)!["hookSpecificOutput"]!;
+        Assert.Equal("deny", (string)decision["permissionDecision"]!);
+        Assert.Contains(reason, (string)decision["permissionDecisionReason"]!);
+    }
+
+    [Fact]
+    public void The_hook_lets_an_allowed_call_run() => Assert.Equal((0, ""), Hook(Payload("git status")));
+
+    [Fact]
+    public void The_hook_passes_a_tool_call_with_no_command() =>
+        Assert.Null(Guard().HookReason("""{ "tool_name": "Read", "tool_input": { "file_path": "README.md" } }"""));
+
+    [Fact]
+    public void The_hook_judges_a_call_in_the_folder_the_payload_names() =>
+        Assert.NotNull(Guard().HookReason(new JsonObject { ["cwd"] = Path.GetDirectoryName(Repo), ["tool_input"] = new JsonObject { ["command"] = "rm -rf repo" } }.ToJsonString()));
+
+    [Fact]
+    public void The_hooks_file_runs_the_hook_before_every_tool_call()
+    {
+        var entry = JsonNode.Parse(Nst.Guard.Hooks("\"nst\""))!["hooks"]!["PreToolUse"]![0]!;
+        Assert.Equal("*", (string)entry["matcher"]!);
+        Assert.Equal("\"nst\" guard-hook", (string)entry["hooks"]![0]!["command"]!);
+    }
+
+    [Fact]
+    public void A_consumer_runs_its_program_with_the_guard_arguments_naming_the_hooks_file()
+    {
+        var machine = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--settings", "{hooks}"] };
+        Assert.Equal(["agent", "--fast", "--settings", "C:/h.json"], Nst.Guard.Consumer(["agent", "--fast"], machine, "C:/h.json"));
+    }
+
+    [Fact]
+    public void Refuses_a_consumer_without_guard_arguments() =>
+        Assert.Contains("GuardArguments", Assert.Throws<InvalidOperationException>(() => Nst.Guard.Consumer(["agent"], new Dictionary<string, IReadOnlyList<string>>(), "h.json")).Message);
 }

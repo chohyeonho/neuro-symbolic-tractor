@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Nst;
 
 /// <summary>Judges a shell call before it runs: it lets run only calls whose every command fits a shape the allowlist names.</summary>
@@ -93,4 +95,69 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     }
 
     static string Folder(string path) => path.TrimEnd('/', '\\') + Path.DirectorySeparatorChar;
+
+    /// <summary>The longest refusal the hook hands the agent, so its reply always fits the output caps.</summary>
+    const int HookReasonMax = 2000;
+
+    /// <summary>A consumer agent's PreToolUse hook: prints a deny decision for a tool call whose command the guard refuses.</summary>
+    /// <remarks>An agent runs a call whose hook failed, so this action fails closed itself: any error denies the call and names it.</remarks>
+    [NstAction("guard-hook", "a consumer agent's PreToolUse hook: read the tool call as JSON on standard input and deny a command the guard refuses")]
+    public static int Hook(TextWriter output)
+    {
+        string? reason;
+        try { reason = new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed).HookReason(Console.In.ReadToEnd()); }
+        catch (Exception e) { reason = $"nst guard failed while judging the call ({e.GetType().Name}: {e.Message}), so it refuses it."; }
+        if (reason is null) return 0;
+        Reply.Write(output, new JsonObject
+        {
+            ["hookSpecificOutput"] = new JsonObject
+            {
+                ["hookEventName"] = "PreToolUse",
+                ["permissionDecision"] = "deny",
+                ["permissionDecisionReason"] = reason.Length > HookReasonMax ? reason[..HookReasonMax] + "..." : reason,
+            },
+        });
+        return 0;
+    }
+
+    /// <summary>Why the tool call in payload is refused: one with a command is a shell call, judged in the payload's cwd; one without runs.</summary>
+    /// <remarks>A payload that is not a JSON object, or a command or cwd that is not a string, throws.</remarks>
+    public string? HookReason(string payload)
+    {
+        var call = JsonNode.Parse(payload)!.AsObject();
+        if (call["tool_input"]?["command"] is not { } command) return null;
+        return Reason(command.GetValue<string>(), call["cwd"]?.GetValue<string>() ?? Environment.CurrentDirectory);
+    }
+
+    /// <summary>The hooks file a consumer agent reads: before every tool call it runs nst, called by nstCommand, as guard-hook.</summary>
+    public static string Hooks(string nstCommand) => Reply.Text(new JsonObject
+    {
+        ["hooks"] = new JsonObject
+        {
+            ["PreToolUse"] = new JsonArray(new JsonObject
+            {
+                ["matcher"] = "*",
+                ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = nstCommand + " guard-hook" }),
+            }),
+        },
+    });
+
+    /// <summary>The program a consumer tab runs: program, then the machine file's GuardArguments with {hooks} as the hooks file's path.</summary>
+    /// <remarks>Without GuardArguments, or with none naming {hooks}, the consumer would run unguarded, so nst refuses.</remarks>
+    public static IReadOnlyList<string> Consumer(IReadOnlyList<string> program, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks)
+    {
+        if (!machine.TryGetValue("GuardArguments", out var args) || !args.Any(a => a.Contains("{hooks}")))
+            throw new InvalidOperationException($"nst opens no consumer tab without its guard: add GuardArguments to this machine's file ({Settings.Value("MachineFile")}), the arguments that make AgentProgram read a hooks file, with {{hooks}} where its path goes.");
+        return [.. program, .. args.Select(a => a.Replace("{hooks}", hooks))];
+    }
+
+    /// <summary>Writes the hooks file at path unless it already holds text; another nst may be reading it, so it is replaced whole.</summary>
+    public static void Write(string path, string text)
+    {
+        if (File.Exists(path) && File.ReadAllText(path) == text) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Path.GetRandomFileName();
+        File.WriteAllText(temp, text);
+        File.Move(temp, path, overwrite: true);
+    }
 }

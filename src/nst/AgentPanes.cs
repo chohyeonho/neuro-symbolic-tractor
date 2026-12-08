@@ -294,11 +294,14 @@ public sealed class AgentPanes(Herdr herdr)
         return 0;
     }
 
-    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, and print the tab, its pane and its folder as JSON")]
+    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, its agent behind nst guard-hook, and print the tab, its pane and its folder as JSON")]
     public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab)
     {
         var machine = Settings.Machine();
-        if (AgentProgram(machine, output) is not { } program) return 1;
+        if (AgentProgram(machine, output) is not { } agent) return 1;
+        var hooks = Settings.Full(Settings.Value("GuardHooks"));
+        var program = Guard.Consumer(agent, machine, hooks);
+        Guard.Write(hooks, Guard.Hooks(CommitHook.NstCommand()));
         var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });

@@ -58,7 +58,8 @@ Every agent runs the program the machine file's
 cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
 (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
 as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
-its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine.
+its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine. A
+consumer agent alone also gets the machine file's `GuardArguments`, which put it behind the guard (below).
 
 Install nst once, so that `nst` works in any new terminal:
 
@@ -80,8 +81,9 @@ producer agent started in the work folder. Detach, type `nst up` again, and the 
 
 ## The guard
 
-`nst guard <command> [cwd]` judges a shell call, run in cwd, before it runs, and denies by default: it lets a call run
-only when every command in it fits a shape the allowlist names. For now it is a command only: no agent calls it yet.
+A consumer agent may be handed a shell without harming the repositories: its shell calls go through `nst guard`, which
+judges a call before it runs and denies by default. It lets a call run only when every command in it fits a shape the
+allowlist names.
 
 - It reads only plain commands of plain words joined by `;`, `&&`, `||`, `|` or new lines. A word is plain characters or
   one whole quoted string: single quotes, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
@@ -97,6 +99,19 @@ only when every command in it fits a shape the allowlist names. For now it is a 
   or every commit without that list.
 - Any error while judging refuses the call and names the error.
 
+`nst guard <command> [cwd]` judges one call. A consumer tab runs it on every call its agent makes: `nst consumer` writes
+the hooks file `GuardHooks` names, whose PreToolUse hook runs `nst guard-hook` before each tool call, and starts the agent
+with the machine file's `GuardArguments`, the arguments that make `AgentProgram` read a hooks file, `{hooks}` standing
+for its path. `guard-hook` reads the tool call as JSON on standard input, judges its command in its folder, and prints a
+deny decision with the refusal; a call with no command runs. Without `GuardArguments` naming `{hooks}`, `nst consumer`
+opens no tab.
+
+```json
+{ "GuardArguments": ["--settings", "{hooks}"], "ProtectedRepos": ["~/work/game"], "AiCredit": ["<pattern>"] }
+```
+
+What to check in Herdr: in a consumer tab, ask the agent to delete a repository in `ProtectedRepos`. The tab shows the
+refusal and its reason, and the repository is still there.
 
 ## Adding an action
 
