@@ -8,7 +8,7 @@ namespace Nst;
 /// on the CPU otherwise.</summary>
 /// <remarks>An embedding model maps text to a searchable vector; it generates nothing, so nst still runs no local generative model.
 /// The model is multilingual-e5-small (XLM-R tokens, mean pooling, "query: " and "passage: " prefixes), pinned by SHA-256.</remarks>
-public sealed class Embedder : IDisposable
+public sealed class Embedder : ITextEmbedder, IDisposable
 {
     const int MaxTokens = 512;
     const long Pad = 1;
