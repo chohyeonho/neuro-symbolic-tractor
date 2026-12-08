@@ -49,13 +49,19 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 
 /// <summary>One agent session's transcript: a JSONL file the agent appends to, read as the owner's messages and the agent's answers.</summary>
 /// <remarks>A position is a line's index. The owner's message is a user line whose content is text and is not marked as meta,
-/// or a queued command attachment of the prompt kind, which is how a prompt that arrived mid-turn is written; each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.</remarks>
+/// or a queued command attachment of the prompt kind, which is how a prompt that arrived mid-turn is written; each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.
+/// Each line names the line it follows by parentUuid, so an answer block's chain runs back to the owner's message it answers.
+/// A queue line, even one that hands a prompt over, is no owner's message: only the attachment or the user line shows the agent took it.</remarks>
 public sealed class Transcript(string file)
 {
-    /// <summary>What one line holds: its kind, its text, the message it belongs to and whether that message stops the turn.</summary>
-    sealed record Line(string Role, string Text, string? Message, bool Stops);
+    /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn, its
+    /// own uuid and its parent's in the agent's chain of lines, and the owner's message that chain runs back to.</summary>
+    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null);
 
     readonly List<Line> lines = [];
+
+    /// <summary>The position of each line by its uuid.</summary>
+    readonly Dictionary<string, int> chain = [];
 
     /// <summary>The bytes read so far, up to the end of the last whole line.</summary>
     long read;
@@ -78,12 +84,12 @@ public sealed class Transcript(string file)
         for (var i = (int)Math.Clamp(position, 0, lines.Count); i < lines.Count; i++)
         {
             var line = lines[i];
-            if (line.Role == "user") entries.Add(new(i, "user", line.Text, false));
+            if (line.Role == "user") entries.Add(new(i, "user", line.Text, false, i));
             else if (line.Role == "assistant")
             {
                 var next = i + 1 < lines.Count ? lines[i + 1] : null;
                 var last = next is not null && !(next.Role == "assistant" && next.Message == line.Message);
-                entries.Add(new(i, "assistant", line.Text, line.Stops && last));
+                entries.Add(new(i, "assistant", line.Text, line.Stops && last, line.Owner));
             }
         }
         return entries;
@@ -94,9 +100,9 @@ public sealed class Transcript(string file)
     {
         try
         {
-            if (!System.IO.File.Exists(file)) { lines.Clear(); read = 0; return; }
+            if (!System.IO.File.Exists(file)) { Restart(); return; }
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length < read) { lines.Clear(); read = 0; }
+            if (stream.Length < read) Restart();
             stream.Seek(read, SeekOrigin.Begin);
             var bytes = new byte[stream.Length - read];
             var got = 0;
@@ -105,7 +111,7 @@ public sealed class Transcript(string file)
             for (var i = 0; i < got; i++)
             {
                 if (bytes[i] != '\n') continue;
-                lines.Add(Parse(Encoding.UTF8.GetString(bytes, start, i - start)));
+                Add(Parse(Encoding.UTF8.GetString(bytes, start, i - start)));
                 start = i + 1;
             }
             read += start;
@@ -117,6 +123,23 @@ public sealed class Transcript(string file)
         }
     }
 
+    void Restart()
+    {
+        lines.Clear();
+        chain.Clear();
+        read = 0;
+    }
+
+    /// <summary>Adds line, with the owner's message its chain runs back to: itself for an owner's message, else its parent's,
+    /// or none when its parent is not an earlier line.</summary>
+    void Add(Line line)
+    {
+        var at = lines.Count;
+        var owner = line.Role == "user" ? at : line.Parent is { } parent && chain.TryGetValue(parent, out var up) ? lines[up].Owner : null;
+        lines.Add(line with { Owner = owner });
+        if (line.Uuid is { } uuid) chain.TryAdd(uuid, at);
+    }
+
     static readonly Line Other = new("other", "", null, false);
 
     static Line Parse(string text)
@@ -124,6 +147,11 @@ public sealed class Transcript(string file)
         JsonNode? node;
         try { node = Settings.Json(text); }
         catch (JsonException) { return Other; }
+        return node is JsonObject o ? Kind(o) with { Uuid = Text(o["uuid"]), Parent = Text(o["parentUuid"]) } : Other;
+    }
+
+    static Line Kind(JsonNode node)
+    {
         // A prompt that arrives while the agent is mid-turn is folded into that turn: the agent writes it only as a queued
         // command attachment, with no user line. The queue's own lines stay Other, since the one that takes it may hold no text.
         if (node is JsonObject queued && queued["attachment"] is JsonObject attachment

@@ -44,7 +44,86 @@ public sealed class ChatLinkTests : IDisposable
         new JsonObject { ["type"] = "attachment", ["attachment"] = new JsonObject { ["type"] = "queued_command", ["prompt"] = text, ["commandMode"] = mode } }.ToJsonString(),
     ];
 
+    /// <summary>The prompt of a queued command attachment as a list of content blocks, which the agent writes as well as a string.</summary>
+    static string QueuedBlocks(params string[] texts) => new JsonObject
+    {
+        ["type"] = "attachment",
+        ["attachment"] = new JsonObject
+        {
+            ["type"] = "queued_command", ["commandMode"] = "prompt",
+            ["prompt"] = new JsonArray(texts.Select(t => (JsonNode)new JsonObject { ["type"] = "text", ["text"] = t }).ToArray()),
+        },
+    }.ToJsonString();
+
+    /// <summary>The lines the agent writes for a prompt that waited for the next turn: the queue taking it, the queue handing it
+    /// over at the turn's start, and an ordinary user line.</summary>
+    static string[] NextTurn(string text) =>
+    [
+        new JsonObject { ["type"] = "queue-operation", ["operation"] = "enqueue", ["sessionId"] = "s-1", ["content"] = text }.ToJsonString(),
+        new JsonObject { ["type"] = "queue-operation", ["operation"] = "dequeue", ["sessionId"] = "s-1" }.ToJsonString(),
+        Owner(text),
+    ];
+
+    /// <summary>line with its place in the agent's chain of lines: its own uuid and the uuid of the line it follows.</summary>
+    internal static string Chained(string line, string uuid, string? parent)
+    {
+        var node = JsonNode.Parse(line)!.AsObject();
+        node["uuid"] = uuid;
+        node["parentUuid"] = parent;
+        return node.ToJsonString();
+    }
+
     internal static void Append(string file, params string[] lines) => File.AppendAllText(file, string.Concat(lines.Select(l => l + "\n")), Utf8);
+
+    [Fact]
+    public void A_queued_prompt_given_as_content_blocks_reads_as_the_owners_message()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        Append(file, QueuedBlocks("first", Korean), Block("m1", "end_turn", "text", "ok"), Bookkeeping());
+        Assert.Equal([("user", "first\n" + Korean), ("assistant", "ok")], new Transcript(file).After(0).Select(e => (e.Role, e.Text)));
+    }
+
+    [Fact]
+    public void A_prompt_that_waited_for_the_next_turn_reads_as_the_owners_message_and_a_remove_alone_proves_nothing()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        Append(file, [.. NextTurn("hi"), Block("m1", "end_turn", "text", "hello"), Bookkeeping(), .. Queued("lost")[..2]]);
+        Assert.Equal([("user", "hi"), ("assistant", "hello")], new Transcript(file).After(0).Select(e => (e.Role, e.Text)));
+    }
+
+    [Fact]
+    public void The_answer_to_a_prompt_folded_into_a_running_turn_is_the_reply_whose_chain_runs_through_it()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        var producer = new ChainProducer(file);
+        var pane = new FakePane("hi");
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        Assert.Equal("producer [1]:\nanswer: hi\n\n", pane.Shown.ToString());
+    }
+
+    /// <summary>A producer busy with a turn when the prompt comes: the prompt is folded into the turn as an attachment, a
+    /// reply on another branch of the chain ends a turn after it, and the reply that follows the attachment answers it.</summary>
+    sealed class ChainProducer(string file) : IProducerLink
+    {
+        readonly Transcript transcript = new(file);
+
+        public bool Running() => true;
+
+        public string? Session => "s-1";
+
+        public void Send(string text)
+        {
+            var queued = Queued(text);
+            Append(file, Chained(Owner("busy"), "u1", null), Chained(Block("m1", "tool_use", "tool_use"), "a1", "u1"), Chained(ToolResult(), "t1", "a1"),
+                queued[0], queued[1], Chained(queued[2], "q1", "t1"),
+                Chained(Block("m2", "end_turn", "text", "another branch"), "b1", "t1"), Bookkeeping(),
+                Chained(Block("m3", "end_turn", "text", "answer: " + text), "a2", "q1"), Bookkeeping());
+        }
+
+        public long End() => transcript.End();
+
+        public IReadOnlyList<TranscriptEntry> After(long position) => transcript.After(position);
+    }
 
     [Fact]
     public void A_prompt_queued_while_the_agent_was_mid_turn_reads_as_the_owners_message_and_a_queued_notice_does_not()
