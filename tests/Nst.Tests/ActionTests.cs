@@ -165,6 +165,7 @@ public class ActionTests
     [InlineData("NST001", "public static int A(TextWriter o) => 0; internal static class G<T> { [NstAction(\"b\", \"h\")] public static int B(TextWriter o) => 0; }")]
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"a\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"actions\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"--help\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.WriteLine(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.Out.Write(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.SetError(o); return 0; }")]
