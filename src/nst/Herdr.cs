@@ -43,10 +43,13 @@ public sealed class Herdr(string exe, int timeoutMs)
     public static Herdr Pinned() => PinnedIn(InstallRoot);
 
     /// <summary>The pinned Herdr installed under root; a missing or changed install is refused, never run.</summary>
-    public static Herdr PinnedIn(string root)
+    public static Herdr PinnedIn(string root) => PinnedIn(root, Release);
+
+    /// <summary>Herdr installed under root for the given release asset and pin; null is a machine nothing is pinned for.</summary>
+    public static Herdr PinnedIn(string root, (string Asset, string Sha)? release)
     {
         var home = HomeIn(root);
-        if (Release is not { } pin) throw new InvalidOperationException(NoPin);
+        if (release is not { } pin) throw new InvalidOperationException(NoPin);
         if (!Intact(home, pin.Sha)) throw new InvalidOperationException($"Herdr at {home} is missing or not the pinned build; run nst herdr-install");
         return new(Path.Combine(home, ExeName), int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture));
     }
@@ -60,11 +63,19 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
         var home = HomeIn(root);
-        using var http = new HttpClient();
-        var refusal = Repair(home, pin.Asset, pin.Sha, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}").GetAwaiter().GetResult());
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(Path.Combine(home, ExeName));
         return 0;
+    }
+
+    /// <summary>The bytes at url, or an InvalidOperationException naming the url when the download fails.</summary>
+    public static byte[] Download(string url)
+    {
+        using var http = new HttpClient();
+        try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
     }
 
     /// <summary>Leaves an install of the pinned asset that is still intact alone; otherwise downloads the asset and places it,
@@ -149,7 +160,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         {
             if (!Wait.Until(() => Running(name), timeoutMs)) throw new InvalidOperationException($"herdr session {name} did not start");
             var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
-            return new(name, (string)created["result"]!["root_pane"]!["pane_id"]!);
+            return new(name, Field<string>(created, "workspace create", "result", "root_pane", "pane_id"));
         }
         catch
         {
@@ -178,14 +189,16 @@ public sealed class Herdr(string exe, int timeoutMs)
         if (!Wait.Until(() => (shell = ForegroundShell(session)) is not null, timeoutMs))
             throw new InvalidOperationException($"herdr pane {session.Pane} reports no shell in the foreground after {timeoutMs} ms");
         // A login shell names itself with a leading dash, as -bash.
-        return Path.GetFileNameWithoutExtension(((string)shell!["argv0"]!).Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
+        return Path.GetFileNameWithoutExtension(Field<string>(shell, "pane process-info", "argv0").Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
     }
 
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
     JsonNode? ForegroundShell(Session session)
     {
-        var info = Json(session.Name, "pane", "process-info", "--pane", session.Pane)["result"]!["process_info"]!;
-        return info["foreground_processes"]?.AsArray().FirstOrDefault(p => p!["pid"]?.GetValue<long>() is { } pid && pid == info["shell_pid"]?.GetValue<long>());
+        var info = Field<JsonObject>(Json(session.Name, "pane", "process-info", "--pane", session.Pane), "pane process-info", "result", "process_info");
+        static long? Id(JsonNode? n) => n is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
+        var shellPid = Id(info["shell_pid"]);
+        return (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
     }
 
     /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
@@ -218,8 +231,23 @@ public sealed class Herdr(string exe, int timeoutMs)
         catch (InvalidOperationException) { }
     }
 
+    /// <summary>Whether herdr lists the session name as running.</summary>
     public bool Running(string name) =>
-        Json(name, "session", "list", "--json")["sessions"]!.AsArray().Any(s => (string?)s!["name"] == name && s["running"]!.GetValue<bool>());
+        Field<JsonArray>(Json(name, "session", "list", "--json"), "session list", "sessions")
+            .Any(s => s is not null && (string?)s["name"] == name && Field<bool>(s, "session list", "running"));
+
+    /// <summary>The value at path in a herdr answer, or an InvalidOperationException naming the call and the missing field.</summary>
+    static T Field<T>(JsonNode? node, string call, params string[] path)
+    {
+        foreach (var key in path) node = node is JsonObject o ? o[key] : null;
+        try
+        {
+            if (node is T t) return t;
+            if (node is JsonValue v && v.TryGetValue<T>(out var value)) return value;
+        }
+        catch (InvalidOperationException) { }
+        throw new InvalidOperationException($"herdr {call} answered without {typeof(T).Name} {string.Join('.', path)}");
+    }
 
     /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
     [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]

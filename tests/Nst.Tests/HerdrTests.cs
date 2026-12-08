@@ -87,7 +87,8 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     {
         var missing = Path.Combine(Temp(), "herdr.exe");
         Assert.Contains(missing, Assert.Throws<InvalidOperationException>(() => new Herdr(missing, 1000).Open(root)).Message);
-        Assert.Contains("herdr-install", Assert.Throws<InvalidOperationException>(() => Herdr.PinnedIn(Temp())).Message); // an install that is not intact is never run
+        // An install that is not intact is never run; a pin is given so a host nothing is pinned for answers the same.
+        Assert.Contains("herdr-install", Assert.Throws<InvalidOperationException>(() => Herdr.PinnedIn(Temp(), ("herdr-test", new string('0', 64)))).Message);
     }
 
     /// <summary>A stand-in herdr in dir that answers each call, named by its two words, with the next of its answers, then
@@ -156,6 +157,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     [InlineData("pwsh", "a\tb")]
     [InlineData("fish", "\u001b[2J")]
     [InlineData("zsh", "a\u0007")]
+    [InlineData("cmd", "wow!")]
     public void Refuses_a_consumer_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument) =>
         Assert.Throws<InvalidOperationException>(() => ConsumerSession.Line(shell, ["git", argument]));
 
@@ -164,19 +166,100 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Equal(@"'git' 'it\'s \\ here'", ConsumerSession.Line("fish", ["git", @"it's \ here"]));
 
     [Fact]
+    public void Doubles_every_single_quote_powershell_reads_including_the_typographic_ones() =>
+        Assert.Equal("& 'git' 'it’’s ‘‘a‚‚ ‛‛b'''", ConsumerSession.Line("powershell", ["git", "it’s ‘a‚ ‛b'"]));
+
+    [Fact]
+    public void Tells_git_bash_and_msys2_to_leave_path_like_arguments_alone() =>
+        Assert.Equal(ConsumerSession.NoPathConversion + "'git' '--prefix=/opt'", ConsumerSession.Line("bash", ["git", "--prefix=/opt"]));
+
+    /// <summary>Elements each shell gets wrong when quoted wrong: quotes of every kind, backslash, $, backtick, ! and a POSIX path.</summary>
+    static readonly string[] Hard = ["it's", "a\\b", "$HOME", "`date`", "it’s ‘a‚ ‛b", "x!y", "/opt/x", "a b"];
+
+    /// <summary>How this host runs a script in shell, or null when it has no such shell.</summary>
+    static string[]? Runner(string shell, string script)
+    {
+        var gitBash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe");
+        return shell switch
+        {
+            "powershell" when OperatingSystem.IsWindows() => ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+            "cmd" when OperatingSystem.IsWindows() => ["cmd", "/d", "/c", script],
+            "bash" when OperatingSystem.IsWindows() => File.Exists(gitBash) ? [gitBash, script] : null,
+            "bash" => File.Exists("/bin/bash") ? ["/bin/bash", script] : null,
+            _ => null,
+        };
+    }
+
+    /// <summary>A git config value as raw UTF-8, whatever the console's code page.</summary>
+    static string ConfigValue(string file, string key)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git", ["config", "--file", file, "--get", key])
+            { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+        using var git = System.Diagnostics.Process.Start(start)!;
+        var value = git.StandardOutput.ReadToEnd();
+        git.WaitForExit();
+        return value.TrimEnd('\n', '\r');
+    }
+
+    [Theory]
+    [InlineData("powershell")]
+    [InlineData("cmd")]
+    [InlineData("bash")]
+    public void Passes_every_hard_argument_whole_through_each_shell_on_this_host(string shell)
+    {
+        var dir = Temp();
+        Directory.CreateDirectory(dir);
+        var cfg = Path.Combine(dir, "probe.cfg");
+        // cmd refuses ! (delayed expansion may be on), so it gets every other element.
+        var values = Hard.Where(v => shell != "cmd" || !v.Contains('!')).ToList();
+        var lines = values.Select((v, i) => ConsumerSession.Line(shell, ["git", "config", "--file", cfg, $"nst.v{i}", v])).ToList();
+        var script = Path.Combine(dir, shell switch { "powershell" => "probe.ps1", "cmd" => "probe.cmd", _ => "probe.sh" });
+        if (shell == "cmd") lines.Insert(0, "@chcp 65001 >nul");
+        File.WriteAllText(script, string.Join(shell == "bash" ? "\n" : "\r\n", lines) + "\n", new System.Text.UTF8Encoding(shell == "powershell"));
+        Assert.SkipWhen(Runner(shell, script) is null, $"this host has no {shell}");
+        var run = Runner(shell, script)!;
+        var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
+        Assert.True(code == 0, o + e);
+        for (var i = 0; i < values.Count; i++) Assert.Equal(values[i], ConfigValue(cfg, $"nst.v{i}"));
+    }
+
+    [Fact]
     public void Starts_a_consumer_program_in_its_pane_with_every_argument_whole()
     {
         var herdr = installed.Herdr;
         // git prints "nst.probe a b" only when "nst.probe=a b" arrived as one argument; the typed line never holds those words.
-        var (session, _) = new ConsumerSession(herdr).Start(["git", "-c", "nst.probe=a b", "config", "--get-regexp", "nst.probe"], root);
+        string[] said = ["nst.probe a b", "nst.quote it’s ‘a‚ ‛b'", "nst.shell $HOME `x` a\\b"];
+        var (session, _) = new ConsumerSession(herdr).Start(["git", "-c", "nst.probe=a b", "-c", "nst.quote=it’s ‘a‚ ‛b'",
+            "-c", "nst.shell=$HOME `x` a\\b", "config", "--get-regexp", "nst"], root);
         try
         {
-            Wait.Until(() => herdr.Read(session).Contains("nst.probe a b"), int.Parse(Settings.Value("HerdrTimeoutMs")), 200);
-            Assert.Contains("nst.probe a b", herdr.Read(session));
+            Wait.Until(() => said.All(herdr.Read(session).Contains), int.Parse(Settings.Value("HerdrTimeoutMs")), 200);
+            var shown = herdr.Read(session);
+            Assert.All(said, s => Assert.Contains(s, shown));
             Assert.True(herdr.Running(session.Name));
         }
         finally { herdr.Close(session); }
     }
+
+    [Fact]
+    public void Names_the_herdr_call_whose_answer_lacks_a_field()
+    {
+        var herdr = Fake(Temp(), new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\"}]}"] });
+        var thrown = Assert.Throws<InvalidOperationException>(() => herdr.Running("s"));
+        Assert.Contains("session list", thrown.Message);
+        Assert.Contains("running", thrown.Message);
+    }
+
+    [Fact]
+    public void Asks_a_herdr_server_that_just_started_again_until_it_answers()
+    {
+        var herdr = Fake(Temp(), new() { ["session list"] = ["{\"error\":\"starting\"}", "{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"] });
+        Assert.True(Wait.Until(() => herdr.Running("s"), 5000));
+    }
+
+    [Fact]
+    public void Names_the_url_of_a_failed_download() =>
+        Assert.Contains("http://127.0.0.1:9/herdr", Assert.Throws<InvalidOperationException>(() => Herdr.Download("http://127.0.0.1:9/herdr")).Message);
 }
 
 /// <summary>The pinned Herdr, installed once into a temp folder for the tests that run it, and deleted after them.</summary>
