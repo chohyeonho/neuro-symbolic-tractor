@@ -435,6 +435,19 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void Names_the_session_by_the_folder_path_so_each_folder_has_its_own()
+    {
+        var (a, b) = (Directory.CreateDirectory(Path.Combine(root, "a")).FullName, Directory.CreateDirectory(Path.Combine(root, "b")).FullName);
+        Assert.NotEqual(AgentPanes.SessionName(a), AgentPanes.SessionName(b));
+        Assert.NotEqual(AgentPanes.SessionName(a), AgentPanes.SessionName(root));
+        // The same folder written another way is the same session.
+        Assert.Equal(AgentPanes.SessionName(a), AgentPanes.SessionName(a + Path.DirectorySeparatorChar));
+        Assert.Equal(AgentPanes.SessionName(a), AgentPanes.SessionName(Path.Combine(b, "..", "a")));
+        if (OperatingSystem.IsWindows()) Assert.Equal(AgentPanes.SessionName(a), AgentPanes.SessionName(a.ToUpperInvariant()));
+        Assert.Matches("^nst-[0-9a-f]{12}$", AgentPanes.SessionName(a));
+    }
+
+    [Fact]
     public void A_second_up_in_the_same_folder_finds_its_running_session_instead_of_opening_another()
     {
         var panes = new AgentPanes(installed.Herdr);
