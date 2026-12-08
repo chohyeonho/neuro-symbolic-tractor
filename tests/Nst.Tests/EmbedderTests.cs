@@ -4,7 +4,8 @@ namespace Nst.Tests;
 
 /// <summary>The embedding model puts a query near the passage that answers it, on the GPU through DirectML or on the CPU, and
 /// only the pinned model is installed or opened.</summary>
-public sealed class EmbedderTests : IDisposable
+[Collection(nameof(InstalledModel))]
+public sealed class EmbedderTests(InstalledModel model) : IDisposable
 {
     /// <summary>This test's own folder, deleted when the test ends.</summary>
     readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
@@ -22,7 +23,7 @@ public sealed class EmbedderTests : IDisposable
     [Fact]
     public void Embeds_a_query_nearer_the_passage_that_answers_it_on_the_gpu()
     {
-        using var embedder = new Embedder(Model.Home);
+        using var embedder = new Embedder(model.Home);
         if (embedder.Fallback is { } why) Assert.Skip($"this machine embeds on the CPU: {why}");
         Assert.Equal("dml", embedder.Device);
         AssertNearerTheAnswer(embedder);
@@ -31,7 +32,7 @@ public sealed class EmbedderTests : IDisposable
     [Fact]
     public void Embeds_on_the_cpu_when_directml_does_not_open()
     {
-        using var embedder = new Embedder(Model.Home, directMlDevice: 99);
+        using var embedder = new Embedder(model.Home, directMlDevice: 99);
         Assert.Equal("cpu", embedder.Device);
         Assert.StartsWith("DirectML device 99 did not open", embedder.Fallback);
         AssertNearerTheAnswer(embedder);
@@ -49,7 +50,7 @@ public sealed class EmbedderTests : IDisposable
     [Fact]
     public void Refuses_to_open_a_model_that_is_not_the_pinned_file()
     {
-        foreach (var file in Embedder.Files(Model.Home)) File.Copy(file.Path, Path.Combine(root, Path.GetFileName(file.Path)));
+        foreach (var file in Embedder.Files(model.Home)) File.Copy(file.Path, Path.Combine(root, Path.GetFileName(file.Path)));
         File.AppendAllText(Path.Combine(root, "sentencepiece.bpe.model"), "x");
         var refusal = Assert.Throws<InvalidOperationException>(() => new Embedder(root)).Message;
         Assert.EndsWith("sentencepiece.bpe.model is missing or not the pinned file; run nst model-install", refusal);
