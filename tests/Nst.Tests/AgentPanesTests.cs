@@ -435,6 +435,43 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void Up_without_a_terminal_prints_the_session_and_the_line_that_attaches_to_it_as_json()
+    {
+        // nst up reads the machine file and Herdr under the user's home; outside Windows HOME names that folder, so a home of the test's own keeps the real one untouched.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows takes the user's profile folder from the registry, not from an environment variable, so nst up cannot be given a home of the test's own");
+        var arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture switch
+        {
+            System.Runtime.InteropServices.Architecture.X64 => "x86_64",
+            System.Runtime.InteropServices.Architecture.Arm64 => "aarch64",
+            _ => null,
+        };
+        var asset = $"herdr-{(OperatingSystem.IsMacOS() ? "macos" : "linux")}-{arch}";
+        Assert.SkipWhen(arch is null || Settings.Find(asset) is null, "nothing is pinned for this host");
+        var (home, work) = (Directory.CreateDirectory(Temp()).FullName, Directory.CreateDirectory(Temp()).FullName);
+        string Home(string setting) => Path.Combine(home, Settings.Value(setting).TrimStart('~', '/', '\\'));
+        var name = AgentPanes.SessionName(work);
+        // A stand-in herdr that reports the folder's session as running, stamped as the pinned install so nst runs it.
+        var herdrHome = Path.Combine(Home("HerdrHome"), Settings.Value("HerdrVersion"));
+        var exe = HerdrTests.Fake(herdrHome, new() { ["session list"] = [$"{{\"sessions\":[{{\"name\":\"{name}\",\"running\":true}}]}}"] }).Exe;
+        File.WriteAllText(Path.Combine(herdrHome, "herdr.sha256"), $"{Settings.Find(asset)}\n{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe)))}\n");
+        var machine = Home("MachineFile");
+        Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
+        File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work) }.ToJsonString());
+
+        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), ["up"])
+            { WorkingDirectory = root, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.Environment["HOME"] = home;
+        using var nst = System.Diagnostics.Process.Start(start)!;
+        var (o, e) = (nst.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken), nst.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
+        Assert.True(nst.WaitForExit(60000), "nst up did not exit");
+        Assert.True(nst.ExitCode == 0, o.Result + e.Result);
+        var reply = System.Text.Json.Nodes.JsonNode.Parse(o.Result)!;
+        Assert.Equal(name, (string?)reply["session"]);
+        Assert.False((bool)reply["opened"]!);
+        Assert.Equal([exe, "session", "attach", name], Assert.IsType<System.Text.Json.Nodes.JsonArray>(reply["attach"]).Select(a => (string?)a));
+    }
+
+    [Fact]
     public void Names_the_session_by_the_folder_path_so_each_folder_has_its_own()
     {
         var (a, b) = (Directory.CreateDirectory(Path.Combine(root, "a")).FullName, Directory.CreateDirectory(Path.Combine(root, "b")).FullName);
