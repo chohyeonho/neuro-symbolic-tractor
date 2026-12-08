@@ -33,7 +33,8 @@ public sealed class CommitHookTests : IDisposable
         var machine = Path.Combine(root, "machine.json").Replace('\\', '/');
         File.WriteAllText(machine, """{ "AiCredit": ["^Co-Authored-By:.*ExampleBot"] }""");
         var nst = typeof(CommitHook).Assembly.Location.Replace('\\', '/');
-        Assert.Null(CommitHook.Write(Path.Combine(root, ".git", "hooks"), $"exec dotnet \"{nst}\" commit-msg \"$1\" \"{machine}\""));
+        var host = DotnetHost.Path.Replace('\\', '/');
+        Assert.Null(CommitHook.Write(Path.Combine(root, ".git", "hooks"), $"exec \"{host}\" \"{nst}\" commit-msg \"$1\" \"{machine}\""));
         Assert.True(CommitHook.Installed(root));
         // git adds the trailer itself, so only the message git stores shows it.
         Assert.NotEqual(0, Git("commit", "--allow-empty", "-m", "fix", "--trailer", "Co-Authored-By: ExampleBot <bot@example.com>"));

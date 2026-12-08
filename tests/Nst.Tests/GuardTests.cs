@@ -89,7 +89,7 @@ public sealed class GuardTests : IDisposable
     static (int Code, string Out) Hook(string payload)
     {
         var nst = typeof(Nst.Guard).Assembly.Location;
-        using var hook = Process.Start(new ProcessStartInfo("dotnet", [nst, "guard-hook"])
+        using var hook = Process.Start(new ProcessStartInfo(DotnetHost.Path, [nst, "guard-hook"])
             { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
         hook.StandardInput.Write(payload);
         hook.StandardInput.Close();
@@ -97,6 +97,20 @@ public sealed class GuardTests : IDisposable
         hook.StandardError.ReadToEnd();
         hook.WaitForExit();
         return (hook.ExitCode, output.Result);
+    }
+
+    [Fact]
+    public void Runs_nst_on_the_dotnet_host_running_now_not_the_first_on_path()
+    {
+        var install = Directory.CreateDirectory(Path.Combine(root, "install")).FullName;
+        var runtime = Directory.CreateDirectory(Path.Combine(install, "shared", "Microsoft.NETCore.App", "10.0.0")).FullName + Path.DirectorySeparatorChar;
+        Assert.Equal("dotnet", DotnetHost.Pick(null, runtime));
+        var host = Path.Combine(install, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        File.WriteAllText(host, "");
+        Assert.Equal(host, DotnetHost.Pick(null, runtime));
+        Assert.Equal(host, DotnetHost.Pick("", runtime));
+        Assert.Equal("C:/sdk/dotnet.exe", DotnetHost.Pick("C:/sdk/dotnet.exe", runtime));
+        Assert.NotEqual("dotnet", DotnetHost.Path);
     }
 
     static string Payload(string command) => new JsonObject { ["tool_name"] = "Bash", ["tool_input"] = new JsonObject { ["command"] = command } }.ToJsonString();
