@@ -5,7 +5,8 @@ using Xunit;
 namespace Nst.Tests;
 
 /// <summary>An explanation from a past episode comes back by itself when a new line of his has the same form, and with it the
-/// episode that had the same cause; a line unlike them calls up none. The seeds and lines are his own, in data/hippocampus.json.</summary>
+/// episode that had the same cause; a line unlike them calls up none. The seeds and lines in data/hippocampus.json are his in
+/// meaning only, written in English.</summary>
 [Collection(nameof(InstalledModel))]
 public sealed class RecallTests(InstalledModel model) : IDisposable
 {
