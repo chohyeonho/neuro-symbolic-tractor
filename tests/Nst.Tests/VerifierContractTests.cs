@@ -347,6 +347,12 @@ public class VerifierContractTests
         var v = below.Verify();
         Assert.False(v.Approved);
         Assert.Equal(["jev"], Failed(v));
+        // Below 0.5, though it rounds to 0.5 as a double.
+        var rounded = new Rig();
+        rounded.Transport.Reply = _ => """{"answers":{"c0":{"noul":0.4999999999999999999},"c1":{"noul":0.9}}}""";
+        v = rounded.Verify();
+        Assert.False(v.Approved, v.Evidence.ToJsonString());
+        Assert.Equal(["jev"], Failed(v));
     }
 
     [Theory]
@@ -357,11 +363,13 @@ public class VerifierContractTests
     [InlineData("-0.01")]
     [InlineData("1.01")]
     [InlineData("1e400")]
+    // Above 1, though it rounds to 1 as a double.
+    [InlineData("1.0000000000000000001")]
     public void C11_a_probability_that_is_not_a_number_from_0_to_1_approves_nothing(string raw)
     {
         var rig = new Rig();
         rig.Transport.Reply = _ => "{\"answers\":{\"c0\":{\"noul\":" + raw + "},\"c1\":{\"noul\":0.9}}}";
-        RefusedThenRecovered(rig, "jev", () => rig.Transport.Reply = null);
+        Assert.Equal(["jev"], Failed(RefusedThenRecovered(rig, "jev", () => rig.Transport.Reply = null)));
     }
 
     [Theory]
