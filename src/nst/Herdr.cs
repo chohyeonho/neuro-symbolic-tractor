@@ -35,7 +35,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         : null;
 
     /// <summary>This machine's release asset and its pinned SHA-256, or null when nothing is pinned for it.</summary>
-    static (string Asset, string Sha)? Pin => Asset is { } asset && Settings.Find(asset) is { } pinned ? (asset, pinned) : null;
+    static (string Asset, string Sha)? Release => Asset is { } asset && Settings.Find(asset) is { } pinned ? (asset, pinned) : null;
 
     static string NoPin => $"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture})";
 
@@ -46,7 +46,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     public static Herdr PinnedIn(string root)
     {
         var home = HomeIn(root);
-        if (Pin is not { } pin) throw new InvalidOperationException(NoPin);
+        if (Release is not { } pin) throw new InvalidOperationException(NoPin);
         if (!Intact(home, pin.Sha)) throw new InvalidOperationException($"Herdr at {home} is missing or not the pinned build; run nst herdr-install");
         return new(Path.Combine(home, ExeName), int.Parse(Settings.Value("HerdrTimeoutMs"), CultureInfo.InvariantCulture));
     }
@@ -58,7 +58,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>Installs the pinned release under root, in a folder named for its version, and prints the exe's path.</summary>
     public static int InstallIn(TextWriter output, string root)
     {
-        if (Pin is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
+        if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
         var home = HomeIn(root);
         using var http = new HttpClient();
         var refusal = Repair(home, pin.Asset, pin.Sha, () => http.GetByteArrayAsync($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}").GetAwaiter().GetResult());
