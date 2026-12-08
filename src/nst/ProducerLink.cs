@@ -137,7 +137,7 @@ public sealed class Transcript(string file)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // An IOException from here would read as the chat pane closing.
-            throw new InvalidOperationException($"the producer's transcript {file} cannot be read: {e.Message}", e);
+            throw new InvalidOperationException($"the agent's transcript {file} cannot be read: {e.Message}", e);
         }
     }
 
@@ -222,23 +222,23 @@ public sealed class Transcript(string file)
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }
 
-/// <summary>The producer agent of the running agents' session, reached through Herdr; its answers are read from its transcript, never from its pane.</summary>
-public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files) : IProducerLink
+/// <summary>The agent in one tab of the running agents' session, reached through Herdr: the producer, or a consumer; its answers are read from its transcript, never from its pane.</summary>
+public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentFiles files) : IConsumerLink
 {
-    /// <summary>The producer agent's pane, as last found.</summary>
+    /// <summary>The agent's pane, as last found.</summary>
     string? pane;
 
-    /// <summary>The transcript of the producer's session, as last found.</summary>
+    /// <summary>The transcript of the agent's session, as last found.</summary>
     Transcript? transcript;
 
-    /// <summary>The producer's session id, as last found.</summary>
+    /// <summary>The agent's session id, as last found.</summary>
     string? id;
 
     public string? Session => id;
 
-    public bool Running() => Call(() =>
+    public bool Running() => Call(herdr, session, () =>
     {
-        var tab = herdr.Tabs(session).FirstOrDefault(t => t.Label == AgentPanes.ProducerTab).Tab;
+        var tab = herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab;
         var agent = tab is null ? null : herdr.Agents(session).Where(a => a.Tab == tab).Select(a => a.Pane).FirstOrDefault();
         pane = agent;
         if (agent is null) return false;
@@ -260,9 +260,9 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
         return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born)).Select(files.Session).FirstOrDefault(s => s is not null);
     }
 
-    public void Send(string text) => Call(() =>
+    public void Send(string text) => Call(herdr, session, () =>
     {
-        if (pane is null && !Running()) throw new InvalidOperationException("the producer agent is not running");
+        if (pane is null && !Running()) throw new InvalidOperationException($"the agent in the {label} tab is not running");
         herdr.Prompt(session, pane!, text);
         return true;
     });
@@ -271,7 +271,7 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
 
     public IReadOnlyList<TranscriptEntry> After(long position) => Current()?.After(position) ?? [];
 
-    /// <summary>The producer's transcript, or null while its session has written none yet.</summary>
+    /// <summary>The agent's transcript, or null while its session has written none yet.</summary>
     Transcript? Current()
     {
         if (id is null) Running();
@@ -279,8 +279,8 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
         return transcript;
     }
 
-    /// <summary>Runs a Herdr call; a failure while the session is not running is SessionGone.</summary>
-    T Call<T>(Func<T> act)
+    /// <summary>Runs a Herdr call on session; a failure while the session is not running is SessionGone.</summary>
+    internal static T Call<T>(Herdr herdr, string session, Func<T> act)
     {
         try { return act(); }
         catch (InvalidOperationException e) when (e is not SessionGone)
@@ -289,4 +289,49 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
             throw;
         }
     }
+}
+
+/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, its agent behind the guard.</summary>
+/// <remarks>Open waits up to startMs for the agent to run and name its session, so the task is not sent to a pane still starting it.</remarks>
+public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks, AgentFiles files, int startMs)
+    : IConsumerTabs
+{
+    /// <summary>The link of each tab found or opened, kept so its transcript is not read again from its start.</summary>
+    readonly Dictionary<string, HerdrAgent> links = [];
+
+    public IConsumerLink Open(string folder, string label)
+    {
+        links.Remove(label);
+        var program = AgentPanes.GuardedProgram(machine, hooks);
+        var panes = new AgentPanes(herdr);
+        HerdrAgent.Call(herdr, session, () => panes.Consumer(program, session, folder, label));
+        var link = new HerdrAgent(herdr, session, label, files);
+        SessionGone? gone = null;
+        try
+        {
+            Wait.For(_ =>
+            {
+                try { return link.Running(); }
+                catch (SessionGone e) { gone = e; return true; }
+            }, startMs, $"no consumer tab opened: the agent in the {label} tab did not start and name its session");
+        }
+        catch (InvalidOperationException e) { throw panes.Closed(new(session, ""), label, null, e); }
+        if (gone is not null) throw gone;
+        return links[label] = link;
+    }
+
+    public IConsumerLink? Find(string label) => HerdrAgent.Call<IConsumerLink?>(herdr, session, () =>
+    {
+        if (!herdr.Tabs(session).Any(t => t.Label == label)) { links.Remove(label); return null; }
+        if (!links.TryGetValue(label, out var link)) links[label] = link = new(herdr, session, label, files);
+        return link;
+    });
+
+    public void Close(string label) => HerdrAgent.Call(herdr, session, () =>
+    {
+        links.Remove(label);
+        foreach (var tab in herdr.Tabs(session).Where(t => t.Label == label).Select(t => t.Tab).ToList())
+            herdr.CloseTab(new(session, ""), tab);
+        return true;
+    });
 }
