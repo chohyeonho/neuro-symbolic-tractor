@@ -108,6 +108,8 @@ public class SettingsTests
     [InlineData("{ \"AgentProgram\": [\"a\", 1] }", "AgentProgram is not a list of strings")]
     [InlineData("{ \"AgentProgram\": [\"a\", null] }", "AgentProgram is not a list of strings")]
     [InlineData("{\"AgentProgram\":[\"agent-a\"],\"AgentProgram\":[\"agent-b\"]}", "cannot be read")]
+    // A lone surrogate in a key, written as a JSON escape: the parser throws InvalidOperationException, not JsonException.
+    [InlineData("{\"\\uD800\":[\"a\"]}", "cannot be read")]
     public void Names_the_machine_file_and_what_is_wrong_with_it(string text, string why)
     {
         var file = Path.Combine(Directory.CreateTempSubdirectory("nst-machine-").FullName, "machine.json");

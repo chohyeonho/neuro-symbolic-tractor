@@ -537,6 +537,8 @@ public class VerifierContractTests
     [InlineData("\"answers\"")]
     [InlineData("""{"answers":{"c0":{"noul":NaN},"c1":{"noul":0.9}}}""")]
     [InlineData("""{"answers":{"c0":{"noul":0.9},"c0":{"noul":0.9},"c1":{"noul":0.9}}}""")]
+    // A lone surrogate in a key, written as a JSON escape: the parser throws InvalidOperationException, not JsonException.
+    [InlineData("""{"answers":{"\uD800":1}}""")]
     public void C18_a_malformed_jev_answer_approves_nothing(string reply)
     {
         var rig = new Rig();
