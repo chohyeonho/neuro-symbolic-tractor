@@ -71,3 +71,32 @@ public sealed class NstInstallTests : IDisposable
         Assert.True(NstInstall.OnPath($"C:\\other{Path.PathSeparator}%NST_TEST_ROOT%{Path.DirectorySeparatorChar}bin", Path.Combine(root, "bin")));
     }
 }
+
+/// <summary>Tests that change the process's current folder, run alone so no other test sees it moved.</summary>
+[CollectionDefinition(nameof(CurrentFolder), DisableParallelization = true)]
+public sealed class CurrentFolder;
+
+/// <summary>nst install builds with nst's own SDK, wherever it is run from.</summary>
+[Collection(nameof(CurrentFolder))]
+public sealed class NstInstallFolderTests : IDisposable
+{
+    readonly string root = Directory.CreateTempSubdirectory("nst-install-").FullName;
+    readonly string start = Environment.CurrentDirectory;
+
+    public void Dispose()
+    {
+        Environment.CurrentDirectory = start;
+        HerdrTests.Delete(root);
+    }
+
+    [Fact]
+    public void Builds_with_nsts_own_sdk_when_run_from_a_folder_whose_global_json_pins_another()
+    {
+        var elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere")).FullName;
+        File.WriteAllText(Path.Combine(elsewhere, "global.json"), "{ \"sdk\": { \"version\": \"8.0.100\", \"rollForward\": \"disable\" } }");
+        Environment.CurrentDirectory = elsewhere;
+        var path = Path.Combine(root, "other");
+        using var output = new StringWriter();
+        Assert.True(new NstInstall(Path.Combine(root, "bin"), () => path, p => path = p).Into(output, Path.GetFullPath(Settings.Value("NstProject"))) == 0, output.ToString());
+    }
+}
