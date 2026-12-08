@@ -50,7 +50,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         var home = HomeIn(root);
         if (release is not { } pin) throw new InvalidOperationException(NoPin);
-        if (!Intact(home, pin.Sha)) throw new InvalidOperationException($"Herdr at {home} is missing or not the pinned build; run nst herdr-install");
+        if (!Intact(home, pin.Sha)) throw new InvalidOperationException($"Herdr at {home} is missing, not the pinned build or not executable; run nst herdr-install");
         return new(Path.Combine(home, ExeName), Settings.Positive("HerdrTimeoutMs"));
     }
 
@@ -80,8 +80,16 @@ public sealed class Herdr(string exe, int timeoutMs)
 
     /// <summary>Leaves an install of the pinned asset that is still intact alone; otherwise downloads the asset and places it,
     /// or returns why it refused.</summary>
-    public static string? Repair(string dir, string asset, string pinned, Func<byte[]> download) =>
-        Intact(dir, pinned) ? null : Place(download(), asset, pinned, dir);
+    /// <remarks>An exe whose bytes still match but which lost its execute bit gets the bit back without a download.</remarks>
+    public static string? Repair(string dir, string asset, string pinned, Func<byte[]> download)
+    {
+        if (!OperatingSystem.IsWindows() && Matches(dir, pinned))
+        {
+            var exe = Path.Combine(dir, ExeName);
+            File.SetUnixFileMode(exe, File.GetUnixFileMode(exe) | UnixFileMode.UserExecute);
+        }
+        return Intact(dir, pinned) ? null : Place(download(), asset, pinned, dir);
+    }
 
     /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, no herdr inside,
     /// an install in use, or a disk that refuses the files. The asset is unpacked beside dir and swapped in whole, so dir is never left half replaced.</summary>
@@ -141,8 +149,12 @@ public sealed class Herdr(string exe, int timeoutMs)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>Whether dir holds the exe Place put there from the asset pinned now, byte for byte, and, outside Windows, executable by its owner.</summary>
+    public static bool Intact(string dir, string pinned) =>
+        Matches(dir, pinned) && (OperatingSystem.IsWindows() || File.GetUnixFileMode(Path.Combine(dir, ExeName)).HasFlag(UnixFileMode.UserExecute));
+
     /// <summary>Whether dir holds the exe Place put there from the asset pinned now, byte for byte.</summary>
-    public static bool Intact(string dir, string pinned)
+    static bool Matches(string dir, string pinned)
     {
         var (exe, stamp) = (Path.Combine(dir, ExeName), Path.Combine(dir, Stamp));
         return File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp) == StampOf(pinned, exe);

@@ -81,6 +81,20 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void Gives_an_installed_herdr_that_lost_its_execute_bit_the_bit_back()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no execute bit");
+        var (bytes, dir) = (System.Text.Encoding.UTF8.GetBytes("#!/bin/sh\n"), Temp());
+        Assert.Null(Herdr.Repair(dir, "herdr-linux-x86_64", Sha(bytes), () => bytes));
+        var exe = Path.Combine(dir, "herdr");
+        File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Assert.False(Herdr.Intact(dir, Sha(bytes)));
+        Assert.Null(Herdr.Repair(dir, "herdr-linux-x86_64", Sha(bytes), () => throw new InvalidOperationException("bytes that still match are downloaded again")));
+        Assert.True(File.GetUnixFileMode(exe).HasFlag(UnixFileMode.UserExecute));
+    }
+
+    [Fact]
     public void Refuses_to_replace_an_install_in_use_and_leaves_it_whole()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps a folder whose exe is open from moving");
