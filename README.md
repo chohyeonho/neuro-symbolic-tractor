@@ -104,7 +104,9 @@ allowlist names.
 the hooks file `GuardHooks` names, whose PreToolUse hook runs `nst guard-hook` before each tool call, and starts the agent
 with the machine file's `GuardArguments`, the arguments that make `AgentProgram` read a hooks file, `{hooks}` standing
 for its path. `guard-hook` reads the tool call as JSON on standard input, judges its command in its folder, and prints a
-deny decision with the refusal; a call with no command runs. `nst guard-hook <machine file>` reads that machine
+deny decision with the refusal; a call with no command runs. The hook names nst's program and its arguments apart (exec
+form), so no shell parses it, and sets `onFailure` to `block`: an nst that does not start, crashes or is half rebuilt gives
+no verdict, and the agent then refuses the call instead of running it. `nst guard-hook <machine file>` reads that machine
 file instead of `MachineFile`, which lets a test judge by a file of its own. Without `GuardArguments` naming `{hooks}`, `nst consumer`
 opens no tab.
 

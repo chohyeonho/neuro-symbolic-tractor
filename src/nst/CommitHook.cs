@@ -38,14 +38,15 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
         return refusal is null ? 0 : 1;
     }
 
-    /// <summary>The command, quoted for sh, that runs this nst: run as dotnet nst.dll, it calls dotnet the same way; otherwise this nst executable.</summary>
-    public static string NstCommand()
+    /// <summary>The program, then its leading arguments, that runs this nst: run as dotnet nst.dll, dotnet and nst.dll; otherwise this nst executable.</summary>
+    public static IReadOnlyList<string> NstProgram()
     {
         var exe = Environment.ProcessPath!.Replace('\\', '/');
-        return Path.GetFileNameWithoutExtension(exe) == "dotnet"
-            ? $"\"{exe}\" \"{typeof(CommitHook).Assembly.Location.Replace('\\', '/')}\""
-            : $"\"{exe}\"";
+        return Path.GetFileNameWithoutExtension(exe) == "dotnet" ? [exe, typeof(CommitHook).Assembly.Location.Replace('\\', '/')] : [exe];
     }
+
+    /// <summary>The command, quoted for sh, that runs this nst: NstProgram with each part in double quotes.</summary>
+    public static string NstCommand() => string.Join(' ', NstProgram().Select(part => $"\"{part}\""));
 
     /// <summary>Writes the hook into the hooks folder with line as its command, or returns why not: a hook that is not nst's.</summary>
     public static string? Write(string hooks, string line)

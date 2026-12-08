@@ -148,15 +148,23 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
         return Reason(command.GetValue<string>(), call["cwd"]?.GetValue<string>() ?? Environment.CurrentDirectory);
     }
 
-    /// <summary>The hooks file a consumer agent reads: before every tool call it runs nst, called by nstCommand, as guard-hook.</summary>
-    public static string Hooks(string nstCommand) => Reply.Text(new JsonObject
+    /// <summary>The hooks file a consumer agent reads: before every tool call it runs nst, program then its arguments, as guard-hook.</summary>
+    /// <remarks>Exec form, so no shell parses a quoted path; onFailure block refuses the call when nst gives no verdict, because it is
+    /// missing, moved, half-rebuilt or crashed, which the agent would otherwise run unjudged.</remarks>
+    public static string Hooks(params IReadOnlyList<string> program) => Reply.Text(new JsonObject
     {
         ["hooks"] = new JsonObject
         {
             ["PreToolUse"] = new JsonArray(new JsonObject
             {
                 ["matcher"] = "*",
-                ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = nstCommand + " guard-hook" }),
+                ["hooks"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "command",
+                    ["command"] = program[0],
+                    ["args"] = new JsonArray([.. program.Skip(1).Append("guard-hook").Select(a => JsonValue.Create(a))]),
+                    ["onFailure"] = "block",
+                }),
             }),
         },
     });

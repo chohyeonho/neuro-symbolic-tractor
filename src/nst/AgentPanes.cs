@@ -301,7 +301,7 @@ public sealed class AgentPanes(Herdr herdr)
         if (AgentProgram(machine, output) is not { } agent) return 1;
         var hooks = Settings.Full(Settings.Value("GuardHooks"));
         var program = Guard.Consumer(agent, machine, hooks);
-        Guard.Write(hooks, Guard.Hooks(CommitHook.NstCommand()));
+        Guard.Write(hooks, Guard.Hooks(CommitHook.NstProgram()));
         var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });
