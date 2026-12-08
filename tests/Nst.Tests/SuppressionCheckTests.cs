@@ -4,10 +4,7 @@ using Xunit;
 namespace Nst.Tests;
 
 /// <summary>
-/// The pre-codex workflow runs .github/scripts/check-suppressions.sh before Semgrep; these run it with Git for Windows' sh
-/// on a throwaway repository holding one C# line. This file is C# the check reads too, so the samples spell the skip keyword
-/// as SKIP (lower case), LOUD (upper case) and SHORT (the short upper-case form), and the CodeQL one as CQL; Check writes the
-/// real words.
+/// Runs check-suppressions.sh on a throwaway repository holding one C# line, with placeholders for the scanner keywords.
 /// </summary>
 public class SuppressionCheckTests
 {
