@@ -21,8 +21,10 @@ public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent }
 /// <remarks>A Mark below zero means no send was tried yet. A Session of null is a mark taken before the journal kept sessions.</remarks>
 public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null);
 
-/// <summary>One entry of the producer's transcript: who wrote it, its text, and whether it ends the producer's turn.</summary>
-public sealed record TranscriptEntry(long Position, string Role, string Text, bool EndsTurn);
+/// <summary>One entry of the producer's transcript: who wrote it, its text, whether it ends the producer's turn, and the
+/// position of the owner's message it answers by the transcript's chain of lines, or null when the chain does not show it.</summary>
+/// <remarks>An owner's message has its own position as Owner.</remarks>
+public sealed record TranscriptEntry(long Position, string Role, string Text, bool EndsTurn, long? Owner = null);
 
 /// <summary>The agents' Herdr session is gone, so no producer call can be made.</summary>
 public sealed class SessionGone(string message) : InvalidOperationException(message);
@@ -464,6 +466,8 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         for (var i = at + 1; i < entries.Count; i++)
         {
             if (entries[i].Role != "assistant") continue;
+            // A message folded into a running turn is answered by the reply whose chain runs through it, not the first after it.
+            if (entries[i].Owner is { } owner && owner != entries[at].Position) continue;
             if (entries[i].Text.Length > 0) parts.Add(entries[i].Text);
             if (entries[i].EndsTurn) return (true, string.Join("\n\n", parts));
         }
