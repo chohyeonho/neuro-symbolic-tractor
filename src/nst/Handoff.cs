@@ -1,3 +1,9 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace Nst;
 
 /// <summary>The handoff's limits: the longest task, the orders out with consumers at once, the tries to hand one order, and a consumer's time for its result.</summary>
@@ -81,18 +87,127 @@ public sealed class WorkOrder
 }
 
 /// <summary>The JSON file holding every order and its state, replaced whole on each change.</summary>
+/// <remarks>Every read and change holds a named mutex derived from the file's full path, so processes never interleave.</remarks>
 public sealed class OrderJournal
 {
-    public OrderJournal(string file) => throw new NotImplementedException();
+    static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+    readonly string file;
+
+    readonly string lockName;
+
+    public OrderJournal(string file)
+    {
+        this.file = Path.GetFullPath(file);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(this.file.ToUpperInvariant()));
+        lockName = @"Global\nst-orders-" + Convert.ToHexString(hash, 0, 16);
+    }
 
     /// <summary>Every order in the journal, in id order.</summary>
-    public IReadOnlyList<OrderRecord> Records() => throw new NotImplementedException();
+    public IReadOnlyList<OrderRecord> Records() => Locked(Read);
 
     /// <summary>Journals order as Queued under the next id, even while another process adds one; returns its record.</summary>
-    public OrderRecord Add(WorkOrder order) => throw new NotImplementedException();
+    public OrderRecord Add(WorkOrder order) => Locked(() =>
+    {
+        var records = Read();
+        var record = new OrderRecord(records.Count == 0 ? 1 : records[^1].Id + 1, order.Folder, order.Task, OrderState.Queued);
+        Write(records.Append(record));
+        return record;
+    });
 
     /// <summary>Replaces the record with record's id.</summary>
-    public void Put(OrderRecord record) => throw new NotImplementedException();
+    public void Put(OrderRecord record) => Locked(() =>
+    {
+        Write(Read().Where(r => r.Id != record.Id).Append(record).OrderBy(r => r.Id));
+        return true;
+    });
+
+    T Locked<T>(Func<T> act)
+    {
+        using var one = new Mutex(false, lockName);
+        try { one.WaitOne(); }
+        catch (AbandonedMutexException) { }
+        try { return act(); }
+        finally { one.ReleaseMutex(); }
+    }
+
+    List<OrderRecord> Read()
+    {
+        if (!File.Exists(file)) return [];
+        try
+        {
+            string text;
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream, Utf8))
+                text = reader.ReadToEnd();
+            if ((Settings.Json(text) as JsonObject)?["orders"] is not JsonArray orders)
+                throw new InvalidOperationException("it holds no orders list");
+            return orders.Select(Record).OrderBy(r => r.Id).ToList();
+        }
+        catch (FileNotFoundException) { return []; }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            throw new InvalidOperationException($"order journal {file} cannot be read: {e.Message}", e);
+        }
+    }
+
+    /// <summary>Replaces the file with records, written beside it and moved over it, so a crash leaves the old file or the new one.</summary>
+    void Write(IEnumerable<OrderRecord> records)
+    {
+        var text = Reply.Text(new JsonObject { ["orders"] = new JsonArray(records.Select(Node).ToArray()) });
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var next = $"{file}.{Guid.NewGuid():N}.partial";
+        try
+        {
+            using (var stream = new FileStream(next, FileMode.CreateNew, FileAccess.Write))
+            {
+                stream.Write(Utf8.GetBytes(text));
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(next, file, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            File.Delete(next);
+            throw new InvalidOperationException($"order journal {file} cannot be written: {e.Message}", e);
+        }
+    }
+
+    static JsonNode Node(OrderRecord r)
+    {
+        var node = new JsonObject
+        {
+            ["id"] = r.Id, ["folder"] = r.Folder, ["task"] = r.Task, ["state"] = r.State.ToString(), ["tries"] = r.Tries, ["mark"] = r.Mark,
+            ["waited"] = r.Waited, ["announced"] = r.Announced, ["reported"] = r.Reported,
+        };
+        if (r.HandedAt is { } at) node["handedAt"] = at.ToString("O", CultureInfo.InvariantCulture);
+        if (r.Result is not null) node["result"] = r.Result;
+        if (r.Reason is not null) node["reason"] = r.Reason;
+        return node;
+    }
+
+    static OrderRecord Record(JsonNode? node)
+    {
+        var o = node as JsonObject ?? throw new InvalidOperationException("an order is not an object");
+        T Field<T>(string key) => o[key] is JsonValue v && v.TryGetValue<T>(out var value)
+            ? value : throw new InvalidOperationException($"an order has no {typeof(T).Name} {key}");
+        T? Optional<T>(string key) where T : class => o[key] is null ? null : Field<T>(key);
+        var state = Field<string>("state");
+        if (!Enum.TryParse<OrderState>(state, out var parsed) || !Enum.IsDefined(parsed) || parsed.ToString() != state)
+            throw new InvalidOperationException($"an order has the unknown state {state}");
+        var at = Optional<string>("handedAt");
+        return new(Field<long>("id"), Field<string>("folder"), Field<string>("task"), parsed)
+        {
+            Tries = Field<int>("tries"),
+            Mark = Field<long>("mark"),
+            HandedAt = at is null ? null : DateTimeOffset.ParseExact(at, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            Result = Optional<string>("result"),
+            Reason = Optional<string>("reason"),
+            Waited = Field<bool>("waited"),
+            Announced = Field<bool>("announced"),
+            Reported = Field<bool>("reported"),
+        };
+    }
 }
 
 /// <summary>A consumer agent as the handoff reaches it, through the same calls as the producer's.</summary>
