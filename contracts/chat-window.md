@@ -46,8 +46,9 @@ A message's state in the journal is one of:
 | Printed | its answer was printed whole |
 | Unanswered | the producer stopped after it was delivered; the reason is kept |
 | Unsent | every send failed; the reason is kept |
+| Refused | its answer contradicted or ignored his related lines (contracts/said-vs-answer.md); the reason is kept |
 
-The last three end the message. Typed, Sent and Delivered are open.
+The last four end the message. Typed, Sent and Delivered are open.
 
 ## Supported environment
 
@@ -121,10 +122,11 @@ The last three end the message. Typed, Sent and Delivered are open.
   at all. No message is ever delivered twice.
 - **C17** Same pane, in order. Every answer prints in the chat pane and nowhere else, after its message, under its id.
   Answers print in the order of their messages, and each answer prints whole once. An answer cut off by a closing pane
-  (C13) prints whole again at the next start.
+  (C13) prints whole again at the next start. An answer the reply check refuses prints a reason line in its place
+  (contracts/said-vs-answer.md S8).
 - **C18** A failure prints a reason. Each failure in C5, C7, C8, C9, C10, C11, C12 and C14 prints a reason line in the
   chat pane, so no failure is silent. C13 is the one exception, because the pane is gone, and its recovery prints the
   answer instead.
 - **C19** Nothing is lost on recovery. After any failure and the next start, every accepted message is in the journal
-  with its text unchanged. It is either ended (Printed, or Unanswered or Unsent with a reason) or still open, and none
+  with its text unchanged. It is either ended (Printed, or Unanswered, Unsent or Refused with a reason) or still open, and none
   has vanished.
