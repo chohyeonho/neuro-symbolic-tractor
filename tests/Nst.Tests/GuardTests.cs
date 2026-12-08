@@ -86,10 +86,13 @@ public sealed class GuardTests : IDisposable
         Assert.NotNull(Reason("rm -rf bin", listed: false));
 
     /// <summary>Runs nst's guard-hook as a separate process, as an agent would, with payload on standard input; returns what it printed.</summary>
-    static (int Code, string Out) Hook(string payload)
+    /// <remarks>The hook reads a machine file of this test's own, which protects Repo, and never this machine's real one.</remarks>
+    (int Code, string Out) Hook(string payload)
     {
         var nst = typeof(Nst.Guard).Assembly.Location;
-        using var hook = Process.Start(new ProcessStartInfo(DotnetHost.Path, [nst, "guard-hook"])
+        var machine = Path.Combine(root, "machine.json");
+        File.WriteAllText(machine, new JsonObject { ["ProtectedRepos"] = new JsonArray(Repo) }.ToJsonString());
+        using var hook = Process.Start(new ProcessStartInfo(DotnetHost.Path, [nst, "guard-hook", machine])
             { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
         hook.StandardInput.Write(payload);
         hook.StandardInput.Close();
@@ -113,7 +116,15 @@ public sealed class GuardTests : IDisposable
         Assert.NotEqual("dotnet", DotnetHost.Path);
     }
 
-    static string Payload(string command) => new JsonObject { ["tool_name"] = "Bash", ["tool_input"] = new JsonObject { ["command"] = command } }.ToJsonString();
+    string Payload(string command) => new JsonObject { ["tool_name"] = "Bash", ["cwd"] = root, ["tool_input"] = new JsonObject { ["command"] = command } }.ToJsonString();
+
+    [Fact]
+    public void The_hook_judges_deletes_by_the_machine_file_it_is_given()
+    {
+        var decision = JsonNode.Parse(Hook(Payload($"rm -rf {Repo}")).Out)!["hookSpecificOutput"]!;
+        Assert.Equal("deny", (string)decision["permissionDecision"]!);
+        Assert.Contains(Path.GetFullPath(Repo), (string)decision["permissionDecisionReason"]!);
+    }
 
     [Theory]
     [InlineData("git reset --hard", "Allow.git")]

@@ -114,12 +114,17 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     const int HookReasonMax = 2000;
 
     /// <summary>A consumer agent's PreToolUse hook: prints a deny decision for a tool call whose command the guard refuses.</summary>
-    /// <remarks>An agent runs a call whose hook failed, so this action fails closed itself: any error denies the call and names it.</remarks>
+    /// <remarks>An agent runs a call whose hook failed, so this action fails closed itself: any error denies the call and names it.
+    /// machineFile, when given, replaces the MachineFile setting, so a test can hand it a machine file of its own.</remarks>
     [NstAction("guard-hook", "a consumer agent's PreToolUse hook: read the tool call as JSON on standard input and deny a command the guard refuses")]
-    public static int Hook(TextWriter output)
+    public static int Hook(TextWriter output, string machineFile = "")
     {
         string? reason;
-        try { reason = new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed).HookReason(Console.In.ReadToEnd()); }
+        try
+        {
+            var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
+            reason = new Guard(Settings.Machine(Settings.Full(path)), path, CommitHook.Installed).HookReason(Console.In.ReadToEnd());
+        }
         catch (Exception e) { reason = $"nst guard failed while judging the call ({e.GetType().Name}: {e.Message}), so it refuses it."; }
         if (reason is null) return 0;
         Reply.Write(output, new JsonObject
