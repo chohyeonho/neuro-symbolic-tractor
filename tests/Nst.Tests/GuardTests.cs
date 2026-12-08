@@ -50,6 +50,12 @@ public sealed class GuardTests : IDisposable
     [InlineData("rm -r parent")]
     public void Refuses_a_call_that_fits_no_shape_or_is_not_plain(string call) => Assert.NotNull(Reason(call));
 
+    /// <summary>An 8.3 short name such as PARENT~1 can name a folder holding a protected repository under another spelling.</summary>
+    [Theory]
+    [InlineData("rm -rf 'PARENT~1'")]
+    [InlineData("rm -rf \"PARENT~1/repo\"")]
+    public void Refuses_a_quoted_tilde_other_than_the_home_folder(string call) => Assert.NotNull(Reason(call));
+
     /// <summary>Windows PowerShell 5.1 wraps a word holding a space in " without escaping, so a " inside it, or a \ ending it,
     /// splits it into several arguments, here --no-verify.</summary>
     [Theory]

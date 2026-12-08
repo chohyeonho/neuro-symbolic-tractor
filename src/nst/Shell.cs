@@ -35,6 +35,7 @@ public static class Shell
                     return ([], "a double quote inside single quotes, or a backslash ending them, which Windows PowerShell hands a program as more arguments");
                 if (text.IndexOfAny(Typographic) >= 0) return ([], "a typographic quote, which PowerShell reads as a quote");
                 if (end + 1 < call.Length && !Ends(call[end + 1])) return ([], "a quoted string joined to more text");
+                if (OtherTilde(text)) return ([], "a ~ other than the home folder");
                 words.Add(text);
                 i = end + 1;
             }
@@ -46,13 +47,16 @@ public static class Shell
                 var word = call[start..i];
                 if (word[0] == '@') return ([], "a word starting with @, which PowerShell reads as a variable");
                 if (word == "--%") return ([], "--%, after which PowerShell reads the rest as it is");
-                if (word.IndexOf('~') > 0 || word[0] == '~' && word.Length > 1 && word[1] != '/') return ([], "a ~ other than the home folder");
+                if (OtherTilde(word)) return ([], "a ~ other than the home folder");
                 words.Add(word);
             }
         }
         if (words.Count > 0) commands.Add(words);
         return (commands, null);
     }
+
+    /// <summary>Whether word holds a ~ other than a leading home folder, such as an 8.3 short name's, quoted or not.</summary>
+    static bool OtherTilde(string word) => word.IndexOf('~') > 0 || word[0] == '~' && word.Length > 1 && word[1] != '/';
 
     static readonly char[] Typographic = ['‘', '’', '‚', '‛', '“', '”', '„'];
 
