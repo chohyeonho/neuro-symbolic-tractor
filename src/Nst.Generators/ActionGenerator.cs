@@ -175,7 +175,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
     /// <summary>Whether a member access on Console prints or hands out a writer: a Write call, SetOut or SetError, a standard output or error stream, or Out or Error used other than to read one of its properties.</summary>
     static bool Writes(MemberAccessExpressionSyntax access)
     {
-        var member = access.Name.Identifier.Text;
+        var member = access.Name.Identifier.ValueText;
         if (member is "Out" or "Error")
             return !(access.Parent is MemberAccessExpressionSyntax read && read.Expression == access && read.Parent is not InvocationExpressionSyntax);
         return member.StartsWith("Write", StringComparison.Ordinal) || member is "SetOut" or "SetError" or "OpenStandardOutput" or "OpenStandardError";
