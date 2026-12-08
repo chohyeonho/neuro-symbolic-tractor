@@ -208,18 +208,20 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
         if (agent is null) return false;
         // The agent's process names its session; until it has written that record, it cannot be followed and counts as not running.
         // On Windows Herdr lists only the shell in the foreground, so the agent is looked for among the programs below it too.
-        var found = herdr.Foreground(session, agent).SelectMany(Self).Select(files.Session).FirstOrDefault(s => s is not null);
+        var foreground = herdr.Foreground(session, agent);
+        var found = foreground.Select(files.Session).FirstOrDefault(s => s is not null);
+        if (found is null && OperatingSystem.IsWindows()) found = Below(foreground);
         if (found is null) return false;
         if (found != id) { id = found; transcript = null; }
         return true;
     });
 
-    /// <summary>A foreground pid, then, on Windows, every program below it.</summary>
-    static IEnumerable<long> Self(long pid)
+    /// <summary>The session the first program below the foreground pids names, read from one snapshot of every process.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    string? Below(IReadOnlyList<long> foreground)
     {
-        yield return pid;
-        if (!OperatingSystem.IsWindows()) yield break;
-        foreach (var below in ShellChildren.Descendants(pid)) yield return below;
+        var snapshot = ShellChildren.Snapshot();
+        return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born)).Select(files.Session).FirstOrDefault(s => s is not null);
     }
 
     public void Send(string text) => Call(() =>
