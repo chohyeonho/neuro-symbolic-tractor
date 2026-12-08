@@ -1,0 +1,3 @@
+# Lean and its toolchain pin are read byte for byte (VerifierContractTests matches the case lines with $), so a checkout must never turn them into CRLF.
+*.lean text eol=lf
+lean-toolchain text eol=lf
