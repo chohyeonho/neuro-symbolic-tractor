@@ -11,7 +11,7 @@ public interface ITextEmbedder
 /// <summary>Uses the current capability: retrieves the knowledge a problem needs under a strategy.</summary>
 /// <remarks>Keywords and relations are scored on the CPU, cosines and strategy scores by Gpu, which falls back to the CPU.
 /// Each strategy keeps at most limit pieces of knowledge whose score is above zero, highest first.</remarks>
-public sealed partial class Consumer
+public sealed partial class Consumer : IRetrieval
 {
     readonly IReadOnlyList<Knowledge> knowledge;
     readonly ITextEmbedder embedder;
@@ -69,9 +69,15 @@ public sealed partial class Consumer
             Enumerable.Range(0, n).Where(i => Score(s, p, i) > 0).OrderByDescending(i => Score(s, p, i)).Take(limit).Select(i => knowledge[i].Id).ToArray()).ToArray())];
     }
 
+    /// <summary>The ids each strategy retrieves for each problem: result[s][p] for strategy s and problem p.</summary>
+    public string[][][] Retrieve(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) => Retrieve(Features(problems), strategies);
+
+    /// <summary>The text of the knowledge with this id; an id nobody wrote throws.</summary>
+    public string Text(string id) => knowledge[index[id]].Text;
+
     /// <summary>Whether each strategy solves each problem: every id that solves it is among what it retrieved.</summary>
     public bool[][] Solved(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
-        [.. Retrieve(Features(problems), strategies).Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
+        [.. Retrieve(problems, strategies).Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
 
     [NstAction("retrieve", "retrieve the knowledge a problem needs from the baked knowledge file, under the stored strategy")]
     public static int Retrieve(TextWriter output, string baked, string problem)
