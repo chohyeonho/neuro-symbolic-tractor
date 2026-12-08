@@ -277,8 +277,7 @@ public sealed class ChatLinkTests : IDisposable
         var transcript = new Transcript(file);
         Append(file, [Owner("busy"), Block("m1", "tool_use", "text", "working"), Block("m1", "tool_use", "tool_use"), ToolResult(),
             .. Queued("a notice", "task-notification"), .. Queued("hi " + Korean), Block("m2", "end_turn", "text", "hello"), Bookkeeping()]);
-        var entries = transcript.After(4);
-        Assert.Equal([(9L, "user", "hi " + Korean, false), (10, "assistant", "hello", true)], entries.Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
+        Assert.Equal([(9L, "user", "hi " + Korean, false), (10, "assistant", "hello", true)], transcript.After(4).Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
     }
 
     [Fact]
