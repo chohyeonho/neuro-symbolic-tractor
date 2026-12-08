@@ -71,6 +71,13 @@
          it starts from before any verified improvement. -->
     <NstSetting Include="RetrievalLimit" Value="2" />
     <NstSetting Include="InitialStrategy" Value="0;1;0" />
+    <!-- Verification. Jev, the semantic judge: its address, its model, how long one call may take, and the probability it
+         must give each newly solved problem for a candidate to pass. Lean: how long one check of Article 0 may take. -->
+    <NstSetting Include="JevUrl" Value="https://api.typesafe.ai/v1/systemone" />
+    <NstSetting Include="JevModel" Value="jev-1.14.0" />
+    <NstSetting Include="JevTimeoutMs" Value="120000" />
+    <NstSetting Include="JevFitFloor" Value="0.5" />
+    <NstSetting Include="LeanTimeoutMs" Value="300000" />
     <!-- The persistent store: the approved strategy and the record of every verdict on a candidate. -->
     <NstSetting Include="StoreDir" Value="~/.nst/store" />
     <!-- How long one download of a pinned file may take, such as the embedding model below. -->
