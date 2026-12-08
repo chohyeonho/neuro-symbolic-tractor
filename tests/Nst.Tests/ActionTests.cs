@@ -69,7 +69,7 @@ public class ActionTests
     public void Counts_a_lone_carriage_return_as_a_line_end_toward_the_cap()
     {
         var cap = Cap("NstMaxOutputLines");
-        var reader = new StringReader(Run("say", string.Concat(Enumerable.Repeat("x\r", cap * 2)), "1")["0:".Length..]);
+        using var reader = new StringReader(Run("say", string.Concat(Enumerable.Repeat("x\r", cap * 2)), "1")["0:".Length..]);
         var lines = 0;
         while (reader.ReadLine() is not null) lines++;
         Assert.Equal(cap - Actions.ReasonLines, lines);
@@ -221,7 +221,7 @@ public class ActionTests
         using var image = new MemoryStream();
         Assert.True(compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
         var run = System.Reflection.Assembly.Load(image.ToArray()).GetType("Nst.Actions")!.GetMethod("Run")!;
-        var output = new StringWriter();
+        using var output = new StringWriter();
         return ((int)run.Invoke(null, [args, output])!, output.ToString());
     }
 
