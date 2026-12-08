@@ -106,11 +106,17 @@ The last three end the message. Typed, Sent and Delivered are open.
   - If it stops after a message was delivered and before that message's answer, the message becomes Unanswered with
     the reason, and the reason prints. The message is not sent again, since the producer already took it.
   - If it stops before the message reached the transcript, the message waits as in C8, then follows C11.
+  - If it comes back in another session after the message was delivered, the message becomes Unanswered with the
+    reason that the producer's session changed, and the reason prints. It is not sent again, and it holds no later
+    message. The window tells sessions apart by the session id it keeps with each message's mark (C15).
 - **C15** The journal and recovery. The journal holds every accepted message, from before it is sent until it ends.
   Each change replaces the file whole, so a crash leaves the old file or the new one and never half of one. At start,
-  the window resumes every open message in id order before it reads input:
-  - a Typed or Sent message is looked for in the transcript and sent only when it is not there;
-  - a Delivered message waits for its answer.
+  the window resumes every open message in id order before it reads input. A message's mark is a position in the
+  transcript of one producer session, so the journal keeps that session's id with the mark:
+  - a Typed or Sent message is looked for in the transcript and sent only when it is not there. When its mark is in
+    another session than the running producer's, it takes a new mark in the running session first;
+  - a Delivered message waits for its answer. When its mark is in another session than the running producer's, it
+    ends by C14 instead.
 
   Ids carry on from the highest id in the journal.
 

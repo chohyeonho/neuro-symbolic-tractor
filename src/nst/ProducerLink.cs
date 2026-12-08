@@ -170,6 +170,8 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
     /// <summary>The producer's session id, as last found.</summary>
     string? id;
 
+    public string? Session => id;
+
     public bool Running() => Call(() =>
     {
         var tab = herdr.Tabs(session).FirstOrDefault(t => t.Label == AgentPanes.ProducerTab).Tab;

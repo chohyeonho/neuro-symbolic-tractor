@@ -345,15 +345,48 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
+    public void C14_a_delivered_message_from_another_producer_session_ends_unanswered_and_holds_no_new_message()
+    {
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Delivered, 0, Session: "a"));
+        var producer = new FakeProducer { Session = "b" };
+        var pane = new FakePane("next");
+        var limits = Limits with { AnswerMs = 10_000 };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Window(pane, producer, limits).Run();
+        Assert.True(clock.ElapsedMilliseconds < limits.AnswerMs, $"the window took {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(["next"], producer.Sends);
+        Assert.Contains(Answered(2, "answer: next"), pane.Shown.ToString());
+        var records = Journal();
+        Assert.Equal((ChatState.Unanswered, "the producer's session changed after the message reached it; it is not sent again"), (records[0].State, records[0].Reason));
+        Assert.Single(Reasons(pane.Shown.ToString()), r => r.StartsWith("nst: message 1: the producer's session changed", StringComparison.Ordinal));
+        Assert.Equal((ChatState.Printed, "b"), (records[1].State, records[1].Session));
+    }
+
+    [Fact]
+    public void C15_a_sent_message_from_another_producer_session_is_looked_for_from_a_new_mark_in_the_running_session()
+    {
+        // At mark 0 in session b's transcript stands an earlier "hi", which is not the message session a was sent.
+        var producer = new FakeProducer { Session = "b" };
+        producer.Record("hi");
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, Count(pane.Shown.ToString(), Answered(1, "answer: hi")));
+        var record = Assert.Single(Journal());
+        Assert.Equal((ChatState.Printed, 2L, "b"), (record.State, record.Mark, record.Session));
+    }
+
+    [Fact]
     public void C15_the_journal_is_one_json_file_replaced_whole()
     {
         var journal = new ChatJournal(JournalFile);
         journal.Put(new(1, Hello + " 👋", ChatState.Typed, 0));
         journal.Put(new(1, Hello + " 👋", ChatState.Sent, 0));
-        journal.Put(new(2, "two", ChatState.Typed, 2));
+        journal.Put(new(2, "two", ChatState.Typed, 2, Session: "s-1"));
         Assert.Equal([JournalFile], Directory.GetFiles(root));
         Assert.NotNull(Settings.Json(File.ReadAllText(JournalFile)));
-        Assert.Equal([new ChatRecord(1, Hello + " 👋", ChatState.Sent, 0), new ChatRecord(2, "two", ChatState.Typed, 2)], Journal());
+        Assert.Equal([new ChatRecord(1, Hello + " 👋", ChatState.Sent, 0), new ChatRecord(2, "two", ChatState.Typed, 2, Session: "s-1")], Journal());
     }
 
     [Fact]
@@ -433,6 +466,8 @@ public sealed class ChatWindowContractTests : IDisposable
         public List<string> Sends { get; } = [];
 
         public bool Running() => true;
+
+        public string? Session => "s-1";
 
         public void Send(string text)
         {
@@ -593,6 +628,9 @@ sealed class FakeProducer : IProducerLink
 
     /// <summary>Every call throws SessionGone.</summary>
     public bool Gone { get; set; }
+
+    /// <summary>The agent session the producer runs, whose transcript this is.</summary>
+    public string? Session { get; set; } = "a";
 
     /// <summary>How many user entries in the transcript hold text.</summary>
     public int Delivered(string text) => transcript.Count(e => e.Role == "user" && e.Text == text);

@@ -108,6 +108,8 @@ public sealed class ChatLinkTests : IDisposable
 
         public bool Running() => true;
 
+        public string? Session => "s-1";
+
         public void Send(string text)
         {
             var id = $"m{++replies}";
