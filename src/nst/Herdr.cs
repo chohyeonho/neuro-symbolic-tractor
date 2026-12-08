@@ -63,7 +63,8 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
         var home = HomeIn(root);
-        var refusal = Repair(home, pin.Asset, pin.Sha, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
+        var timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs"));
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}", timeout));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(Path.Combine(home, ExeName));
         return 0;

@@ -14,10 +14,10 @@ public static class Pin
     public static string? Refusal(byte[] bytes, string name, string pinned) =>
         Sha(bytes) is var sha && sha == pinned ? null : $"refused {name}: its SHA-256 {sha} is not the pinned one";
 
-    /// <summary>The bytes at url, for the caller to check with Refusal; a failed download names the url.</summary>
-    public static byte[] Download(string url)
+    /// <summary>The bytes at url, for the caller to check with Refusal; a failed download, or one slower than timeout, names the url.</summary>
+    public static byte[] Download(string url, TimeSpan timeout)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs")) };
+        using var http = new HttpClient { Timeout = timeout };
         try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
         { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
