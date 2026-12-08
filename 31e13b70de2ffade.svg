@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 566" width="720" height="566" font-family="Pretendard, 'Malgun Gothic', 'Segoe UI', sans-serif" fill="currentColor" style="color:#1F2F27">
+  <defs>
+    <marker id="k" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71867A"/></marker>
+    <marker id="e" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4A9002"/></marker>
+    <marker id="u" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2E739A"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A7590A"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A8483C"/></marker>
+  </defs>
+  
+  <rect x="273" y="10" width="144" height="74" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="345" y="40" font-size="16" font-weight="700" text-anchor="middle">생산의 답</text>
+  <text x="345" y="64" font-size="13.5" text-anchor="middle">대화창이 찍기 전</text>
+  <rect x="515" y="10" width="160" height="74" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="595" y="40" font-size="16" font-weight="700" text-anchor="middle">생산의 일</text>
+  <text x="595" y="64" font-size="13.5" text-anchor="middle">nst order가 적기 전</text>
+  
+  <path d="M595 84V122" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <rect x="490" y="124" width="210" height="110" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="595" y="148" font-size="16" font-weight="700" text-anchor="middle">OrderCheck</text>
+  <text x="595" y="170" font-size="13.5" text-anchor="middle">가장 새 말이 물음이고</text>
+  <text x="595" y="190" font-size="13.5" text-anchor="middle">그 물음으로 코드를 바꾸는데</text>
+  <text x="595" y="210" font-size="13.5" text-anchor="middle">지난 말을 따오지 않았나</text>
+  
+  <path d="M345 84V288" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <path d="M595 234V266H345" stroke="#4A9002" fill="none" stroke-width="1.5"/>
+  <text x="470" y="258" font-size="13" text-anchor="middle">그 밖의 일</text>
+  
+  <path d="M595 266H690V444H540" stroke="#A8483C" fill="none" stroke-width="1.5"/>
+  <text x="684" y="258" font-size="13" text-anchor="end" fill="#A8483C">Jev 없이 막음</text>
+  
+  <rect x="38" y="290" width="144" height="110" rx="5" fill="#FADEC9" stroke="#A7590A"/>
+  <text x="110" y="314" font-size="16" font-weight="700" text-anchor="middle">해마 (1번째)</text>
+  <text x="110" y="336" font-size="13.5" text-anchor="middle">그 턴이 부르는</text>
+  <text x="110" y="356" font-size="13.5" text-anchor="middle">현호님의 지난 말</text>
+  <text x="110" y="376" font-size="13.5" text-anchor="middle">셋까지</text>
+  <path d="M182 345H248" stroke="#A7590A" fill="none" stroke-width="1.5" marker-end="url(#o)"/>
+  <text x="215" y="338" font-size="13" text-anchor="middle">지난 말</text>
+  
+  <rect x="250" y="290" width="190" height="110" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="345" y="314" font-size="16" font-weight="700" text-anchor="middle">SaidCheck</text>
+  <text x="345" y="336" font-size="13.5" text-anchor="middle">답이 새 말을 읽은 방식이</text>
+  <text x="345" y="356" font-size="13.5" text-anchor="middle">지난 말과 어긋나거나</text>
+  <text x="345" y="376" font-size="13.5" text-anchor="middle">지난 말을 무시하나</text>
+  
+  <rect x="504" y="290" width="162" height="110" rx="5" fill="#D3E5EF" stroke="#2E739A"/>
+  <text x="585" y="314" font-size="16" font-weight="700" text-anchor="middle">Jev (2번째)</text>
+  <text x="585" y="336" font-size="13.5" text-anchor="middle">지난 말 줄마다</text>
+  <text x="585" y="356" font-size="13.5" text-anchor="middle">확률 하나</text>
+  <text x="585" y="376" font-size="13.5" text-anchor="middle">문턱 JevFitFloor 0.5</text>
+  <path d="M440 326H502" stroke="#4A9002" fill="none" stroke-width="1.5" marker-end="url(#e)"/>
+  <text x="472" y="319" font-size="13" text-anchor="middle">줄마다</text>
+  <path d="M504 368H442" stroke="#2E739A" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#u)"/>
+  <text x="472" y="386" font-size="13" text-anchor="middle">확률</text>
+  
+  <path d="M345 400V424H175V468" stroke="#4A9002" fill="none" stroke-width="1.5" marker-end="url(#e)"/>
+  <text x="260" y="417" font-size="13" text-anchor="middle">0.5 아래, 꺼낸 말 없음</text>
+  <path d="M345 424H540V468" stroke="#A8483C" fill="none" stroke-width="1.5" marker-end="url(#r)"/>
+  <text x="440" y="417" font-size="13" text-anchor="middle" fill="#A8483C">0.5 이상, 답 없음</text>
+  
+  <rect x="90" y="470" width="170" height="86" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="175" y="496" font-size="16" font-weight="700" text-anchor="middle">나간다</text>
+  <text x="175" y="518" font-size="13.5" text-anchor="middle">대화창에 답이 찍히고</text>
+  <text x="175" y="538" font-size="13.5" text-anchor="middle">일이 일지에 적힌다</text>
+  
+  <rect x="430" y="470" width="220" height="86" rx="5" fill="#FBE3E0" stroke="#A8483C"/>
+  <text x="540" y="496" font-size="16" font-weight="700" text-anchor="middle" fill="#A8483C">막는다</text>
+  <text x="540" y="518" font-size="13.5" text-anchor="middle" fill="#A8483C">nst: 까닭 한 줄이 대신 찍히고</text>
+  <text x="540" y="538" font-size="13.5" text-anchor="middle" fill="#A8483C">일은 적지 않고 끝값 1</text>
+</svg>
