@@ -158,9 +158,12 @@ public sealed class Herdr(string exe, int timeoutMs)
     public string Exe => exe;
 
     /// <summary>Starts a server for a fresh session and opens one workspace in cwd; on any failure the server is stopped.</summary>
-    public Session Open(string cwd)
+    public Session Open(string cwd) => Open(cwd, "nst-" + Guid.NewGuid().ToString("N")[..12]);
+
+    /// <summary>Opens a session named name as Open(cwd) does, first deleting a stopped session left under that name.</summary>
+    public Session Open(string cwd, string name)
     {
-        var name = "nst-" + Guid.NewGuid().ToString("N")[..12];
+        if (Listed(name) is false) Json(name, "session", "delete", name, "--json");
         using var server = Start(Server(name));
         try
         {
@@ -259,9 +262,20 @@ public sealed class Herdr(string exe, int timeoutMs)
     public bool Running(string name) => Running(name, timeoutMs);
 
     /// <summary>Whether herdr lists the session name as running, asking for at most ms.</summary>
-    bool Running(string name, int ms) =>
-        Field<JsonArray>(Json(ms, name, "session", "list", "--json"), "session list", "sessions")
-            .Any(s => Field<string>(s, "session list", "name") == name && Field<bool>(s, "session list", "running"));
+    bool Running(string name, int ms) => Listed(name, ms) is true;
+
+    /// <summary>Whether herdr lists the session name as running (true) or stopped (false), or null when it lists no such session.</summary>
+    bool? Listed(string name, int? ms = null) =>
+        Field<JsonArray>(Json(ms ?? timeoutMs, name, "session", "list", "--json"), "session list", "sessions")
+            .Where(s => Field<string>(s, "session list", "name") == name).Select(s => (bool?)Field<bool>(s, "session list", "running")).FirstOrDefault();
+
+    /// <summary>Attaches this terminal to the session until the owner detaches, and returns herdr's exit code.</summary>
+    public int Attach(string name)
+    {
+        using var attached = Start(new ProcessStartInfo(exe, ["session", "attach", name]) { UseShellExecute = false });
+        attached.WaitForExit();
+        return attached.ExitCode;
+    }
 
     /// <summary>The value at path in a herdr answer, or an InvalidOperationException naming the call and the missing field.</summary>
     static T Field<T>(JsonNode? node, string call, params string[] path)

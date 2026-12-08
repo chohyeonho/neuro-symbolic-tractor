@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Nst;
@@ -16,7 +18,7 @@ public sealed class AgentPanes(Herdr herdr)
     /// <remarks>Returns once Herdr has queued both lines; the session stays open. On any failure the session is closed.</remarks>
     public Opened Up(IReadOnlyList<string> program, string cwd)
     {
-        var session = herdr.Open(cwd);
+        var session = herdr.Open(cwd, SessionName(cwd));
         try
         {
             herdr.NameTab(session, ProducerTab);
@@ -27,6 +29,20 @@ public sealed class AgentPanes(Herdr herdr)
         catch { herdr.Abandon(session); throw; }
     }
 
+    /// <summary>The session name of a folder, the same on every run, so a later nst up in that folder finds the session.</summary>
+    public static string SessionName(string folder)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (OperatingSystem.IsWindows()) full = full.ToLowerInvariant();
+        return "nst-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(full)))[..12];
+    }
+
+    /// <summary>The folder's session: the running one if there is one, else one Up opens; Opened is null when it was running.</summary>
+    public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd)
+    {
+        var name = SessionName(cwd);
+        return herdr.Running(name) ? (name, null) : (name, Up(program, cwd));
+    }
 
     /// <summary>The command line that runs program in shell with every argument arriving unchanged, or a refusal naming why it cannot.</summary>
     public static string Line(string shell, IReadOnlyList<string> program)
@@ -70,7 +86,10 @@ public sealed class AgentPanes(Herdr herdr)
     static string PowerShellQuoted(string a) =>
         string.Concat(a.Select(c => PowerShellQuotes.Contains(c) ? new string(c, 2) : c.ToString()));
 
-    [NstAction("up", "open an nst session in Herdr with a producer agent tab and a consumer agent tab, and print how to attach as JSON")]
+    /// <summary>Whether nst runs in a terminal it can hand to Herdr to attach.</summary>
+    static bool InTerminal => !Console.IsInputRedirected && !Console.IsOutputRedirected;
+
+    [NstAction("up", "open this folder's nst session in Herdr with a producer agent tab and a consumer agent tab, or find it running, and attach")]
     public static int Launch(TextWriter output)
     {
         if (!Settings.Machine().TryGetValue("AgentProgram", out var program) || program.Count == 0)
@@ -79,13 +98,14 @@ public sealed class AgentPanes(Herdr herdr)
             return 1;
         }
         var herdr = Herdr.Pinned();
-        var up = new AgentPanes(herdr).Up(program, Environment.CurrentDirectory);
+        var (name, opened) = new AgentPanes(herdr).Reuse(program, Environment.CurrentDirectory);
+        // Without a terminal to attach, the caller gets the session and the line that attaches to it.
+        if (InTerminal) return herdr.Attach(name);
         output.WriteLine(new JsonObject
         {
-            ["session"] = up.Session.Name,
-            ["attach"] = new JsonArray(herdr.Exe, "session", "attach", up.Session.Name),
-            [ProducerTab] = up.Producer,
-            [ConsumerTab] = up.Consumer,
+            ["session"] = name,
+            ["opened"] = opened is not null,
+            ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
         }.ToJsonString());
         return 0;
     }

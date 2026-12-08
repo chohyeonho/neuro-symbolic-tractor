@@ -117,4 +117,17 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         }
         finally { herdr.Close(up.Session); }
     }
+
+    [Fact]
+    public void A_second_up_in_the_same_folder_finds_its_running_session_instead_of_opening_another()
+    {
+        var panes = new AgentPanes(installed.Herdr);
+        var (name, opened) = panes.Reuse(["git", "--version"], root);
+        try
+        {
+            Assert.NotNull(opened);
+            Assert.Equal((name, null), panes.Reuse(["git", "--version"], Path.Combine(root, ".")));
+        }
+        finally { installed.Herdr.Close(opened!.Session); }
+    }
 }
