@@ -101,7 +101,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         try
         {
             Directory.CreateDirectory(partial);
-            if (asset.EndsWith(".zip", StringComparison.Ordinal)) ZipFile.ExtractToDirectory(new MemoryStream(bytes), partial);
+            if (asset.EndsWith(".zip", StringComparison.Ordinal)) { using var zip = new MemoryStream(bytes); ZipFile.ExtractToDirectory(zip, partial); }
             else
             {
                 var file = Path.Combine(partial, "herdr");
@@ -157,6 +157,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <remarks>Files added later, such as a server's log beside the exe, are not the asset's and do not count.</remarks>
     static bool Matches(string dir, string pinned)
     {
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir is the install folder nst chose, never outside input
         var stamp = Path.Combine(dir, Stamp);
         if (!File.Exists(stamp)) return false;
         var lines = File.ReadAllText(stamp).Split('\n');
@@ -164,6 +165,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         if (lines.Length < 3 || lines[0] != pinned || lines[^1] != "") return false;
         var files = lines[1..^1].Select(l => l.Split(' ', 2)).ToList();
         return files.All(f => f.Length == 2) && files.Any(f => f[1] == ExeName)
+            // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- each path is one nst wrote into its own stamp
             && files.All(f => File.Exists(Path.Combine(dir, f[1])) && Sha(File.ReadAllBytes(Path.Combine(dir, f[1]))) == f[0]);
     }
 
