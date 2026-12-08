@@ -41,7 +41,7 @@ public sealed class EmbedderTests(InstalledModel model) : IDisposable
     [Fact]
     public void Model_install_refuses_bytes_that_are_not_pinned_and_leaves_no_model()
     {
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, Embedder.InstallIn(output, root, _ => [1, 2, 3]));
         Assert.StartsWith("refused model_quantized.onnx: its SHA-256", output.ToString());
         Assert.Empty(Directory.GetFileSystemEntries(root));
