@@ -13,8 +13,8 @@ public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, in
         new(Settings.Positive("ChatMessageMax"), Settings.Positive("ChatDeliveryMs"), Settings.Positive("ChatAnswerMs"), Settings.Positive("ChatSendTries"));
 }
 
-/// <summary>Where a journaled message got to; Printed, Unanswered and Unsent end it.</summary>
-public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent }
+/// <summary>Where a journaled message got to; Printed, Unanswered, Unsent and Refused end it.</summary>
+public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Refused }
 
 /// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, and why it ended badly.</summary>
 /// <remarks>A Mark below zero means no send was tried yet.</remarks>
@@ -187,7 +187,7 @@ public sealed class ChatJournal(string file)
 }
 
 /// <summary>The chat window: sends each message typed in the pane to the producer and prints the answer in the same pane.</summary>
-public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits)
+public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits, IReplyCheck? check = null)
 {
     /// <summary>A line the pane gave, or why a line could not be read.</summary>
     sealed record Typed(string? Line, string? Unreadable);
@@ -440,8 +440,15 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
 
     static string Plain(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
 
+    /// <summary>Prints the answer to m, or in its place the reason the check refused it; either way m ends.</summary>
     void Print(ChatRecord m, string answer)
     {
+        if (check?.Refusal(m.Text, answer) is { } refused)
+        {
+            Say(m.Id, refused);
+            Put(m with { State = ChatState.Refused, Reason = refused });
+            return;
+        }
         Show($"producer [{m.Id}]:\n{Escaped(answer)}\n\n");
         Put(m with { State = ChatState.Printed });
     }
@@ -496,11 +503,14 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         try
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            // Each answer is held against his lines the hippocampus recalls for it before it prints (contracts/said-vs-answer.md).
+            using var lines = new HippocampusLines(new EpisodeStore(), new Store(), () => new Embedder());
+            var said = new SaidCheck(lines, Jev.Configured(), SaidCheck.Floor());
             // The handoff prints its order lines in the same pane, so both write through one lock.
             var pane = new LockedPane(ChatConsole.Standard());
             var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
             handoff.Start();
-            try { new ChatWindow(pane, link, journal, limits).Run(); }
+            try { new ChatWindow(pane, link, journal, limits, said).Run(); }
             finally { handoff.Stop(); }
             return 0;
         }
