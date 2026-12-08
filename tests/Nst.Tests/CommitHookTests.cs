@@ -65,6 +65,26 @@ public sealed class CommitHookTests : IDisposable
         Assert.Equal(foreign, File.ReadAllText(Path.Combine(hooks, "commit-msg")));
     }
 
+    /// <summary>A commit already reading the hook keeps reading the old whole script: a reinstall replaces the file whole, or,
+    /// where Windows keeps an open file from being replaced, refuses and leaves it as it was.</summary>
+    [Fact]
+    public void Reinstalling_never_rewrites_the_hook_under_a_running_commit()
+    {
+        Assert.Null(CommitHook.Write(root, "exec old-nst commit-msg \"$1\""));
+        var file = Path.Combine(root, "commit-msg");
+        var old = File.ReadAllText(file);
+        const string line = "exec new-nst commit-msg \"$1\"";
+        using (var running = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            var refusal = CommitHook.Write(root, line);
+            Assert.Equal(old, new StreamReader(running).ReadToEnd());
+            Assert.Equal(refusal is null ? old.Replace("old-nst", "new-nst") : old, File.ReadAllText(file));
+        }
+        Assert.Equal([file], Directory.GetFiles(root));
+        Assert.Null(CommitHook.Write(root, line));
+        Assert.Contains("new-nst", File.ReadAllText(file));
+    }
+
     [Fact]
     public void Leaves_another_commit_msg_hook_in_place()
     {
