@@ -75,6 +75,8 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     if (budget.Take(value)) inner.Write(value);
                 }
                 public override void Flush() => inner.Flush();
+                /// <summary>Writes one line outside the budget, cut to max characters, so a failure's reason shows however much came before.</summary>
+                public void WriteReserved(string line, int max) => inner.WriteLine(line.Length > max ? line.Substring(0, max) : line);
             }
         }
         """;
@@ -255,7 +257,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             output.WriteLine("  nst actions --json  every action as JSON");
                             return args.Length == 1 && args[0] == "--help" ? 0 : 1;
                         }
-                        catch (global::System.Exception e) { output.WriteLine(e.Message); return 1; }
+                        catch (global::System.Exception e) { output.WriteReserved(e.Message, MaxOutputChars); return 1; }
                     }
                 }
             }

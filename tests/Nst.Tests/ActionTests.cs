@@ -25,6 +25,13 @@ static class SampleActions
         for (var i = 0; i < times; i++) Console.WriteLine(word);
         return 0;
     }
+
+    [NstAction("spill", "print lines, then fail")]
+    public static int Spill(TextWriter output, int lines)
+    {
+        for (var i = 0; i < lines; i++) output.WriteLine("x");
+        throw new InvalidOperationException("spilled");
+    }
 }
 
 public class ActionTests
@@ -76,9 +83,14 @@ public class ActionTests
     public void Prints_the_message_and_fails_when_an_action_throws() => Assert.Equal("1:times is negative\n", Run("say", "a", "-1"));
 
     [Fact]
+    public void Prints_the_failure_reason_even_after_the_output_cap_is_spent() =>
+        Assert.EndsWith("x\nspilled\n", Run("spill", (Cap("NstMaxOutputLines") * 2).ToString()));
+
+    [Fact]
     public void Lists_every_action_as_json_from_the_model_that_runs_it() =>
         Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]},"
-            + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]}]\n",
+            + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
+            + "{\"name\":\"spill\",\"help\":\"print lines, then fail\",\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false}]}]\n",
             Run("actions", "--json"));
 
     [Theory]
