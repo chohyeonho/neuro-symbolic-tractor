@@ -130,7 +130,8 @@ So a window that dies during or right after the call leaves the message as a sen
     runs, the window looks for it in the transcript for up to `ChatDeliveryMs`. If it shows up, it is Delivered and its
     answer prints. If it does not, or its mark is in another session than the running producer's, it becomes Unknown.
     One reason line, `nst: message N: unknown: ...`, says so. While the window runs it still watches an Unknown message
-    whose mark is in the running session, and if the transcript shows it later, its answer prints under its id;
+    whose mark is in the running session. If the transcript shows it later, it becomes Delivered without its reason,
+    and its answer prints under its id;
   - a Delivered message waits for its answer. When its mark is in another session than the running producer's, it
     ends by C14 instead.
 

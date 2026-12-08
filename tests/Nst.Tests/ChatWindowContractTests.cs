@@ -490,7 +490,8 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.Equal(1, UnknownLines(shown, 1));
         Assert.Equal(1, Count(shown, Answered(1, "answer: hi")));
         Assert.True(shown.IndexOf("nst: message 1: unknown:", StringComparison.Ordinal) < shown.IndexOf(Answered(1, "answer: hi"), StringComparison.Ordinal));
-        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+        var record = Assert.Single(Journal());
+        Assert.Equal((ChatState.Printed, null), (record.State, record.Reason));
     }
 
     [Fact]
