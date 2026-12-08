@@ -228,14 +228,229 @@ public interface IConsumerTabs
 }
 
 /// <summary>The handoff: hands each journaled order to a consumer tab and prints, in the chat pane, that it was handed and how it ended.</summary>
-public sealed class Handoff
+/// <remarks>One thread calls Step; the pane is written only from inside Step.</remarks>
+public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock)
 {
-    public Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock) => throw new NotImplementedException();
+    /// <summary>The pane closed, so nothing more can be shown.</summary>
+    sealed class PaneClosed(IOException e) : Exception(e.Message, e);
+
+    /// <summary>The orders as last journaled, in id order.</summary>
+    List<OrderRecord> orders = [];
+
+    /// <summary>The order whose try is under way, as it was before that try; a gone session puts it back.</summary>
+    OrderRecord? before;
+
+    /// <summary>Set once the pane closed or the session went, after which Step does nothing.</summary>
+    bool stopped;
 
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
     /// <summary>Moves every open order, in id order, as far as it can go now, printing its lines.</summary>
     /// <remarks>Returns false once no order is open, or when it stopped because the pane closed or the session is gone; it never throws for either.</remarks>
-    public bool Step() => throw new NotImplementedException();
+    public bool Step()
+    {
+        if (stopped) return false;
+        try
+        {
+            try
+            {
+                orders = journal.Records().ToList();
+                foreach (var id in orders.Select(r => r.Id).ToList()) Move(Get(id));
+                return orders.Any(r => r.State is OrderState.Queued or OrderState.Handing or OrderState.Handed);
+            }
+            catch (SessionGone e)
+            {
+                stopped = true;
+                // The try the session cut short is not spent.
+                if (before is { } was) { before = null; journal.Put(was); }
+                Show($"nst: the agents' Herdr session is gone ({ChatWindow.Line(e.Message)}); run nst up, and the open orders resume when the handoff starts again\n");
+                return false;
+            }
+        }
+        catch (PaneClosed) { stopped = true; return false; }
+    }
+
+    void Move(OrderRecord r)
+    {
+        switch (r.State)
+        {
+            case OrderState.Queued when Out() >= limits.ConsumerMax:
+                Wait(r);
+                break;
+            case OrderState.Queued:
+                before = r;
+                Open(Put(r with { State = OrderState.Handing, Tries = r.Tries + 1, Mark = 0 }));
+                break;
+            case OrderState.Handing:
+                before = r;
+                if (tabs.Find(Label(r)) is { } link) Send(r, link);
+                else if (r.Tries >= limits.HandTries) Fail(r, Spent(r.Reason ?? "the handoff stopped during it"));
+                else Open(Put(r with { Tries = r.Tries + 1, Mark = 0 }));
+                break;
+            case OrderState.Handed:
+                Watch(r, null);
+                break;
+            default:
+                End(r);
+                break;
+        }
+    }
+
+    /// <summary>How many orders are out with consumers.</summary>
+    int Out() => orders.Count(r => r.State is OrderState.Handing or OrderState.Handed);
+
+    void Wait(OrderRecord r)
+    {
+        if (r.Waited) return;
+        Show($"order [{r.Id}]: waits: no consumer is free, since {Out()} orders are out and {limits.ConsumerMax} may be at once; it is handed when one ends\n");
+        Put(r with { Waited = true });
+    }
+
+    /// <summary>Opens a fresh tab for r's try and sends it the task; a tab that fails to open spends the try.</summary>
+    void Open(OrderRecord r)
+    {
+        IConsumerLink link;
+        try { link = tabs.Open(r.Folder, Label(r)); }
+        catch (InvalidOperationException e) when (e is not SessionGone)
+        {
+            tabs.Close(Label(r));
+            Spend(r, e.Message);
+            return;
+        }
+        Send(r, link);
+    }
+
+    /// <summary>Hands r's task to link unless its transcript holds it already; a send that did not arrive spends the try.</summary>
+    void Send(OrderRecord r, IConsumerLink link)
+    {
+        if (Holds(r, link) is { } held) { Handed(r, link, held); return; }
+        var end = link.End();
+        if (end != r.Mark) r = Put(r with { Mark = end });
+        try { link.Send(r.Task); }
+        catch (InvalidOperationException e) when (e is not SessionGone)
+        {
+            // A failed send may still have been queued, so the transcript decides whether the consumer has the task.
+            if (Holds(r, link) is { } queued) { Handed(r, link, queued); return; }
+            tabs.Close(Label(r));
+            Spend(r, e.Message);
+            return;
+        }
+        Handed(r, link, Holds(r, link));
+    }
+
+    /// <summary>Where r's task is in link's transcript after r's mark, or null when it is not there.</summary>
+    static long? Holds(OrderRecord r, IConsumerLink link) =>
+        link.After(r.Mark).FirstOrDefault(e => e.Role == "user" && ChatWindow.Same(e.Text, r.Task))?.Position;
+
+    void Handed(OrderRecord r, IConsumerLink link, long? task)
+    {
+        r = Put(r with { State = OrderState.Handed, HandedAt = clock.GetUtcNow(), Mark = task + 1 ?? r.Mark });
+        before = null;
+        Watch(r, link);
+    }
+
+    void Spend(OrderRecord r, string why)
+    {
+        before = null;
+        if (r.Tries >= limits.HandTries) Fail(r, Spent(why));
+        else Put(r with { State = OrderState.Queued, Reason = ChatWindow.Line(why) });
+    }
+
+    string Spent(string why) =>
+        $"all {limits.HandTries} tries to hand it to a consumer failed, and no consumer has its task; the last failure: {ChatWindow.Line(why)}";
+
+    /// <summary>Prints what r's consumer wrote since the last look, and ends r when its result came, its consumer exited or its time is up.</summary>
+    void Watch(OrderRecord r, IConsumerLink? link)
+    {
+        if (r.HandedAt is null) r = Put(r with { HandedAt = clock.GetUtcNow() });
+        r = Announce(r);
+        link ??= tabs.Find(Label(r));
+        if (link is null) { Exited(r); return; }
+        if (Look(ref r, link)) return;
+        if (!link.Running())
+        {
+            // The result may have been written just before the exit.
+            if (!Look(ref r, link)) Exited(r);
+            return;
+        }
+        if (clock.GetUtcNow() - r.HandedAt >= TimeSpan.FromMilliseconds(limits.ResultMs))
+        {
+            tabs.Close(Label(r));
+            Fail(r, $"no result within {limits.ResultMs} ms of handing it to {Label(r)}, so its tab was closed");
+        }
+    }
+
+    /// <summary>Prints the guard lines in link's transcript after r's mark, and ends r as Done when its result is there; true when it ended.</summary>
+    bool Look(ref OrderRecord r, IConsumerLink link)
+    {
+        var entries = link.After(r.Mark).ToList();
+        var text = r.Task;
+        var task = entries.FindIndex(e => e.Role == "user" && ChatWindow.Same(e.Text, text));
+        if (task >= 0) r = Put(r with { Mark = entries[task].Position + 1 });
+        foreach (var e in entries.Skip(task + 1))
+        {
+            if (e.Role == "denied")
+            {
+                Show($"guard [{r.Id}]: {ChatWindow.Escaped(e.Text)}\n");
+                r = Put(r with { Mark = e.Position + 1 });
+            }
+            else if (e.Role == "assistant" && e.EndsTurn)
+            {
+                r = Put(r with { State = OrderState.Done, Result = e.Text, Mark = e.Position + 1 });
+                End(r);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.</summary>
+    void Exited(OrderRecord r)
+    {
+        tabs.Close(Label(r));
+        Fail(r, $"{Label(r)} exited before its result; the order is not handed again, since the consumer may have changed the folder");
+    }
+
+    void Fail(OrderRecord r, string reason)
+    {
+        before = null;
+        End(Put(r with { State = OrderState.Failed, Reason = reason }));
+    }
+
+    /// <summary>Prints the lines an ended order has not printed yet.</summary>
+    void End(OrderRecord r)
+    {
+        r = Announce(r);
+        if (r.Reported) return;
+        Show(r.State == OrderState.Done
+            ? $"consumer [{r.Id}]:\n{ChatWindow.Escaped(r.Result ?? "")}\n\n"
+            : $"nst: order {r.Id}: {ChatWindow.Line(r.Reason ?? "it failed")}\n");
+        Put(r with { Reported = true });
+    }
+
+    /// <summary>Prints r's handed line once its task reached a consumer, unless it was printed.</summary>
+    OrderRecord Announce(OrderRecord r)
+    {
+        if (r.HandedAt is null || r.Announced) return r;
+        Show($"order [{r.Id}]: handed to {Label(r)} in {r.Folder}\n");
+        return Put(r with { Announced = true });
+    }
+
+    static string Label(OrderRecord r) => $"consumer-{r.Id}";
+
+    OrderRecord Get(long id) => orders.First(r => r.Id == id);
+
+    OrderRecord Put(OrderRecord r)
+    {
+        journal.Put(r);
+        orders[orders.FindIndex(o => o.Id == r.Id)] = r;
+        return r;
+    }
+
+    void Show(string text)
+    {
+        try { pane.Write(text); }
+        catch (IOException e) { throw new PaneClosed(e); }
+    }
 }
