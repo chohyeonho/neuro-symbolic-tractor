@@ -325,6 +325,27 @@ public sealed class ChatLinkTests : IDisposable
         var handoff = new Handoff(pane, new FakeTabs(), orders, new(4000, 2, 1, 60_000, 200), TimeProvider.System);
         for (var i = 0; i < 50 && handoff.Step(); i++) { }
         Assert.Equal([(OrderState.Done, "done: act on: first second"), (OrderState.Done, "done: act on: again")], orders.Records().Select(r => (r.State, r.Result)));
+        // The next message comes back through the same producer and transcript; Jev finds its answer against a past line of his.
+        var held = new FakePane("cut the tests");
+        var check = new SaidCheck(new PastLine("[12-08 19:35] Move the tests out of the editor."), new Jev(new Against(), "jev-test", () => "k"), SaidCheck.Floor());
+        new ChatWindow(held, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3), check).Run();
+        Assert.Equal((ChatState.Refused, "nst: message 3: the answer is held back: its reading of his line \"cut the tests\" contradicts or ignores his line "
+            + "\"[12-08 19:35] Move the tests out of the editor.\" (Jev 0.9)\n"), (new ChatJournal(Path.Combine(root, "chat.json")).Records()[^1].State, held.Shown.ToString()));
+    }
+
+    /// <summary>His one past line, recalled for every turn.</summary>
+    sealed class PastLine(string line) : IHisLines
+    {
+        public IReadOnlyList<string> For(string hisLine, string reply) => [line];
+    }
+
+    /// <summary>A Jev that finds every reading against the line it is asked about.</summary>
+    sealed class Against : IJevTransport
+    {
+        public string Send(string request, string key) => new JsonObject
+        {
+            ["answers"] = new JsonObject(JsonNode.Parse(request)!["questions"]!.AsObject().Select(q => KeyValuePair.Create(q.Key, (JsonNode?)new JsonObject { ["noul"] = 0.9 }))),
+        }.ToJsonString();
     }
 
     /// <summary>A producer that writes what it is sent, and its answer, into a transcript file the way the agent does.</summary>
