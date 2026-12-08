@@ -108,6 +108,10 @@ public sealed class OrderJournal
         lockName = @"Global\nst-orders-" + Convert.ToHexString(hash, 0, 16);
     }
 
+    /// <summary>The order journal file of the agents' session, beside its chat journal in the machine file's folder.</summary>
+    public static string Of(string session) =>
+        Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".orders.json");
+
     /// <summary>Every order in the journal, in id order.</summary>
     public IReadOnlyList<OrderRecord> Records() => Locked(Read);
 
@@ -250,6 +254,22 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
 
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
+
+    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task; the chat tab's handoff hands it on; print its id as JSON")]
+    public static int Order(TextWriter output, string folder, string task)
+    {
+        if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
+        long id;
+        try
+        {
+            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax);
+            var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+            id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
+        }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        Reply.Write(output, new JsonObject { ["id"] = id });
+        return 0;
+    }
 
     /// <summary>Moves every open order, in id order, as far as it can go now, printing its lines.</summary>
     /// <remarks>Returns false once no order is open, or when it stopped because the pane closed or the session is gone; it never throws for either.</remarks>
