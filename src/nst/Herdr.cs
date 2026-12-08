@@ -172,11 +172,13 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>Stamps the files now under dir as the install of the asset pinned: the pin, then the SHA-256 and the path of each
     /// file, its folders joined by '/', in ordinal order of path.</summary>
     public static void WriteStamp(string dir, string pinned) =>
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir comes from the local HerdrHome setting or a caller-made temp folder, never from network or request input
         File.WriteAllText(Path.Combine(dir, Stamp), pinned + "\n" + string.Concat(
             Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
                 .Select(f => Path.GetRelativePath(dir, f).Replace('\\', '/'))
                 .Where(f => f != Stamp)
                 .Order(StringComparer.Ordinal)
+                // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- each f is a file found under dir itself, made relative to it
                 .Select(f => $"{Sha(File.ReadAllBytes(Path.Combine(dir, f)))} {f}\n")));
 
     static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
