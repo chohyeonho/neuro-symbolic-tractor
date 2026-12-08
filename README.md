@@ -182,6 +182,20 @@ candidate: when, the candidate, whether it was approved, and the evidence. A rej
 becomes the next run's strategy. An approved one is written whole aside and moved over `strategy.json`, so a write that
 stops halfway leaves the last approved strategy as it was.
 
+### The hippocampus
+
+An episode remembers an explanation, beside the knowledge: his line (the words that give it its form, and the line as he
+wrote it), my act, my feeling (one of the four the owner has named, or none), the cause in one sentence, what I should have
+done, and the ids of related episodes. `remember` keeps one from a JSON file in the folder `HippocampusDir` names, one file
+per episode, under the home folder and never in this repository.
+
+`recall` takes his latest line, my last act and my stated feeling, and ranks every episode with the Consumer under the
+stored strategy. An episode comes back when the turn names one of its cues: a word of the form of his line, or my feeling.
+Meaning orders the episodes but calls up none, since the embedding model puts any pair of short Korean lines close.
+Right after each episode come those linked to it: those it names or that name it, and those with the same cause, so a
+turn like either of the episodes with one cause brings them all. It prints at most `RecallLimit` of them, each with his
+line, the cause and what to do instead.
+
 ### The GPU, and where it is missing
 
 Work that runs in parallel runs on the GPU from the first skeleton on, and falls back to the CPU where the GPU is missing.

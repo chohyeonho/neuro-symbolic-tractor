@@ -64,6 +64,9 @@
     <NstSetting Include="herdr-linux-aarch64" Value="17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c" />
     <NstSetting Include="herdr-macos-x86_64" Value="5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369" />
     <NstSetting Include="herdr-macos-aarch64" Value="fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2" />
+    <!-- The hippocampus: one JSON file per remembered episode, outside this repository, and how many episodes one turn recalls. -->
+    <NstSetting Include="HippocampusDir" Value="~/.nst/hippocampus" />
+    <NstSetting Include="RecallLimit" Value="3" />
     <!-- How many pieces of knowledge the Consumer retrieves for one problem, and the strategy weights (semantic;keyword;relation)
          it starts from before any verified improvement. -->
     <NstSetting Include="RetrievalLimit" Value="2" />

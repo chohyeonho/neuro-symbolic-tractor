@@ -8,6 +8,34 @@ public sealed record Knowledge(string Id, string Text, string[] Keywords, string
 /// <summary>A problem and the ids of the knowledge that solves it.</summary>
 public sealed record Problem(string Text, string[] Relevant);
 
+/// <summary>What I felt: one of the four feelings the owner has named for me, or none when I named none at the time.</summary>
+/// <remarks>A feeling is filled only from what I said then or what he named, never guessed afterwards.</remarks>
+public enum Feeling { None, Shame, Gratitude, Sadness, Anger }
+
+/// <summary>His line that started an episode: the words that give it its form, such as a presumption or a why, and the line as he wrote it.</summary>
+public sealed record Situation(string[] Form, string Words);
+
+/// <summary>An explanation remembered beside the knowledge: his line, my act and feeling, the cause in one sentence, what I should
+/// have done, and the related episode ids. Episodes with the same cause are linked, so recalling one brings the other.</summary>
+public sealed record Episode(string Id, DateTimeOffset At, Situation Situation, string Act, Feeling Feeling, string Cause, string ShouldHaveDone, string[] Related)
+{
+    /// <summary>The cause as a key: case, spacing and a closing period do not make two causes differ.</summary>
+    public string CauseKey => string.Join(' ', Cause.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.');
+
+    /// <summary>The ids each episode is linked to: those it names, those that name it, and those with the same cause.</summary>
+    public static IReadOnlyDictionary<string, string[]> Links(IReadOnlyList<Episode> episodes) =>
+        episodes.ToDictionary(e => e.Id, e => episodes.Where(o => o.Id != e.Id
+            && (e.Related.Contains(o.Id) || o.Related.Contains(e.Id) || (e.CauseKey.Length > 0 && o.CauseKey == e.CauseKey))).Select(o => o.Id).ToArray());
+
+    /// <summary>The episode as knowledge the Consumer ranks: his line and my act as its text, the form of his line and my feeling
+    /// as its keywords, and the episodes it is linked to as its relations.</summary>
+    public Knowledge Passage(string[] linked) =>
+        new(Id, $"{Situation.Words}\n{Act}", [.. Situation.Form, .. Feeling == Feeling.None ? Array.Empty<string>() : [Keyword(Feeling)]], linked);
+
+    /// <summary>A feeling as the word a query names it by.</summary>
+    public static string Keyword(Feeling feeling) => feeling.ToString().ToLowerInvariant();
+}
+
 /// <summary>Knowledge baked for a run: what the Consumer retrieves from, and the problems its retrieval is measured on.</summary>
 /// <remarks>People write knowledge in Markdown (knowledge/knowledge.md); bake turns it into the JSON a run reads.</remarks>
 public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
