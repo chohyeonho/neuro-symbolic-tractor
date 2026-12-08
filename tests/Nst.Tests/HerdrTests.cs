@@ -21,11 +21,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
 
     static bool TryDelete(string dir)
     {
-        try
-        {
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-            return true;
-        }
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); return true; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
@@ -223,7 +219,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     public void Names_the_url_of_a_failed_download()
     {
         // A port just freed has nobody listening on it.
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
         var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();

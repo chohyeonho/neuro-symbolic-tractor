@@ -93,7 +93,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         try
         {
             Directory.CreateDirectory(partial);
-            if (asset.EndsWith(".zip", StringComparison.Ordinal)) { using var zip = new MemoryStream(bytes); ZipFile.ExtractToDirectory(zip, partial); }
+            if (asset.EndsWith(".zip", StringComparison.Ordinal)) ZipFile.ExtractToDirectory(new MemoryStream(bytes), partial);
             else
             {
                 var file = Path.Combine(partial, "herdr");
@@ -145,7 +145,6 @@ public sealed class Herdr(string exe, int timeoutMs)
     public static bool Intact(string dir, string pinned)
     {
         var (exe, stamp) = (Path.Combine(dir, ExeName), Path.Combine(dir, Stamp));
-        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir comes from the local HerdrHome setting or a caller-made temp folder, never from network or request input
         return File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp) == StampOf(pinned, exe);
     }
 

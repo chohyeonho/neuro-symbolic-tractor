@@ -47,7 +47,7 @@ public class ActionTests
 {
     static string Run(params string[] args)
     {
-        using var output = new StringWriter();
+        var output = new StringWriter();
         var code = Actions.Run(args, output);
         return $"{code}:{output.ToString().Replace("\r\n", "\n")}";
     }
