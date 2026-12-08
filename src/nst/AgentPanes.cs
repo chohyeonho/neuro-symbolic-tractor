@@ -40,7 +40,7 @@ public sealed class AgentPanes(Herdr herdr)
     {
         if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
         NoControlCharacter(program);
-        // The cap keeps the JSON reply, where each non-ASCII character takes six, well inside the output cap.
+        // The cap keeps the label, and with it the JSON reply, short.
         if (label.Length is 0 or > LabelMax || label.Any(char.IsControl) || label.StartsWith('-'))
             throw new InvalidOperationException($"no consumer tab opened: a tab label is 1 to {LabelMax} characters, holds no control character and does not start with a dash");
         var (session, tab, pane) = Held(name, () =>
@@ -213,12 +213,12 @@ public sealed class AgentPanes(Herdr herdr)
         var (name, opened) = new AgentPanes(herdr).Reuse(program, WorkFolder(machine, Environment.CurrentDirectory));
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal) return herdr.Attach(name);
-        output.WriteLine(new JsonObject
+        Reply.Write(output, new JsonObject
         {
             ["session"] = name,
             ["opened"] = opened is not null,
             ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
-        }.ToJsonString());
+        });
         return 0;
     }
 
@@ -229,7 +229,7 @@ public sealed class AgentPanes(Herdr herdr)
         if (AgentProgram(machine, output) is not { } program) return 1;
         var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
-        output.WriteLine(new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened }.ToJsonString());
+        Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });
         return 0;
     }
 }

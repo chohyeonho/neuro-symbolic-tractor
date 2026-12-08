@@ -57,6 +57,23 @@ public sealed class ActionGenerator : IIncrementalGenerator
                 public bool Take(char c, bool pair) => TakeWithin(c, pair, maxLines - reasonLines, maxChars - reasonChars);
                 /// <summary>Whether a character of a failure's reason may still be printed, within the whole caps.</summary>
                 public bool TakeReason(char c, bool pair) => TakeWithin(c, pair, maxLines, maxChars);
+                /// <summary>Whether text could still be printed whole, outside the room kept for a failure's reason, after a stream whose last character was a CR when lastCr.</summary>
+                public bool Fits(string text, bool lastCr)
+                {
+                    lock (this)
+                    {
+                        int l = lines, n = chars;
+                        foreach (var c in text)
+                        {
+                            var pair = c == '\n' && lastCr;
+                            if ((!pair && l >= maxLines - reasonLines) || n >= maxChars - reasonChars) return false;
+                            n++;
+                            if (c == '\r' || (c == '\n' && !pair)) l++;
+                            lastCr = c == '\r';
+                        }
+                        return true;
+                    }
+                }
                 /// <summary>Characters kept for a failure's reason that are still free, or -1 when no line is left for it.</summary>
                 public int ReasonRoom() { lock (this) return lines >= maxLines ? -1 : global::System.Math.Min(reasonChars, maxChars - chars); }
                 /// <summary>A CR, LF or CRLF ends a line, as readers such as TextReader.ReadLine take it; the LF of a CRLF ends the line its CR already counted.</summary>
@@ -86,6 +103,13 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     if (budget.Take(value, value == '\n' && lastCr)) { inner.Write(value); lastCr = value == '\r'; }
                 }
                 public override void Flush() => inner.Flush();
+                /// <summary>Prints line and a line end through writer whole, or throws the reason when the cap cannot hold it, so a reply such as JSON is never printed cut.</summary>
+                public static void WriteWhole(global::System.IO.TextWriter writer, string line)
+                {
+                    if (writer is NstCappedWriter capped && !capped.budget.Fits(line + new string(capped.CoreNewLine), capped.lastCr))
+                        throw new global::System.InvalidOperationException($"the reply is {line.Length} characters, more than the output cap leaves, so none of it is printed");
+                    writer.WriteLine(line);
+                }
                 /// <summary>Writes a failure's reason, its lines, ended by CR or LF, joined by ' | ', in the room the budget kept for it, never splitting a surrogate pair.</summary>
                 public void WriteReason(string reason)
                 {
