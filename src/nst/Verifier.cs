@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
 namespace Nst;
@@ -88,9 +89,16 @@ public sealed class Verifier
 
     static bool Valid(Strategy strategy) => strategy.Weights is { Length: Strategy.Width } weights && weights.All(float.IsFinite);
 
-    /// <summary>Null when Lean checks the Lean file with exit 0 and no sorry, else why not.</summary>
+    /// <summary>Null when the Lean file is the Article 0 this nst was built with and Lean checks it with exit 0 and no sorry, else why not.</summary>
     string? Proof()
     {
+        // Lean passes any file that checks, a comment alone among them, so the file must first be the one the build hashed.
+        string hash;
+        try { hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(leanFile))); }
+        catch (Exception e) { return $"could not read the Lean file: {e.Message}"; }
+        if (!string.Equals(hash, Settings.Find("Article0Sha256"), StringComparison.OrdinalIgnoreCase))
+            return $"Lean did not check Article 0: {leanFile} is not the Article0.lean this nst was built with";
+
         int code;
         string output;
         try { (code, output) = lean.Check(leanFile); }

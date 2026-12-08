@@ -74,6 +74,8 @@ public class VerifierContractTests
         public readonly List<Problem> Known = [], HeldOut = [];
         public string? Key = "test-key";
         public int KeyReads;
+        /// <summary>The Lean file the Verifier checks: by default the copy of Article 0 the build puts next to the tests.</summary>
+        public string LeanFile = Path.Combine(AppContext.BaseDirectory, "lean", "Article0.lean");
         Verifier? verifier;
 
         public Rig(bool empty = false)
@@ -96,7 +98,7 @@ public class VerifierContractTests
         }
 
         /// <summary>One Verifier for the rig's life, so a later call sees whatever an earlier one left behind.</summary>
-        public Verifier Verifier => verifier ??= new(Retrieval, new Jev(Transport, "jev-test", () => { KeyReads++; return Key; }), Lean, "Article0.lean", Floor);
+        public Verifier Verifier => verifier ??= new(Retrieval, new Jev(Transport, "jev-test", () => { KeyReads++; return Key; }), Lean, LeanFile, Floor);
 
         public Verdict Verify(Strategy? current = null, Strategy? candidate = null) =>
             Verifier.Verify(Known, HeldOut, current ?? Current, candidate ?? Candidate);
@@ -130,6 +132,8 @@ public class VerifierContractTests
         Assert.Equal("leanprover/lean4:v4.36.0", File.ReadAllText(Path.Combine(Repo.Root, "lean", "lean-toolchain")).Trim());
         Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "lean", "Article0.lean")), "the build copies Article0.lean next to nst");
         Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "lean", "lean-toolchain")), "the build copies lean-toolchain next to nst");
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(LeanFile))), Settings.Value("Article0Sha256"),
+            StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -597,6 +601,23 @@ public class VerifierContractTests
         Assert.False(v.Approved);
         Assert.Contains("lean", Failed(v));
         Assert.Contains("consumer", Failed(v));
+    }
+
+    [Fact]
+    public void C25_a_lean_file_that_is_not_article_0_approves_nothing_though_lean_passes_it()
+    {
+        var dir = Directory.CreateTempSubdirectory("nst-lean-").FullName;
+        try
+        {
+            var file = Path.Combine(dir, "Article0.lean");
+            File.WriteAllText(file, "/-! Article 0, cut down to a comment. -/\n");
+            var rig = new Rig { LeanFile = file };
+            rig.Lean.Result = () => (0, "");
+            var v = rig.Verify();
+            Assert.False(v.Approved, v.Evidence.ToJsonString());
+            Assert.Equal(["lean"], Failed(v));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     [Fact]

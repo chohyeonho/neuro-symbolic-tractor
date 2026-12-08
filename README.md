@@ -203,7 +203,7 @@ states each clause, and `VerifierContractTests` tests them.
 
 | Gate | Refuses when |
 | --- | --- |
-| Lean | `lean/Article0.lean` does not check, prints `sorry`, or Lean cannot run |
+| Lean | nst's copy of `lean/Article0.lean` is not the file it was built with, does not check, prints `sorry`, or Lean cannot run |
 | regression | the candidate loses any problem the current strategy solves, known or held-out |
 | more | the candidate does not solve more problems than the current strategy |
 | Jev | for a newly solved problem, Jev's probability is below `JevFitFloor`, or there is no key or no well-formed answer |

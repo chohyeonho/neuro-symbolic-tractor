@@ -13,7 +13,8 @@ Lean, the C# regression gate over every known problem, and Jev's semantic judgme
 - **C1** nst verifies on Windows only. Lean is pinned to v4.36.0 by `lean/lean-toolchain` and installed through elan.
   `LeanRunner` runs the `lean` on PATH in the folder of `lean/Article0.lean`, so elan picks the pinned toolchain there.
   The build copies `lean/Article0.lean` and `lean/lean-toolchain` next to nst, and nst checks its own copy. One check
-  may take `LeanTimeoutMs`; a longer one is a Lean that cannot run (C13).
+  may take `LeanTimeoutMs`; a longer one is a Lean that cannot run (C13). The build also compiles the SHA-256 of
+  `lean/Article0.lean` into nst as `Article0Sha256`; a Lean file with other bytes fails `lean` whatever Lean answers.
 
 ## Input grammar
 
