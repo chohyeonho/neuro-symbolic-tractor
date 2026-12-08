@@ -25,8 +25,14 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     [InlineData("zsh", "a\u0007")]
     [InlineData("cmd", "wow!")]
     [InlineData("powershell", "--%")]
-    public void Refuses_an_agent_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument) =>
-        Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, ["git", argument]));
+    [InlineData("powershell", "left%PATH%right", "agent.cmd")]
+    [InlineData("pwsh", "50%", @"C:\tools\agent.BAT")]
+    public void Refuses_an_agent_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument, string launcher = "git") =>
+        Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, [launcher, argument]));
+
+    [Fact]
+    public void Passes_a_percent_sign_to_a_launcher_that_is_no_batch_file() =>
+        Assert.Equal("& 'agent.exe' '50%'", AgentPanes.Line("powershell", ["agent.exe", "50%"]));
 
     [Fact]
     public void Quotes_every_hard_argument_for_fish_with_its_own_escapes() =>
