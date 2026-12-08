@@ -184,8 +184,8 @@ public sealed class GuardTests : IDisposable
 
     /// <summary>Runs nst's guard-hook as a separate process, as an agent would, with payload on standard input; returns what it printed.</summary>
     /// <remarks>The hook reads a machine file of this test's own, protecting repo (Repo when null), never this machine's real one. The payload
-    /// goes in as UTF-8, as an agent writes it; codePage, when not 0, runs the hook in a console of its own set to that code page.</remarks>
-    (int Code, string Out) Hook(string payload, string? repo = null, int codePage = 0)
+    /// goes in as UTF-8, or as raw bytes when given; codePage, when not 0, runs the hook in a console set to that code page.</remarks>
+    (int Code, string Out) Hook(string payload, string? repo = null, int codePage = 0, byte[]? raw = null)
     {
         var nst = typeof(Nst.Guard).Assembly.Location;
         var machine = Path.Combine(root, "machine.json");
@@ -195,9 +195,10 @@ public sealed class GuardTests : IDisposable
             // cmd /s drops only the outer quotes, so each quoted path may hold spaces.
             : new ProcessStartInfo("cmd.exe", $"/d /s /c \"chcp {codePage}>nul & \"{DotnetHost.Path}\" \"{nst}\" guard-hook \"{machine}\"\"") { CreateNoWindow = true };
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
-        start.StandardInputEncoding = new UTF8Encoding(false);
+        start.StandardInputEncoding = start.StandardOutputEncoding = new UTF8Encoding(false);
         using var hook = Process.Start(start)!;
-        hook.StandardInput.Write(payload);
+        if (raw is null) hook.StandardInput.Write(payload);
+        else hook.StandardInput.BaseStream.Write(raw);
         hook.StandardInput.Close();
         var output = hook.StandardOutput.ReadToEndAsync();
         hook.StandardError.ReadToEnd();
@@ -231,7 +232,7 @@ public sealed class GuardTests : IDisposable
 
     /// <summary>The hook reads its payload as UTF-8 whatever the console's code page, so a cwd outside ASCII stays the folder it names.</summary>
     /// <remarks>Read with code page 437, the cwd's letter turned into two others, a relative delete then resolved outside the protected
-    /// repository, and the hook let it run. The reason text is not checked, because the console's code page may rewrite it.</remarks>
+    /// repository, and the hook let it run. Its reply is ASCII, so the code page cannot rewrite the path the reason names.</remarks>
     [Fact]
     public void The_hook_reads_a_cwd_outside_ascii_as_utf8_whatever_the_console_code_page()
     {
@@ -243,7 +244,21 @@ public sealed class GuardTests : IDisposable
             .ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         var (code, output) = Hook(payload, repo, codePage: 437);
         Assert.Equal(0, code);
-        Assert.Equal("deny", (string?)JsonNode.Parse(output.Length > 0 ? output : "{}")!["hookSpecificOutput"]?["permissionDecision"]);
+        var decision = JsonNode.Parse(output.Length > 0 ? output : "{}")!["hookSpecificOutput"];
+        Assert.Equal("deny", (string?)decision?["permissionDecision"]);
+        Assert.Contains(Path.GetFullPath(repo), (string?)decision?["permissionDecisionReason"]);
+        Assert.All(output, c => Assert.True(c < 128));
+    }
+
+    /// <summary>A byte-order mark must not swap the strict UTF-8 reader for another decoder; a payload that is not UTF-8 is refused.</summary>
+    [Fact]
+    public void The_hook_refuses_a_utf16_payload_with_a_byte_order_mark()
+    {
+        var (code, output) = Hook("", raw: [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(Payload("git status"))]);
+        Assert.Equal(0, code);
+        var decision = JsonNode.Parse(output.Length > 0 ? output : "{}")!["hookSpecificOutput"];
+        Assert.Equal("deny", (string?)decision?["permissionDecision"]);
+        Assert.Contains("nst guard failed", (string?)decision?["permissionDecisionReason"]);
     }
 
     [Theory]

@@ -137,13 +137,15 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
         {
             var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
             // An agent writes the call as UTF-8; Console.In would decode it by the console's code page, and a cwd outside ASCII would
-            // then name another folder. Strict, so a byte that is not UTF-8 throws and the call is refused.
-            using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+            // then name another folder. Strict, and no byte-order mark may swap the decoder, so a byte that is not UTF-8 refuses the call.
+            using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+                detectEncodingFromByteOrderMarks: false);
             reason = new Guard(Settings.Machine(Settings.Full(path)), path, CommitHook.Installed).HookReason(input.ReadToEnd());
         }
         catch (Exception e) { reason = $"nst guard failed while judging the call ({e.GetType().Name}: {e.Message}), so it refuses it."; }
         if (reason is null) return 0;
-        Reply.Write(output, new JsonObject
+        // The default encoder escapes every non-ASCII character, so the console code page cannot rewrite the reply.
+        NstCappedWriter.WriteWhole(output, new JsonObject
         {
             ["hookSpecificOutput"] = new JsonObject
             {
@@ -151,7 +153,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
                 ["permissionDecision"] = "deny",
                 ["permissionDecisionReason"] = reason.Length > HookReasonMax ? reason[..HookReasonMax] + "..." : reason,
             },
-        });
+        }.ToJsonString());
         return 0;
     }
 
