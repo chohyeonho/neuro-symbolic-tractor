@@ -51,8 +51,10 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
     public static string? Write(string hooks, string line)
     {
         var file = Path.Combine(hooks, "commit-msg");
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
         if (File.Exists(file) && !File.ReadAllText(file).Contains(Marker)) return $"{file} is another commit-msg hook; nst does not replace it.";
         Directory.CreateDirectory(hooks);
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
         File.WriteAllText(file, $"#!/bin/sh\n{Marker}\n{line}\n");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return null;
