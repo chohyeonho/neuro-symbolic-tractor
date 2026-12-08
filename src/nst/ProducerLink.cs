@@ -168,11 +168,20 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
         pane = agent;
         if (agent is null) return false;
         // The agent's process names its session; until it has written that record, it cannot be followed and counts as not running.
-        var found = herdr.Foreground(session, agent).Select(files.Session).FirstOrDefault(s => s is not null);
+        // On Windows Herdr lists only the shell in the foreground, so the agent is looked for among the programs below it too.
+        var found = herdr.Foreground(session, agent).SelectMany(Self).Select(files.Session).FirstOrDefault(s => s is not null);
         if (found is null) return false;
         if (found != id) { id = found; transcript = null; }
         return true;
     });
+
+    /// <summary>A foreground pid, then, on Windows, every program below it.</summary>
+    static IEnumerable<long> Self(long pid)
+    {
+        yield return pid;
+        if (!OperatingSystem.IsWindows()) yield break;
+        foreach (var below in ShellChildren.Descendants(pid)) yield return below;
+    }
 
     public void Send(string text) => Call(() =>
     {

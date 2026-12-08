@@ -32,6 +32,36 @@ public static class ShellChildren
         return found;
     }
 
+    /// <summary>The ids of every running process below pid, other than console hosts: its children first, then theirs, in one snapshot.</summary>
+    /// <remarks>Each process counts only when it started no earlier than its parent, since Windows reuses process ids.</remarks>
+    public static IReadOnlyList<long> Descendants(long pid)
+    {
+        var entries = new List<(uint Id, uint Parent)>();
+        var snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
+        if (snapshot == InvalidHandle) throw new InvalidOperationException($"cannot list the programs process {pid} runs (error {Marshal.GetLastPInvokeError()})");
+        try
+        {
+            var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
+            for (var more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry))
+                if (!ConsoleHosts.Contains(entry.ExeFile, StringComparer.OrdinalIgnoreCase)) entries.Add((entry.ProcessId, entry.ParentId));
+        }
+        finally { CloseHandle(snapshot); }
+        var found = new List<long>();
+        var parents = new Queue<long>([pid]);
+        while (parents.TryDequeue(out var parent))
+        {
+            DateTime born;
+            try { using var process = Process.GetProcessById((int)parent); born = process.StartTime; }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { continue; }
+            foreach (var (id, _) in entries.Where(e => e.Parent == parent && e.Id != parent && !found.Contains(e.Id) && StartedAfter(e.Id, born)))
+            {
+                found.Add(id);
+                parents.Enqueue(id);
+            }
+        }
+        return found;
+    }
+
     /// <summary>Whether process id still runs and started no earlier than born.</summary>
     static bool StartedAfter(uint id, DateTime born)
     {

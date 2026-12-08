@@ -37,6 +37,35 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
     }
 
     [Fact]
+    public void The_producer_link_runs_once_the_agent_the_producers_shell_started_wrote_its_session_record()
+    {
+        var herdr = installed.Herdr;
+        var (sessions, transcripts) = (Directory.CreateDirectory(Temp()).FullName, Directory.CreateDirectory(Temp()).FullName);
+        // A stand-in for the agent program: like the agent, it writes <its own pid>.json naming its session, and it tells
+        // Herdr it is an agent, as the agent's Herdr integration does, so agent list shows its pane. Then it waits for a
+        // stop file, at most a minute, so it holds no folder once the test ends.
+        var script = Path.Combine(root, "agent.ps1");
+        File.WriteAllText(script, """
+            param($sessions)
+            Set-Content -LiteralPath (Join-Path $sessions "$PID.json") -Value '{"sessionId":"s-1"}' -Encoding ascii
+            & $env:HERDR_BIN_PATH pane report-agent --source nst-test --agent claude --state idle $env:HERDR_PANE_ID | Out-Null
+            for ($n = 0; $n -lt 600 -and -not (Test-Path -LiteralPath (Join-Path $sessions 'stop'))) { Start-Sleep -Milliseconds 100; $n++ }
+            """);
+        var up = new AgentPanes(herdr).Up(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, sessions], root);
+        try
+        {
+            // On Windows Herdr lists only the shell in the pane's foreground, and the agent is the shell's child.
+            var producer = new HerdrProducer(herdr, up.Session.Name, new AgentFiles(sessions, transcripts));
+            Assert.True(Wait.Until(producer.Running, Settings.Positive("HerdrTimeoutMs"), 200), "the producer link never saw the stand-in agent running");
+        }
+        finally
+        {
+            File.WriteAllText(Path.Combine(sessions, "stop"), "");
+            herdr.Close(up.Session);
+        }
+    }
+
+    [Fact]
     public void Up_closes_the_session_when_the_producers_shell_stands_elsewhere()
     {
         var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
