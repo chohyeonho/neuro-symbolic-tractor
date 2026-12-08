@@ -132,6 +132,9 @@ public sealed class AgentPanes(Herdr herdr)
             };
             if (changed)
                 throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash, in PowerShell the stop-parsing token --% even quoted, or, in cmd, a % or !.");
+            // A batch launcher, such as an npm shim, gets its arguments through cmd, which expands %VAR% even when PowerShell quoted them.
+            if (shell is "powershell" or "pwsh" && a.Contains('%') && Batch(program[0]))
+                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd expands % in its arguments.");
         }
         return shell switch
         {
@@ -144,6 +147,19 @@ public sealed class AgentPanes(Herdr herdr)
                 NoPathConversion + string.Join(' ', program.Select(a => "'" + a.Replace("'", "'\\''") + "'")),
             _ => throw new InvalidOperationException($"nst does not know how {shell}, the pane's shell, quotes arguments, so it sends no AgentProgram."),
         };
+    }
+
+    /// <summary>Whether program runs as a Windows batch file: named .cmd or .bat, or a bare name whose first match on PATH, by PATHEXT, is one.</summary>
+    static bool Batch(string program)
+    {
+        static bool IsBatch(string ext) => ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase);
+        if (Path.HasExtension(program)) return IsBatch(Path.GetExtension(program));
+        if (!OperatingSystem.IsWindows() || program.Contains('/') || program.Contains('\\')) return false;
+        var exts = (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var ext in exts)
+                if (File.Exists(Path.Join(dir.Trim('"'), program + ext))) return IsBatch(ext);
+        return false;
     }
 
     /// <summary>The settings that stop Git Bash and MSYS2 rewriting arguments, as a POSIX prefix to one command.</summary>
