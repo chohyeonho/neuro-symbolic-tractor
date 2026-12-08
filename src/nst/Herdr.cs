@@ -74,7 +74,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         using var http = new HttpClient();
         try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
         { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
     }
 
@@ -158,7 +158,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         using var server = Start(Server(name));
         try
         {
-            if (!Wait.Until(() => Running(name), timeoutMs)) throw new InvalidOperationException($"herdr session {name} did not start");
+            Wait.For(ms => Running(name, ms), timeoutMs, $"herdr session {name} did not start");
             var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
             return new(name, Field<string>(created, "workspace create", "result", "root_pane", "pane_id"));
         }
@@ -186,16 +186,15 @@ public sealed class Herdr(string exe, int timeoutMs)
     public string PaneShell(Session session)
     {
         JsonNode? shell = null;
-        if (!Wait.Until(() => (shell = ForegroundShell(session)) is not null, timeoutMs))
-            throw new InvalidOperationException($"herdr pane {session.Pane} reports no shell in the foreground after {timeoutMs} ms");
+        Wait.For(ms => (shell = ForegroundShell(session, ms)) is not null, timeoutMs, $"herdr pane {session.Pane} reported no shell in the foreground");
         // A login shell names itself with a leading dash, as -bash.
         return Path.GetFileNameWithoutExtension(Field<string>(shell, "pane process-info", "argv0").Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
     }
 
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
-    JsonNode? ForegroundShell(Session session)
+    JsonNode? ForegroundShell(Session session, int ms)
     {
-        var info = Field<JsonObject>(Json(session.Name, "pane", "process-info", "--pane", session.Pane), "pane process-info", "result", "process_info");
+        var info = Field<JsonObject>(Json(ms, session.Name, "pane", "process-info", "--pane", session.Pane), "pane process-info", "result", "process_info");
         static long? Id(JsonNode? n) => n is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
         var shellPid = Id(info["shell_pid"]);
         return (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
@@ -215,7 +214,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         InvalidOperationException? first = null;
         try
         {
-            if (Json(session.Name, "session", "stop", session.Name, "--json")["stopped"]?.GetValue<bool>() != true)
+            if (!Field<bool>(Json(session.Name, "session", "stop", session.Name, "--json"), "session stop", "stopped"))
                 first = new($"herdr session {session.Name} did not stop");
         }
         catch (InvalidOperationException e) { first = e; }
@@ -232,9 +231,12 @@ public sealed class Herdr(string exe, int timeoutMs)
     }
 
     /// <summary>Whether herdr lists the session name as running.</summary>
-    public bool Running(string name) =>
-        Field<JsonArray>(Json(name, "session", "list", "--json"), "session list", "sessions")
-            .Any(s => s is not null && (string?)s["name"] == name && Field<bool>(s, "session list", "running"));
+    public bool Running(string name) => Running(name, timeoutMs);
+
+    /// <summary>Whether herdr lists the session name as running, asking for at most ms.</summary>
+    bool Running(string name, int ms) =>
+        Field<JsonArray>(Json(ms, name, "session", "list", "--json"), "session list", "sessions")
+            .Any(s => Field<string>(s, "session list", "name") == name && Field<bool>(s, "session list", "running"));
 
     /// <summary>The value at path in a herdr answer, or an InvalidOperationException naming the call and the missing field.</summary>
     static T Field<T>(JsonNode? node, string call, params string[] path)
@@ -262,9 +264,12 @@ public sealed class Herdr(string exe, int timeoutMs)
     }
 
     /// <summary>A herdr call that answers JSON; an error object, an exit code other than 0 or no JSON fails it.</summary>
-    JsonNode Json(string session, params string[] args)
+    JsonNode Json(string session, params string[] args) => Json(timeoutMs, session, args);
+
+    /// <summary>A herdr call that answers JSON within ms.</summary>
+    JsonNode Json(int ms, string session, params string[] args)
     {
-        var (o, e) = Call(session, args);
+        var (o, e) = Call(ms, session, args);
         JsonNode? json;
         try { json = JsonNode.Parse(o); }
         catch (JsonException) { json = null; }
@@ -273,9 +278,11 @@ public sealed class Herdr(string exe, int timeoutMs)
             : json;
     }
 
-    (string Out, string Err) Call(string session, params string[] args)
+    (string Out, string Err) Call(string session, params string[] args) => Call(timeoutMs, session, args);
+
+    (string Out, string Err) Call(int ms, string session, params string[] args)
     {
-        var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, timeoutMs);
+        var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, ms);
         return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {e}{o}".Trim());
     }
 

@@ -190,6 +190,11 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         };
     }
 
+    /// <summary>Whether a program of this name is in a folder on PATH.</summary>
+    static bool OnPath(string name) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(d => File.Exists(Path.Combine(d, name)) || File.Exists(Path.Combine(d, name + ".exe")));
+
     /// <summary>A git config value as raw UTF-8, whatever the console's code page.</summary>
     static string ConfigValue(string file, string key)
     {
@@ -207,6 +212,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     [InlineData("bash")]
     public void Passes_every_hard_argument_whole_through_each_shell_on_this_host(string shell)
     {
+        Assert.SkipUnless(OnPath("git"), "this host has no git on PATH");
         var dir = Temp();
         Directory.CreateDirectory(dir);
         var cfg = Path.Combine(dir, "probe.cfg");
@@ -257,9 +263,50 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.True(Wait.Until(() => herdr.Running("s"), 5000));
     }
 
+    [Theory]
+    [InlineData("session list", "{\"sessions\":[{\"running\":true}]}", "name")]
+    [InlineData("session stop", "{}", "stopped")]
+    public void Names_the_field_missing_from_a_session_list_or_stop_answer(string call, string answer, string field)
+    {
+        var herdr = Fake(Temp(), new() { [call] = [answer] });
+        var thrown = Assert.Throws<InvalidOperationException>(() => { if (call == "session list") herdr.Running("s"); else herdr.Close(new("s", "p")); });
+        Assert.Contains(call, thrown.Message);
+        Assert.Contains(field, thrown.Message);
+    }
+
     [Fact]
-    public void Names_the_url_of_a_failed_download() =>
-        Assert.Contains("http://127.0.0.1:9/herdr", Assert.Throws<InvalidOperationException>(() => Herdr.Download("http://127.0.0.1:9/herdr")).Message);
+    public void Hands_each_ask_only_the_time_left_so_a_hanging_ask_ends_near_the_deadline()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(Wait.Until(ms => { Thread.Sleep(ms); return false; }, 1000));
+        Assert.True(clock.ElapsedMilliseconds < 1000 + Wait.MinAskMs + 400, $"{clock.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public void Names_the_last_failure_when_a_wait_runs_out()
+    {
+        var asks = 0;
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            Wait.For(_ => ++asks == 1 ? throw new InvalidOperationException("server not up yet") : false, 300, "session s did not start"));
+        Assert.Contains("session s did not start", thrown.Message);
+        Assert.Contains("server not up yet", thrown.Message);
+    }
+
+    [Fact]
+    public void Names_the_url_of_a_failed_download()
+    {
+        // A port just freed has nobody listening on it.
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        var url = $"http://127.0.0.1:{port}/herdr";
+        Assert.Contains(url, Assert.Throws<InvalidOperationException>(() => Herdr.Download(url)).Message);
+    }
+
+    [Fact]
+    public void Names_a_malformed_release_url() =>
+        Assert.Contains("http://[bad/herdr", Assert.Throws<InvalidOperationException>(() => Herdr.Download("http://[bad/herdr")).Message);
 }
 
 /// <summary>The pinned Herdr, installed once into a temp folder for the tests that run it, and deleted after them.</summary>
