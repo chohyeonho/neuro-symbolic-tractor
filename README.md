@@ -10,7 +10,7 @@ nst runs on Windows. Linux and macOS are not supported yet.
 - Settings live in one place, `Directory.Build.props`. Every project and every nst action reads them from there.
   `SettingsTests` fails when a setting is written a second time in another file.
 - One test per behavior that no other test guards.
-- One purpose per pull request, into `develop-v2`. Run the tests before opening it.
+- One purpose per pull request, into `develop`. Run the tests before opening it.
 
 ## Herdr, the terminal layer
 
