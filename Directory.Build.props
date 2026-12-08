@@ -42,7 +42,8 @@
     <NstSetting Include="HerdrTimeoutMs" Value="15000" />
     <!-- The chat window, nst chat. The longest message, in UTF-16 code units, keeps the herdr call that carries it under the
          32767 characters of a Windows command line even when quoting doubles it. A failed send is looked for in the transcript
-         for ChatDeliveryMs before it is sent again, at most ChatSendTries sends in all; an answer is waited for ChatAnswerMs. -->
+         for ChatDeliveryMs before it is sent again, and after ChatSendTries failed sends the message is Unsent; an answer is waited
+         for ChatAnswerMs. -->
     <NstSetting Include="ChatMessageMax" Value="14000" />
     <NstSetting Include="ChatDeliveryMs" Value="12000" />
     <NstSetting Include="ChatAnswerMs" Value="600000" />
