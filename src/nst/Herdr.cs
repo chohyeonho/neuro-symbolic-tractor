@@ -19,8 +19,8 @@ public sealed class Herdr(string exe, int timeoutMs)
     static string HomeIn(string root) => Path.Combine(root, Version);
     static string ExeName => OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
 
-    /// <summary>The pinned release asset's SHA-256 and the exe's SHA-256 as installed, kept beside it, so that a damaged exe
-    /// or a changed pin is found and installed again.</summary>
+    /// <summary>The pinned release asset's SHA-256 and the SHA-256 of each file the asset placed, kept beside the exe, so that a
+    /// damaged or missing file, such as the ConPTY host Herdr runs panes through on Windows, or a changed pin is found and installed again.</summary>
     const string Stamp = "herdr.sha256";
 
     /// <summary>The release asset built for this machine, or null for an architecture Herdr builds nothing for; its pinned
@@ -109,7 +109,7 @@ public sealed class Herdr(string exe, int timeoutMs)
                 if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
             if (!File.Exists(Path.Combine(partial, ExeName))) return $"refused {asset}: it holds no {ExeName} at its root";
-            File.WriteAllText(Path.Combine(partial, Stamp), StampOf(pinned, Path.Combine(partial, ExeName)));
+            WriteStamp(partial, pinned);
             return Swap(partial, dir, asset);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -149,18 +149,33 @@ public sealed class Herdr(string exe, int timeoutMs)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>Whether dir holds the exe Place put there from the asset pinned now, byte for byte, and, outside Windows, executable by its owner.</summary>
+    /// <summary>Whether dir holds every file Place put there from the asset pinned now, byte for byte, and, outside Windows, an exe executable by its owner.</summary>
     public static bool Intact(string dir, string pinned) =>
         Matches(dir, pinned) && (OperatingSystem.IsWindows() || File.GetUnixFileMode(Path.Combine(dir, ExeName)).HasFlag(UnixFileMode.UserExecute));
 
-    /// <summary>Whether dir holds the exe Place put there from the asset pinned now, byte for byte.</summary>
+    /// <summary>Whether dir holds every file Place put there from the asset pinned now, byte for byte, the exe among them.</summary>
+    /// <remarks>Files added later, such as a server's log beside the exe, are not the asset's and do not count.</remarks>
     static bool Matches(string dir, string pinned)
     {
-        var (exe, stamp) = (Path.Combine(dir, ExeName), Path.Combine(dir, Stamp));
-        return File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp) == StampOf(pinned, exe);
+        var stamp = Path.Combine(dir, Stamp);
+        if (!File.Exists(stamp)) return false;
+        var lines = File.ReadAllText(stamp).Split('\n');
+        // The pin, then one "sha path" line per file, the last one ended by a line end too.
+        if (lines.Length < 3 || lines[0] != pinned || lines[^1] != "") return false;
+        var files = lines[1..^1].Select(l => l.Split(' ', 2)).ToList();
+        return files.All(f => f.Length == 2) && files.Any(f => f[1] == ExeName)
+            && files.All(f => File.Exists(Path.Combine(dir, f[1])) && Sha(File.ReadAllBytes(Path.Combine(dir, f[1]))) == f[0]);
     }
 
-    static string StampOf(string pinned, string exe) => $"{pinned}\n{Sha(File.ReadAllBytes(exe))}\n";
+    /// <summary>Stamps the files now under dir as the install of the asset pinned: the pin, then the SHA-256 and the path of each
+    /// file, its folders joined by '/', in ordinal order of path.</summary>
+    public static void WriteStamp(string dir, string pinned) =>
+        File.WriteAllText(Path.Combine(dir, Stamp), pinned + "\n" + string.Concat(
+            Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                .Select(f => Path.GetRelativePath(dir, f).Replace('\\', '/'))
+                .Where(f => f != Stamp)
+                .Order(StringComparer.Ordinal)
+                .Select(f => $"{Sha(File.ReadAllBytes(Path.Combine(dir, f)))} {f}\n")));
 
     static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 

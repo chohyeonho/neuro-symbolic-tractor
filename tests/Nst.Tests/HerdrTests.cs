@@ -27,11 +27,14 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
 
     string Temp() => Path.Combine(root, Guid.NewGuid().ToString("N"));
 
-    static byte[] Zip(string entry, string text)
+    static byte[] Zip(string entry, string text) => Zip((entry, text));
+
+    static byte[] Zip(params (string Entry, string Text)[] files)
     {
         using var zip = new MemoryStream();
         using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
-        using (var writer = new StreamWriter(archive.CreateEntry(entry).Open())) writer.Write(text);
+            foreach (var (entry, text) in files)
+                using (var writer = new StreamWriter(archive.CreateEntry(entry).Open())) writer.Write(text);
         return zip.ToArray();
     }
 
@@ -78,6 +81,33 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Equal("first", File.ReadAllText(Path.Combine(dir, exe)));
         Assert.Null(Herdr.Repair(dir, asset, Sha(second), () => second));
         Assert.Equal("second", File.ReadAllText(Path.Combine(dir, exe)));
+    }
+
+    [Fact]
+    public void Replaces_an_install_whose_conpty_files_were_deleted_or_damaged_beside_an_intact_exe()
+    {
+        // Herdr on Windows checks the ConPTY files it ships when it opens a pane, so a missing or changed one breaks every session.
+        var exe = OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
+        var bytes = Zip((exe, "exe"), ("conpty/conpty.dll", "dll"), ("conpty/x64/OpenConsole.exe", "host"));
+        var (dir, asset, pin) = (Temp(), "herdr-windows-x86_64.zip", Sha(bytes));
+        string Host() => Path.Combine(dir, "conpty", "x64", "OpenConsole.exe");
+        Assert.Null(Herdr.Repair(dir, asset, pin, () => bytes));
+
+        File.Delete(Host());
+        Assert.Null(Herdr.Repair(dir, asset, pin, () => bytes));
+        Assert.Equal("host", File.ReadAllText(Host()));
+
+        File.WriteAllText(Host(), "damaged");
+        Assert.Null(Herdr.Repair(dir, asset, pin, () => bytes));
+        Assert.Equal("host", File.ReadAllText(Host()));
+
+        File.WriteAllText(Path.Combine(dir, "conpty", "conpty.dll"), "damaged");
+        Assert.Null(Herdr.Repair(dir, asset, pin, () => bytes));
+        Assert.Equal("dll", File.ReadAllText(Path.Combine(dir, "conpty", "conpty.dll")));
+
+        // A file the asset did not place, such as a server's log beside the exe, leaves the install intact.
+        File.WriteAllText(Path.Combine(dir, "s.server.log"), "said");
+        Assert.Null(Herdr.Repair(dir, asset, pin, () => throw new InvalidOperationException("an intact install is downloaded again")));
     }
 
     [Fact]

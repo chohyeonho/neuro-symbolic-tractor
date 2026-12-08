@@ -453,7 +453,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         // A stand-in herdr that reports the folder's session as running, stamped as the pinned install so nst runs it.
         var herdrHome = Path.Combine(Home("HerdrHome"), Settings.Value("HerdrVersion"));
         var exe = HerdrTests.Fake(herdrHome, new() { ["session list"] = [$"{{\"sessions\":[{{\"name\":\"{name}\",\"running\":true}}]}}"] }).Exe;
-        File.WriteAllText(Path.Combine(herdrHome, "herdr.sha256"), $"{Settings.Find(asset)}\n{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe)))}\n");
+        Herdr.WriteStamp(herdrHome, Settings.Find(asset)!);
         var machine = Home("MachineFile");
         Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
         File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work) }.ToJsonString());
