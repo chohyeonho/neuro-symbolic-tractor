@@ -17,7 +17,7 @@ public static class Pin
     /// <summary>The bytes at url, for the caller to check with Refusal; a failed download names the url.</summary>
     public static byte[] Download(string url)
     {
-        using var http = new HttpClient();
+        using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs")) };
         try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
         { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
