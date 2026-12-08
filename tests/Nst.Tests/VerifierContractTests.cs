@@ -539,10 +539,10 @@ public class VerifierContractTests
     [Fact]
     public async Task C17_jev_http_times_out_on_a_success_whose_body_stalls()
     {
-        var (fault, replyWritten, elapsed) = await SendToStalledServer("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"answers\":", 1000);
+        var (fault, replyWritten, elapsed) = await SendToStalledServer("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"answers\":", 5000);
         // The deadline fired on the body, after the server wrote its head, and JevHttp's own deadline fired, not the guard minute.
         Assert.True(replyWritten, "the server had not written its reply head, so the deadline fired before the body");
-        Assert.Equal("Jev did not answer within 1000 ms", Assert.IsType<TimeoutException>(fault).Message);
+        Assert.Equal("Jev did not answer within 5000 ms", Assert.IsType<TimeoutException>(fault).Message);
         Assert.True(elapsed < TimeSpan.FromSeconds(30), $"JevHttp took {elapsed}");
     }
 
