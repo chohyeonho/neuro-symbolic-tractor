@@ -29,6 +29,16 @@ public class SettingsTests
             t => t.StartsWith("src/nst/Cap.cs restates NstMaxOutputLines", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void A_count_written_as_a_word_on_a_line_that_names_its_setting_is_a_second_copy()
+    {
+        var source = XDocument.Load(Path.Combine(Repo.Root, Source));
+        // The word is built from the setting, so this file holds no copy of it.
+        var limit = int.Parse(source.Descendants("NstSetting").Single(s => (string?)s.Attribute("Include") == "RetrievalLimit").Attribute("Value")!.Value);
+        Assert.Contains(Twice(source, [("README.md", $"Retrieval keeps at most {Numbers[limit]} pieces.")]),
+            t => t.StartsWith("README.md restates RetrievalLimit", StringComparison.Ordinal));
+    }
+
     /// <summary>Each place one of files sets a property of source or writes a value it holds a second time.</summary>
     static List<string> Twice(XDocument source, IEnumerable<(string File, string Text)> files)
     {
@@ -64,9 +74,13 @@ public class SettingsTests
     /// <summary>The words of a setting's name, such as Herdr and Timeout for HerdrTimeoutMs; Nst, which every name here may carry, is none.</summary>
     static IEnumerable<string> Words(string name) => Regex.Matches(name, "[A-Z][a-z]+|[a-z]+").Select(m => m.Value).Where(w => w.Length >= 3 && w != "Nst");
 
-    /// <summary>Whether line holds the values as a value of their own, in order, not as part of a longer word or number.</summary>
+    static readonly string[] Numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+    /// <summary>Whether line holds the values as a value of their own, in order, not as part of a longer word or number; a single
+    /// count from two to ten also as its English word.</summary>
     static bool Restates(string line, string[] values) =>
-        Regex.IsMatch(line, @"(?<![\w.])" + string.Join(@"\s*[;,]\s*", values.Select(Regex.Escape)) + @"(?![\w]|\.\d)");
+        Regex.IsMatch(line, @"(?<![\w.])" + string.Join(@"\s*[;,]\s*", values.Select(Regex.Escape)) + @"(?![\w]|\.\d)")
+        || values is [var one] && int.TryParse(one, out var n) && n >= 2 && n < Numbers.Length && Regex.IsMatch(line, $@"\b{Numbers[n]}\b", RegexOptions.IgnoreCase);
 
     [Theory]
     [InlineData("{ \"AgentProgram\": [\"a\", ", "cannot be read")]
