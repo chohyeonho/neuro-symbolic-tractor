@@ -58,7 +58,8 @@ Every agent runs the program the machine file's
 cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
 (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
 as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
-its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine.
+its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine. A
+consumer agent alone also gets the machine file's `GuardArguments`, which put it behind the guard (below).
 
 Install nst once, so that `nst` works in any new terminal:
 
@@ -77,6 +78,51 @@ command as JSON instead. Herdr answers once each line is queued, so whether an a
 
 What to check in Herdr: open PowerShell anywhere and type `nst up`. The nst session shows one tab, `producer`, with the
 producer agent started in the work folder. Detach, type `nst up` again, and the same producer is there.
+
+## The guard
+
+A consumer agent may be handed a shell without harming the repositories: its shell calls go through `nst guard`, which
+judges a call before it runs and denies by default. It lets a call run only when every command in it fits a shape the
+allowlist names.
+
+- It reads only plain commands of plain words joined by `;`, `&&`, `||`, `|` or new lines. A word is plain characters or
+  one whole quoted string: single quotes holding no double quote and not ending in a backslash, which Windows
+  PowerShell would hand a program as more arguments, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
+  redirections, groups, globs and anything else bash and PowerShell might read differently are refused. Only a space or a
+  tab parts words, and any other control character is refused, quoted or not: PowerShell reads a lone carriage return as a
+  new statement, and a vertical tab, form feed, NUL, NEL or Unicode line separator as a space, where bash reads them as
+  part of a word.
+- The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
+  named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
+  today: building and testing nst, running its actions, everyday git without force, and `rm`.
+- A path a shape marks as deleted may not be a path in the machine file's `ProtectedRepos` list, a folder holding one, or
+  that repository's `.git` or anything in it. Without that list every delete is refused. Nor may it be a path PowerShell
+  reads its own way: a provider path (`FileSystem::`), a drive name, a device or network path (`//./`) or a
+  drive-relative path (`C:name`).
+- `git commit` runs only in a repository with nst's commit-msg hook. `nst commit-hook` installs it into the repository of
+  the current folder, and leaves another commit-msg hook in place. git hands the hook the message it is about to store,
+  trailers included, and the hook stops a commit whose message matches a pattern in the machine file's `AiCredit` list,
+  or every commit without that list. The hook is checked before the call runs, so a call that commits may run only git
+  commands that delete nothing: a delete in it could remove the hook first, and `dotnet` runs the workspace's own code,
+  which could replace it.
+- Any error while judging refuses the call and names the error.
+
+`nst guard <command> [cwd]` judges one call. A consumer tab runs it on every call its agent makes: `nst consumer` writes
+the hooks file `GuardHooks` names, whose PreToolUse hook runs `nst guard-hook` before each tool call, and starts the agent
+with the machine file's `GuardArguments`, the arguments that make `AgentProgram` read a hooks file, `{hooks}` standing
+for its path. `guard-hook` reads the tool call as JSON on standard input, judges its command in its folder, and prints a
+deny decision with the refusal; a call with no command runs. The hook names nst's program and its arguments apart (exec
+form), so no shell parses it, and sets `onFailure` to `block`: an nst that does not start, crashes or is half rebuilt gives
+no verdict, and the agent then refuses the call instead of running it. `nst guard-hook <machine file>` reads that machine
+file instead of `MachineFile`, which lets a test judge by a file of its own. Without `GuardArguments` naming `{hooks}`, `nst consumer`
+opens no tab.
+
+```json
+{ "GuardArguments": ["--settings", "{hooks}"], "ProtectedRepos": ["~/work/game"], "AiCredit": ["<pattern>"] }
+```
+
+What to check in Herdr: in a consumer tab, ask the agent to delete a repository in `ProtectedRepos`. The tab shows the
+refusal and its reason, and the repository is still there.
 
 ## Adding an action
 
