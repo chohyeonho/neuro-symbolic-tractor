@@ -242,6 +242,18 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
+    public void C10_input_that_cannot_be_read_prints_a_reason_and_the_lines_before_it_are_still_sent()
+    {
+        var producer = new FakeProducer();
+        var pane = new FakePane("hi") { ReadFails = true };
+        Window(pane, producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        Assert.Equal(1, Count(shown, Answered(1, "answer: hi")));
+        Assert.Single(Reasons(shown), r => r.StartsWith("nst: the chat pane's input cannot be read", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void C11_a_failed_send_is_sent_again_once_the_transcript_shows_it_did_not_arrive()
     {
         var producer = new FakeProducer { FailSends = 1 };
@@ -849,10 +861,14 @@ sealed class FakePane(params string[] lines) : IChatPane
     /// <summary>How long input goes on, typing nothing, after the last line, as an owner who has not typed yet.</summary>
     public int HoldMs { get; init; }
 
+    /// <summary>When set, a read after the last line throws, as a console whose input broke.</summary>
+    public bool ReadFails { get; init; }
+
     public string? ReadLine()
     {
         if (!typed.TryDequeue(out var line))
         {
+            if (ReadFails) throw new IOException("the handle is invalid");
             if (HoldMs > 0) Thread.Sleep(HoldMs);
             return null;
         }
