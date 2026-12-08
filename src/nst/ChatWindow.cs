@@ -16,9 +16,10 @@ public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, in
 /// <summary>Where a journaled message got to; Printed, Unanswered and Unsent end it.</summary>
 public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent }
 
-/// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, and why it ended badly.</summary>
-/// <remarks>A Mark below zero means no send was tried yet.</remarks>
-public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null);
+/// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, why it
+/// ended badly, and the producer's session whose transcript that position is in.</summary>
+/// <remarks>A Mark below zero means no send was tried yet. A Session of null is a mark taken before the journal kept sessions.</remarks>
+public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null);
 
 /// <summary>One entry of the producer's transcript: who wrote it, its text, and whether it ends the producer's turn.</summary>
 public sealed record TranscriptEntry(long Position, string Role, string Text, bool EndsTurn);
@@ -41,6 +42,9 @@ public interface IProducerLink
 {
     /// <summary>Whether the producer agent runs and can take a message.</summary>
     bool Running();
+
+    /// <summary>The producer's session id as Running last found it, or null before it found one; End and After read that session's transcript.</summary>
+    string? Session { get; }
 
     /// <summary>Submits text as one message; an InvalidOperationException is a failed send, which may still have been queued.</summary>
     void Send(string text);
@@ -171,6 +175,7 @@ public sealed class ChatJournal(string file)
     {
         var node = new JsonObject { ["id"] = r.Id, ["text"] = r.Text, ["state"] = r.State.ToString(), ["mark"] = r.Mark };
         if (r.Reason is not null) node["reason"] = r.Reason;
+        if (r.Session is not null) node["session"] = r.Session;
         return node;
     }
 
@@ -182,7 +187,8 @@ public sealed class ChatJournal(string file)
         if (!Enum.TryParse<ChatState>(state, out var parsed) || !Enum.IsDefined(parsed) || parsed.ToString() != state)
             throw new InvalidOperationException($"a message has the unknown state {state}");
         var reason = (node as JsonObject)?["reason"] is not null ? Field<string>("reason") : null;
-        return new(Field<long>("id"), Field<string>("text"), parsed, Field<long>("mark"), reason);
+        var session = (node as JsonObject)?["session"] is not null ? Field<string>("session") : null;
+        return new(Field<long>("id"), Field<string>("text"), parsed, Field<long>("mark"), reason, session);
     }
 }
 
@@ -297,13 +303,19 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     /// <summary>Works message m until it ends or waits its limit; false when the window stops.</summary>
     bool Process(ChatRecord m)
     {
+        // A mark indexes one session's transcript, so a message resumed from another session is not looked for at it.
+        if (m.Mark >= 0 && m.Session is not null && producer.Running() && Moved(m))
+        {
+            if (m.State == ChatState.Delivered) { SessionChanged(m); return true; }
+            m = Put(m with { Mark = producer.End(), Session = producer.Session });
+        }
         var deliver = m.State is ChatState.Typed or ChatState.Sent;
         while (true)
         {
             if (deliver)
             {
                 if (Deliver(m) is not { } d) return false;
-                if (d.State == ChatState.Unsent) return true;
+                if (d.State is ChatState.Unsent or ChatState.Unanswered) return true;
                 m = d;
             }
             if (Answer(m) is not { } again) return true;
@@ -327,7 +339,13 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
                 return Put(m with { State = ChatState.Unsent, Reason = reason });
             }
             if (!WaitRunning(m)) return null;
-            m = Put(m with { Mark = producer.End() });
+            if (Moved(m))
+            {
+                if (m.State == ChatState.Delivered) return SessionChanged(m);
+            }
+            // The producer may have taken it while the window could not read its transcript.
+            else if (m.Mark >= 0 && Seen(m)) return Put(m with { State = ChatState.Delivered });
+            m = Put(m with { Mark = producer.End(), Session = producer.Session });
             try { producer.Send(m.Text); }
             catch (InvalidOperationException e) when (e is not SessionGone)
             {
@@ -360,6 +378,12 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
                 var reason = "the producer stopped after the message reached it and before it answered; it is not sent again";
                 Say(m.Id, reason);
                 Put(m with { State = ChatState.Unanswered, Reason = reason });
+                return null;
+            }
+            if (Moved(m))
+            {
+                if (m.State != ChatState.Delivered) return m;
+                SessionChanged(m);
                 return null;
             }
             if (Now >= until)
@@ -415,6 +439,17 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     }
 
     bool Seen(ChatRecord m) => Look(m).Seen;
+
+    /// <summary>Whether m's mark is in the transcript of another session than the one the producer was last found running.</summary>
+    bool Moved(ChatRecord m) => m.Mark >= 0 && m.Session is not null && producer.Session is { } now && now != m.Session;
+
+    /// <summary>Ends m, which reached a producer session that is no longer the running one, as Unanswered with its reason.</summary>
+    ChatRecord SessionChanged(ChatRecord m)
+    {
+        const string reason = "the producer's session changed after the message reached it; it is not sent again";
+        Say(m.Id, reason);
+        return Put(m with { State = ChatState.Unanswered, Reason = reason });
+    }
 
     /// <summary>Whether the transcript holds m after its mark, and its whole answer once the producer's turn ended.</summary>
     (bool Seen, string? Answer) Look(ChatRecord m)
