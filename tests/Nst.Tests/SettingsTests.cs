@@ -8,6 +8,7 @@ namespace Nst.Tests;
 public class SettingsTests
 {
     const string Source = "Directory.Build.props";
+    static readonly Regex ListNumber = new(@"^\s*\d+[.)]\s");
     static readonly string[] Numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
     /// <summary>Paths of the files git tracks or would add, relative to the root.</summary>
@@ -36,7 +37,8 @@ public class SettingsTests
                 // copy. A list of short values counts only whole.
                 var named = new Regex(string.Join('|', Words(name).Select(Regex.Escape)), RegexOptions.IgnoreCase);
                 var small = values.Where(v => v.Length < 4).ToArray();
-                foreach (var line in text.Split('\n').Where(l => named.IsMatch(l)))
+                // The number that starts a Markdown numbered list item is the item's place, not a value.
+                foreach (var line in text.Split('\n').Where(l => named.IsMatch(l)).Select(l => ListNumber.Replace(l, "")))
                 {
                     twice.AddRange(values.Where(v => v.Length >= 4 && Restates(line, [v])).Select(v => $"{file} restates {name} {v}: {line.Trim()}"));
                     if (small.Length > 0 && Restates(line, small)) twice.Add($"{file} restates {name}: {line.Trim()}");
