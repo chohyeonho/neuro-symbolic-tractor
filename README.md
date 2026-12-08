@@ -170,9 +170,10 @@ A strategy is three weights, one per score, in that order. Each strategy adds th
 at most `RetrievalLimit` pieces that score above zero. A problem is solved when every piece it needs is among them.
 
 Knowledge is written in Markdown, in `knowledge/knowledge.md`: under `# Knowledge`, one `## name` heading per piece with its
-`Keywords:` and `Related:` lines and its text; under `# Problems`, one `- problem -> name, name` line per problem with the
-pieces that solve it. Baking refuses a relation or problem that names a piece nobody wrote. A run reads only the baked JSON,
-and `BakedTests` fails when the two files drift apart, so change the Markdown and bake again.
+`Keywords:` and `Related:` lines and its text; under `# Problems` and `# Held-out problems`, one `- problem -> name, name`
+line per problem with the pieces that solve it. Baking refuses a relation or problem that names a piece nobody wrote, and a
+problem written both as known and as held out. A run reads only the baked JSON, and `BakedTests` fails when the two files
+drift apart, so change the Markdown and bake again.
 
 ```sh
 dotnet run --project src/nst -c Release -- model-install
@@ -248,6 +249,36 @@ probabilities or why there are none, and the failed gates. No Jev reply body eve
 - Jev's key comes from `JEV_API_KEY`, else from `~/.config/typesafe/api_key`. Its address, model, deadline and floor are
   settings in `Directory.Build.props`.
 
+## The self-improvement loop
+
+`improve` runs one turn of self-improvement on the baked knowledge. `contracts/producer-loop.md` states each clause, and
+`ProducerLoopContractTests` tests them.
+
+```sh
+dotnet run --project src/nst -c Release -- improve knowledge/baked.json
+```
+
+1. The Consumer counts the known problems, those under `# Problems`, that the stored strategy solves. When it solves all of
+   them, nst prints the strategy and its count and stops.
+2. The Producer scores the stored strategy and every weight split on the grid `ProducerGridStep` sets in one GPU pass, and
+   proposes the splits that solve more known problems: the most solved first, and among equals the nearest to the stored
+   strategy. It sees the known problems only, and proposes weights and nothing else.
+3. The Verifier above judges the Producer's first candidates, at most `CandidatesVerified` of them, on the known problems
+   and on the held-out ones under `# Held-out problems`, which the Producer never sees. A candidate that solves more known
+   problems but loses a held-out one the stored strategy solves is refused. Judging stops at the first approval.
+4. The store records each verdict before the next candidate is judged. An approved candidate becomes the strategy every
+   later run starts from, `retrieve` included.
+
+| Case | Prints | Exit code |
+| --- | --- | --- |
+| the stored strategy solves every known problem | the strategy and how many it solves | 0 |
+| a candidate is approved | each judged candidate, approved or refused, with its evidence | 0 |
+| no candidate is approved, or a fault stops the loop | why, then that the strategy stays | 1 |
+
+A fault, such as a failed CUDA call, a store that cannot be written, or a problem that is both known and held out, stops
+the loop and leaves the stored strategy as it was. The loop keeps no state of its own, so once the fault is gone the next
+run simply runs again. Deleting the store folder sends the next run back to `InitialStrategy`, and the record of verdicts
+goes with it.
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
