@@ -715,6 +715,51 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.True(first >= 0 && second >= 0 && first < second, $"the pane shows:\n{shown}");
     }
 
+    [Fact]
+    public void C17_a_late_answer_written_between_its_check_and_the_next_answers_read_still_prints_first()
+    {
+        var producer = new FakeProducer { Silent = true };
+        var calls = -1;
+        producer.AfterSend = text => { if (text == "two") calls = 0; };
+        // Both replies land after Late() read message 1 and before Answer reads message 2.
+        producer.OnCall = () =>
+        {
+            if (calls < 0 || ++calls != 2) return;
+            producer.Reply("answer: one", owner: 0);
+            producer.Reply("answer: two", owner: 1);
+        };
+        var pane = new FakePane("one", "two") { HoldMs = 500 };
+        Window(pane, producer, Limits with { AnswerMs = 100 }).Run();
+        var shown = pane.Shown.ToString();
+        var first = shown.IndexOf(Answered(1, "answer: one"), StringComparison.Ordinal);
+        var second = shown.IndexOf(Answered(2, "answer: two"), StringComparison.Ordinal);
+        Assert.True(first >= 0 && second >= 0 && first < second, $"the pane shows:\n{shown}");
+    }
+
+    [Fact]
+    public void C17_late_answers_that_land_together_while_the_window_idles_print_in_message_order()
+    {
+        var producer = new FakeProducer { Silent = true };
+        var calls = -1;
+        // Both replies land between two reads of one idle pass over the messages that waited their limit.
+        producer.OnCall = () =>
+        {
+            if (calls < 0 || ++calls != 2) return;
+            producer.Reply("answer: one", owner: 0);
+            producer.Reply("answer: two", owner: 1);
+        };
+        var pane = new FakePane("one", "two")
+        {
+            HoldMs = 1000,
+            AfterWrite = text => { if (text.StartsWith("nst: message 2: no answer", StringComparison.Ordinal)) calls = 0; },
+        };
+        Window(pane, producer, Limits with { AnswerMs = 100 }).Run();
+        var shown = pane.Shown.ToString();
+        var first = shown.IndexOf(Answered(1, "answer: one"), StringComparison.Ordinal);
+        var second = shown.IndexOf(Answered(2, "answer: two"), StringComparison.Ordinal);
+        Assert.True(first >= 0 && second >= 0 && first < second, $"the pane shows:\n{shown}");
+    }
+
     [Theory]
     [InlineData("long")]
     [InlineData("control")]
@@ -933,7 +978,7 @@ sealed class FakeProducer : IProducerLink
     }
 
     /// <summary>Puts an answer that ends the producer's turn in the transcript.</summary>
-    public void Reply(string answer) => transcript.Add(new(transcript.Count, "assistant", answer, true));
+    public void Reply(string answer, long? owner = null) => transcript.Add(new(transcript.Count, "assistant", answer, true, owner));
 
     public long End()
     {

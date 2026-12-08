@@ -404,11 +404,12 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
             Late();
             var (seen, answer) = Look(m);
             if (seen && m.State != ChatState.Delivered) m = Put(m with { State = ChatState.Delivered });
-            if (answer is not null) { Print(m, answer); return null; }
+            // Earlier answers are read again after this one was read, so one written before it prints before it.
+            if (answer is not null) { Late(); Print(m, answer); return null; }
             if (!producer.Running())
             {
                 (seen, answer) = Look(m);
-                if (answer is not null) { Print(m, answer); return null; }
+                if (answer is not null) { Late(); Print(m, answer); return null; }
                 // Before the transcript holds it, the producer never took it; after, it did and must not get it twice.
                 if (!seen) return m;
                 var reason = "the producer stopped after the message reached it and before it answered; it is not sent again";
@@ -462,23 +463,25 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         }
     }
 
-    /// <summary>Prints the answers that came for messages that waited their limit, in id order, each journaled as Delivered
-    /// before it prints, and ends the ones whose producer session changed.</summary>
+    /// <summary>Ends the watched messages whose producer session changed, then prints the answers that came for the rest,
+    /// read from the latest message down and printed in id order, each journaled as Delivered before it prints.</summary>
     void Late()
     {
-        foreach (var watched in late.OrderBy(r => r.Id).ToList())
+        foreach (var m in late.OrderBy(r => r.Id).ToList())
+        {
+            // A mark indexes one session's transcript, so it is never read against another session's.
+            if (!Moved(m)) continue;
+            late.Remove(m);
+            if (m.State == ChatState.Delivered) SessionChanged(m);
+            else if (m.State == ChatState.Sent)
+                Unknown(m, "the producer's session changed before its transcript showed the message, so whether the producer took it is unknown; it is not sent again");
+        }
+        // Later messages are read first, so an earlier answer written before a later one is seen whenever the later one is.
+        var looks = late.OrderByDescending(r => r.Id).Select(r => (Watched: r, Look: Look(r))).ToList();
+        looks.Reverse();
+        foreach (var (watched, (seen, answer)) in looks)
         {
             var m = watched;
-            // A mark indexes one session's transcript, so it is never read against another session's.
-            if (Moved(m))
-            {
-                late.Remove(m);
-                if (m.State == ChatState.Delivered) SessionChanged(m);
-                else if (m.State == ChatState.Sent)
-                    Unknown(m, "the producer's session changed before its transcript showed the message, so whether the producer took it is unknown; it is not sent again");
-                continue;
-            }
-            var (seen, answer) = Look(m);
             // Once the transcript shows it, an Unknown message is no longer unknown, so its reason goes; a print cut off by a
             // closing pane is then resumed at the next start.
             if (seen && m.State != ChatState.Delivered)
