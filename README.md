@@ -86,7 +86,8 @@ judges a call before it runs and denies by default. It lets a call run only when
 allowlist names.
 
 - It reads only plain commands of plain words joined by `;`, `&&`, `||`, `|` or new lines. A word is plain characters or
-  one whole quoted string: single quotes, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
+  one whole quoted string: single quotes holding no double quote and not ending in a backslash, which Windows
+  PowerShell would hand a program as more arguments, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
   redirections, groups, globs and anything else bash and PowerShell might read differently are refused.
 - The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
   named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
