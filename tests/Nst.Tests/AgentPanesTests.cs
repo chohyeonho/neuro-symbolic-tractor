@@ -196,6 +196,33 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.False(Directory.Exists(Path.Combine(dir, "moved")));
     }
 
+    [Theory]
+    [InlineData("cmd")]
+    [InlineData("bash")]
+    [InlineData("sh")]
+    [InlineData("fish")]
+    [InlineData("zsh")]
+    public void Starts_nothing_when_the_shell_cannot_move_to_the_folder(string shell)
+    {
+        Assert.SkipUnless(OnPath("git"), "this host has no git on PATH");
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(dir, "there")).FullName;
+        // The second line moves to a folder that exists, so a script the shell could not run at all fails the check on it.
+        string[] lines =
+        [
+            AgentPanes.Line(shell, ["git", "init", "-q", "moved"], Path.Combine(dir, "missing")),
+            AgentPanes.Line(shell, ["git", "init", "-q", "moved"], folder),
+        ];
+        var script = Path.Combine(dir, shell switch { "cmd" => "probe.cmd", "fish" => "probe.fish", _ => "probe.sh" });
+        File.WriteAllText(script, string.Join(shell == "cmd" ? "\r\n" : "\n", lines) + "\n", new System.Text.UTF8Encoding(false));
+        Assert.SkipWhen(Runner(shell, script) is null, $"this host has no {shell}");
+        var run = Runner(shell, script)!;
+        var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
+        Assert.True(code == 0, o + e);
+        Assert.True(Directory.Exists(Path.Combine(folder, "moved")), $"git init did not run in {folder}: {o}{e}");
+        Assert.False(Directory.Exists(Path.Combine(dir, "moved")), "git init ran although the shell could not move to the folder");
+    }
+
     [Fact]
     public void Opens_only_a_producer_tab_running_the_program_with_every_argument_whole()
     {
