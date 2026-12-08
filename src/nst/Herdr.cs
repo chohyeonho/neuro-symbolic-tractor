@@ -164,9 +164,11 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <remarks>A running session of that name is refused, so this call never starts a second server for it nor closes it.</remarks>
     public Session Open(string cwd, string name)
     {
-        var listed = Listed(name);
-        if (listed is true) throw new InvalidOperationException($"herdr session {name} is already running; nst opens no second server for it");
-        if (listed is false) Json(name, "session", "delete", name, "--json");
+        switch (Listed(name))
+        {
+            case true: throw new InvalidOperationException($"herdr session {name} is already running; nst opens no second server for it");
+            case false: Json(name, "session", "delete", name, "--json"); break;
+        }
         using var server = Start(Server(name));
         try
         {
