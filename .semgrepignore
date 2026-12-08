@@ -1,0 +1,2 @@
+# Present, so Semgrep drops its default list, which skips tests/; only what git already ignores is skipped.
+:include .gitignore

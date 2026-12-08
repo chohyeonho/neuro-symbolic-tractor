@@ -1,0 +1,97 @@
+# Static checks that run before a Codex review: CodeQL and Semgrep on GitHub-hosted runners, with no secrets.
+name: pre-codex
+
+# Every push, main included, is scanned whole; a pull request from this repository adds no second run, since its head's push run already reports on that commit.
+on:
+  push:
+  pull_request:
+
+# Only a newer run of the same event on the same ref in the same repository cancels an older one.
+concurrency:
+  group: pre-codex-${{ github.repository }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    # A same-repository pull request would rescan only its diff, so the full push scan is the gate; a fork's pull request has no push run here and is scanned.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # On a pull request the action would keep only results on changed lines; a fork's pull request is gated by this run alone, so it gets the whole tree.
+    env:
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: false
+    # The repository is public, so the results also go to its Security tab.
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # C# is read from source without a build, but CodeQL still restores packages with the SDK global.json pins; a runner without it resolves fewer dependencies.
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          # A pinned CLI, so the run never falls back from the feature flags to whatever the action ships.
+          tools: https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6/codeql-bundle-linux64.tar.gz
+          languages: csharp
+          build-mode: none
+          # AlertSuppression marks results under a codeql[rule-id] comment as suppressed in the SARIF, so a reviewed false positive stays visible in the source.
+          queries: security-and-quality
+          packs: codeql/csharp-queries:AlertSuppression.ql
+          config: |
+            paths-ignore:
+              - '**/bin'
+              - '**/obj'
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: pre-codex
+          output: codeql-results
+
+      # The upload does not fail the run on a result, so this job judges the SARIF itself.
+      - name: Fail on any result at warning level or above
+        shell: bash
+        run: |
+          # A result suppressed in the source with a codeql[rule] comment is skipped; a result without its own level takes its rule's default level, and SARIF's default is warning.
+          jq -r '
+            .runs[] as $run
+            | ([$run.tool.driver.rules[]?, ($run.tool.extensions[]?.rules[]?)] | map({(.id): (.defaultConfiguration.level // "warning")}) | add // {}) as $levels
+            | $run.results[]
+            | select((.suppressions // []) | length == 0)
+            | (.level // $levels[.ruleId] // "warning") as $level
+            | select($level == "warning" or $level == "error")
+            | (.locations[0].physicalLocation) as $where
+            | "\($level) \(.ruleId) \($where.artifactLocation.uri):\($where.region.startLine // 0) \(.message.text | split("\n")[0])"
+          ' codeql-results/*.sarif > codeql-findings.txt
+          cat codeql-findings.txt
+          count=$(wc -l < codeql-findings.txt)
+          echo "CodeQL results at warning or above: $count"
+          test "$count" -eq 0
+
+  # Guards against the C# mistakes Semgrep's rules know (unsafe path joins, weak crypto, injection) and against a suppression that gives no reason.
+  semgrep:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      # semgrep 1.187.0, pinned by digest; the p/csharp rules below still come from the registry at run time.
+      image: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Fail on a suppression without a rule and a reason
+        # The rules are in the script, which tests/Nst.Tests runs on sample files; each Semgrep skip on a line is checked, not just one.
+        run: |
+          git config --global --add safe.directory "$PWD"
+          sh .github/scripts/check-suppressions.sh
+
+      - name: Scan with Semgrep's C# rules
+        # Scans every tracked file but those .semgrepignore lists, tests included; any finding fails the job.
+        run: semgrep scan --config p/csharp --metrics=off --error

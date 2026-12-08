@@ -111,3 +111,10 @@ The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` re
 dotnet build nst.slnx -c Release
 dotnet test --project tests/Nst.Tests -c Release
 ```
+
+Before a Codex review, `pre-codex` (`.github/workflows/pre-codex.yml`) scans the whole tree on every push, main included,
+and on a pull request from a fork: CodeQL with the security-and-quality queries, and Semgrep's C# rules over every tracked
+file, tests included. A pull request from this repository is judged by its head's push run. Any CodeQL result at warning
+level or above, and any Semgrep finding, fails it. A result reviewed as wrong for this code is suppressed at its line with
+`// codeql[rule-id] <reason>` or `// nosemgrep: rule-id -- <reason>`; a suppression in a C# file without a rule and a reason fails the
+run. The actions and the Semgrep engine are pinned; the C# rules come from the Semgrep registry as it stands at each run.
