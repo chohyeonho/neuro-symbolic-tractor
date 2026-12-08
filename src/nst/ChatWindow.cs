@@ -447,8 +447,9 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         foreach (var m in late.ToList())
         {
             var (seen, answer) = Look(m);
-            if (answer is not null) { late.Remove(m); Print(m, answer); }
-            else if (seen && m.State != ChatState.Delivered) late[late.IndexOf(m)] = Put(m with { State = ChatState.Delivered });
+            // Once the transcript shows it, an Unknown message is no longer unknown, so its reason goes.
+            if (answer is not null) { late.Remove(m); Print(m with { Reason = null }, answer); }
+            else if (seen && m.State != ChatState.Delivered) late[late.IndexOf(m)] = Put(m with { State = ChatState.Delivered, Reason = null });
         }
     }
 
