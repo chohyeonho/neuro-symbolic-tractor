@@ -155,7 +155,7 @@ public sealed class ChatLinkTests : IDisposable
     }
 
     [Fact]
-    public void A_transcript_reads_no_half_written_line_and_reads_a_replaced_file_from_its_start()
+    public void A_transcript_reads_no_half_written_line_and_reads_a_file_that_shrank_from_its_start()
     {
         var file = Path.Combine(root, "t.jsonl");
         var transcript = new Transcript(file);
