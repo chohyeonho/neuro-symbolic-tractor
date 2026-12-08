@@ -94,8 +94,8 @@ public sealed class ChatInput(int messageMax)
     }
 }
 
-/// <summary>The real chat pane: the console's streams, read and written as UTF-8 without a byte order mark.</summary>
-public sealed class ChatConsole(Stream input, Stream output) : IChatPane
+/// <summary>The real chat pane: the console's streams, read and written as UTF-8 without a byte order mark; it owns them and disposes them.</summary>
+public sealed class ChatConsole(Stream input, Stream output) : IChatPane, IDisposable
 {
     static readonly UTF8Encoding Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -125,6 +125,13 @@ public sealed class ChatConsole(Stream input, Stream output) : IChatPane
     {
         output.Write(Utf8.GetBytes(text));
         output.Flush();
+    }
+
+    public void Dispose()
+    {
+        input.Dispose();
+        output.Dispose();
+        line.Dispose();
     }
 }
 
@@ -555,7 +562,8 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         try
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            new ChatWindow(ChatConsole.Standard(), link, journal, limits).Run();
+            using var console = ChatConsole.Standard();
+            new ChatWindow(console, link, journal, limits).Run();
             return 0;
         }
         finally

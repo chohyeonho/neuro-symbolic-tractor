@@ -62,7 +62,7 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
             var producer = new HerdrProducer(pinned, name, new AgentFiles(sessions, transcripts));
             Assert.True(Wait.Until(producer.Running, Ms, 200), "the stand-in producer never ran");
             var chat = ChatPane(pinned, name);
-            var window = ChatProcess(pinned, name, chat);
+            using var window = ChatProcess(pinned, name, chat);
             pinned.Run(new(name, chat), chat, said);
             Assert.True(Wait.Until(() => Got().Length > 0, Ms, 50), "the prompt never reached the stand-in producer; the chat tab shows: "
                 + pinned.Read(new(name, chat), chat) + "; the producer tab shows: " + pinned.Read(new(name, ""), pinned.Agents(name)[0].Pane));
@@ -76,7 +76,7 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
             pinned.CloseTab(new(name, ""), pinned.Tabs(name).Single(t => t.Label == AgentPanes.ChatTab).Tab);
             AgentPanesTests.RunNst(home, root, "up");
             chat = ChatPane(pinned, name);
-            ChatProcess(pinned, name, chat);
+            ChatProcess(pinned, name, chat).Dispose();
             string Shown() => pinned.Read(new(name, chat), chat);
             if (lands)
             {
