@@ -38,9 +38,17 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
             // The new exe is moved into bin first, so a failed move leaves the old nst working.
             var fresh = $"{exe}.new-{Guid.NewGuid():N}";
             File.Move(Path.Combine(built, ExeName), fresh);
-            var aside = File.Exists(exe) ? $"{exe}.old-{Guid.NewGuid():N}" : null;
-            if (aside is not null) File.Move(exe, aside);
-            try { File.Move(fresh, exe); }
+            string? aside = null;
+            try
+            {
+                if (File.Exists(exe))
+                {
+                    var old = $"{exe}.old-{Guid.NewGuid():N}";
+                    File.Move(exe, old);
+                    aside = old;
+                }
+                File.Move(fresh, exe);
+            }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException)
             {
                 if (aside is not null) File.Move(aside, exe);

@@ -40,6 +40,19 @@ public sealed class NstInstallTests : IDisposable
     }
 
     [Fact]
+    public void Leaves_only_the_old_nst_when_it_cannot_be_moved_aside()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows refuses to rename a file another process holds open");
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var exe = Path.Combine(bin, "nst.exe");
+        File.WriteAllText(exe, "old");
+        using var output = new StringWriter();
+        using (new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal(1, new NstInstall(bin, () => bin, _ => { }).Into(output, Settings.Value("NstProject")));
+        Assert.Equal("old", File.ReadAllText(Assert.Single(Directory.GetFiles(bin))));
+    }
+
+    [Fact]
     public void Finds_the_folder_on_the_path_when_the_entry_holds_a_variable()
     {
         Environment.SetEnvironmentVariable("NST_TEST_ROOT", root);
