@@ -284,6 +284,15 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Contains("session list", Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["session list"] = ["[]"] }).Running("s")).Message);
     }
 
+    [Theory]
+    [InlineData("{\"sessions\":[],\"sessions\":[]}")]
+    [InlineData("{\"sessions\":[{\"name\":\"s\",\"name\":\"t\",\"running\":true}]}")]
+    public void Names_the_herdr_call_whose_answer_repeats_a_key(string answer)
+    {
+        var thrown = Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["session list"] = [answer] }).Running("s"));
+        Assert.Contains("session list", thrown.Message);
+    }
+
     [Fact]
     public void Names_the_exit_code_and_what_the_server_said_as_soon_as_a_new_session_server_exits()
     {

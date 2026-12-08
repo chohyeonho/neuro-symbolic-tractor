@@ -29,7 +29,7 @@ public static class Settings
     {
         if (!File.Exists(file)) return new Dictionary<string, IReadOnlyList<string>>();
         JsonNode? root;
-        try { root = JsonNode.Parse(File.ReadAllText(file)); }
+        try { root = StrictJson.Parse(File.ReadAllText(file)); }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException($"machine file {file} cannot be read: {e.Message}", e);
