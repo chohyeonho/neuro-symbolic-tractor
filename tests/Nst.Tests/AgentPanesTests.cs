@@ -139,33 +139,13 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         // nst reads the machine file and Herdr under the user's home, which USERPROFILE names on Windows and HOME elsewhere,
         // so a home of the test's own keeps the real one untouched.
         var (home, work) = (Directory.CreateDirectory(Temp()).FullName, Directory.CreateDirectory(Temp()).FullName);
-        string Home(string setting) => Path.Combine(home, Settings.Value(setting).TrimStart('~', '/', '\\'));
         var name = AgentPanes.SessionName(work);
-        // The pinned install, its stamp beside it, copied under that home, so nst runs it.
-        var herdrHome = Directory.CreateDirectory(Path.Combine(Home("HerdrHome"), Settings.Value("HerdrVersion"))).FullName;
-        var source = Path.GetDirectoryName(pinned.Exe)!;
-        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
-        {
-            var to = Path.Combine(herdrHome, Path.GetRelativePath(source, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            File.Copy(file, to);
-        }
-        var exe = Path.Combine(herdrHome, Path.GetFileName(pinned.Exe));
-        var machine = Home("MachineFile");
+        var exe = PinIn(pinned, home);
+        var machine = InHome(home, "MachineFile");
         Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
         File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work), ["GuardArguments"] = new System.Text.Json.Nodes.JsonArray("--settings", "{hooks}") }.ToJsonString());
 
-        System.Text.Json.Nodes.JsonNode Nst(params string[] args)
-        {
-            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), args)
-                { WorkingDirectory = root, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.Environment["HOME"] = start.Environment["USERPROFILE"] = home;
-            using var nst = System.Diagnostics.Process.Start(start)!;
-            var (o, e) = (nst.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken), nst.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
-            Assert.True(nst.WaitForExit(60000), $"nst {string.Join(' ', args)} did not exit");
-            Assert.True(nst.ExitCode == 0, o.Result + e.Result);
-            return System.Text.Json.Nodes.JsonNode.Parse(o.Result)!;
-        }
+        System.Text.Json.Nodes.JsonNode Nst(params string[] args) => RunNst(home, root, args);
         IEnumerable<string?> Attach(System.Text.Json.Nodes.JsonNode reply) => Assert.IsType<System.Text.Json.Nodes.JsonArray>(reply["attach"]).Select(a => (string?)a);
         try
         {
@@ -188,6 +168,36 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
             Assert.Equal([AgentPanes.ProducerTab, AgentPanes.ChatTab, "worker"], pinned.Tabs(name).Select(t => t.Label));
         }
         finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
+    }
+
+    /// <summary>Where a setting's path under the user's home lands under home instead.</summary>
+    internal static string InHome(string home, string setting) => Path.Combine(home, Settings.Value(setting).TrimStart('~', '/', '\\'));
+
+    /// <summary>Copies the pinned install, its stamp beside it, under home, so nst run with that home runs it; returns its exe.</summary>
+    internal static string PinIn(Herdr pinned, string home)
+    {
+        var herdrHome = Directory.CreateDirectory(Path.Combine(InHome(home, "HerdrHome"), Settings.Value("HerdrVersion"))).FullName;
+        var source = Path.GetDirectoryName(pinned.Exe)!;
+        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var to = Path.Combine(herdrHome, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to);
+        }
+        return Path.Combine(herdrHome, Path.GetFileName(pinned.Exe));
+    }
+
+    /// <summary>Runs the built nst with args, in cwd, under home, without a terminal, and returns the JSON it printed.</summary>
+    internal static System.Text.Json.Nodes.JsonNode RunNst(string home, string cwd, params string[] args)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), args)
+            { WorkingDirectory = cwd, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.Environment["HOME"] = start.Environment["USERPROFILE"] = home;
+        using var nst = System.Diagnostics.Process.Start(start)!;
+        var (o, e) = (nst.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken), nst.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
+        Assert.True(nst.WaitForExit(60000), $"nst {string.Join(' ', args)} did not exit");
+        Assert.True(nst.ExitCode == 0, o.Result + e.Result);
+        return System.Text.Json.Nodes.JsonNode.Parse(o.Result)!;
     }
 
     [Fact]
