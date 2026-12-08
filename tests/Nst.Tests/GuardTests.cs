@@ -149,12 +149,20 @@ public sealed class GuardTests : IDisposable
     public void The_hook_judges_a_call_in_the_folder_the_payload_names() =>
         Assert.NotNull(Guard().HookReason(new JsonObject { ["cwd"] = Path.GetDirectoryName(Repo), ["tool_input"] = new JsonObject { ["command"] = "rm -rf repo" } }.ToJsonString()));
 
+    /// <summary>The agent starts the hook with no shell to parse it, and a hook that does not start or fails refuses the call.</summary>
+    /// <remarks>A missing, moved or half-rebuilt nst gives no verdict; without onFailure block the agent would run the call unjudged.</remarks>
     [Fact]
-    public void The_hooks_file_runs_the_hook_before_every_tool_call()
+    public void The_hooks_file_runs_nst_in_exec_form_before_every_tool_call_and_blocks_it_when_nst_fails()
     {
-        var entry = JsonNode.Parse(Nst.Guard.Hooks("\"nst\""))!["hooks"]!["PreToolUse"]![0]!;
+        var entry = JsonNode.Parse(Nst.Guard.Hooks("C:/nst bin/nst.exe"))!["hooks"]!["PreToolUse"]![0]!;
         Assert.Equal("*", (string)entry["matcher"]!);
-        Assert.Equal("\"nst\" guard-hook", (string)entry["hooks"]![0]!["command"]!);
+        var hook = entry["hooks"]![0]!;
+        Assert.Equal("C:/nst bin/nst.exe", (string)hook["command"]!);
+        Assert.Equal(["guard-hook"], hook["args"]!.AsArray().Select(a => (string)a!));
+        Assert.Equal("block", (string)hook["onFailure"]!);
+        var dotnet = JsonNode.Parse(Nst.Guard.Hooks("C:/dotnet/dotnet.exe", "C:/nst/nst.dll"))!["hooks"]!["PreToolUse"]![0]!["hooks"]![0]!;
+        Assert.Equal("C:/dotnet/dotnet.exe", (string)dotnet["command"]!);
+        Assert.Equal(["C:/nst/nst.dll", "guard-hook"], dotnet["args"]!.AsArray().Select(a => (string)a!));
     }
 
     [Fact]
