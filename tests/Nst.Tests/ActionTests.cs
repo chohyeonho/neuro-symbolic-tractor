@@ -26,6 +26,15 @@ static class SampleActions
         return 0;
     }
 
+    [NstAction("cross", "print a CR to the writer and an LF to Console.Error some times")]
+    public static int Cross(TextWriter output, int times)
+    {
+        for (var i = 0; i < times; i++) { output.Write('\r'); ErrorLf(); }
+        return 0;
+    }
+
+    static void ErrorLf() => Console.Error.Write('\n');
+
     [NstAction("spill", "print lines, then fail with a reason some lines long")]
     public static int Spill(TextWriter output, int lines, string reason = "spilled", int reasonLines = 1)
     {
@@ -64,6 +73,14 @@ public class ActionTests
         var lines = 0;
         while (reader.ReadLine() is not null) lines++;
         Assert.Equal(cap - Actions.ReasonLines, lines);
+    }
+
+    [Fact]
+    public void Counts_a_cr_on_one_stream_and_an_lf_on_the_other_as_two_line_ends()
+    {
+        var cap = Cap("NstMaxOutputLines");
+        // Each CR to the writer and LF to Console.Error ends a line on each stream, so half the cap is spent on the writer's CRs.
+        Assert.InRange(Run("cross", cap.ToString())["0:".Length..].Count(c => c == '\r'), cap / 2 - 1, cap / 2 + 1);
     }
 
     [Fact]
@@ -127,6 +144,7 @@ public class ActionTests
     public void Lists_every_action_as_json_from_the_model_that_runs_it() =>
         Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]},"
             + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
+            + "{\"name\":\"cross\",\"help\":\"print a CR to the writer and an LF to Console.Error some times\",\"parameters\":[{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
             + "{\"name\":\"spill\",\"help\":\"print lines, then fail with a reason some lines long\",\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false},{\"name\":\"reason\",\"type\":\"string\",\"optional\":true},{\"name\":\"reasonLines\",\"type\":\"int\",\"optional\":true}]}]\n",
             Run("actions", "--json"));
 
