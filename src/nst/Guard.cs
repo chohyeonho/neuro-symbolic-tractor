@@ -73,14 +73,16 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
         _ => word == token,
     };
 
-    /// <summary>Why deleting word from cwd is refused: it names a ProtectedRepos path or a folder holding one.</summary>
+    /// <summary>Why deleting word from cwd is refused: it names a ProtectedRepos path, a folder holding one, or its .git or anything in it.</summary>
+    /// <remarks>Deleting .git alone deletes the repository's whole history, so the .git of a protected repository is as protected as the repository.</remarks>
     string? Protected(string word, string cwd)
     {
         if (!machine.TryGetValue("ProtectedRepos", out var repos))
             return $"This machine's file ({machineFile}) has no ProtectedRepos list, so nst refuses every delete.";
         var under = Folder(Locate(word, cwd));
-        var hit = repos.Select(Settings.Full).FirstOrDefault(repo => Folder(repo).StartsWith(under, StringComparison.OrdinalIgnoreCase));
-        return hit is null ? null : $"This deletes {hit} or a folder holding it, a repository nst never deletes.";
+        var hit = repos.Select(Settings.Full).FirstOrDefault(repo =>
+            Folder(repo).StartsWith(under, StringComparison.OrdinalIgnoreCase) || under.StartsWith(Folder(Path.Combine(repo, ".git")), StringComparison.OrdinalIgnoreCase));
+        return hit is null ? null : $"This deletes {hit}, a folder holding it, or its .git or something in it, a repository nst never deletes.";
     }
 
     /// <summary>The full path a plain word names from cwd; on Windows, Git Bash's /c/ is the C: drive.</summary>
