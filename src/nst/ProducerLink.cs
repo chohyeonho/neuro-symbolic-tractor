@@ -49,11 +49,13 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 
 /// <summary>One agent session's transcript: a JSONL file the agent appends to, read as the owner's messages and the agent's answers.</summary>
 /// <remarks>A position is a line's index. The owner's message is a user line whose content is text and is not marked as meta;
-/// each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.</remarks>
+/// each block of an answer is an assistant line, and the blocks of one reply share its message id and stop reason.
+/// A tool call the guard denied comes back as a user line holding an error tool result whose text carries the guard's lead.</remarks>
 public sealed class Transcript(string file)
 {
-    /// <summary>What one line holds: its kind, its text, the message it belongs to and whether that message stops the turn.</summary>
-    sealed record Line(string Role, string Text, string? Message, bool Stops);
+    /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn,
+    /// and the guard's reasons on a denied line.</summary>
+    sealed record Line(string Role, string Text, string? Message, bool Stops, IReadOnlyList<string>? Denied = null);
 
     readonly List<Line> lines = [];
 
@@ -79,6 +81,7 @@ public sealed class Transcript(string file)
         {
             var line = lines[i];
             if (line.Role == "user") entries.Add(new(i, "user", line.Text, false));
+            else if (line.Role == "denied") entries.AddRange(line.Denied!.Select(reason => new TranscriptEntry(i, "denied", reason, false)));
             else if (line.Role == "assistant")
             {
                 var next = i + 1 < lines.Count ? lines[i + 1] : null;
@@ -134,6 +137,7 @@ public sealed class Transcript(string file)
             if (Text(content) is { } said) return new("user", said, null, false);
             if (content is JsonArray parts && parts.Count > 0 && parts.All(p => Text(p?["type"]) == "text"))
                 return new("user", string.Join("\n", parts.Select(p => Text(p?["text"]) ?? "")), null, false);
+            if (content is JsonArray results && Denials(results) is { Count: > 0 } denied) return new("denied", "", null, false, denied);
             return Other;
         }
         if (type == "assistant")
@@ -144,6 +148,22 @@ public sealed class Transcript(string file)
             return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use");
         }
         return Other;
+    }
+
+    /// <summary>The guard's reason in each error tool result among blocks, from its lead on, dropping what the agent program wrapped before it.</summary>
+    static List<string> Denials(JsonArray blocks)
+    {
+        var reasons = new List<string>();
+        foreach (var block in blocks)
+        {
+            if (Text(block?["type"]) != "tool_result" || block?["is_error"] is not JsonValue error || error.GetValueKind() != JsonValueKind.True) continue;
+            var said = block["content"] is JsonArray parts
+                ? string.Join("\n", parts.Where(p => Text(p?["type"]) == "text").Select(p => Text(p?["text"]) ?? ""))
+                : Text(block["content"]) ?? "";
+            var at = said.IndexOf(Guard.DenyLead, StringComparison.Ordinal);
+            if (at >= 0) reasons.Add(said[at..].TrimEnd());
+        }
+        return reasons;
     }
 
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

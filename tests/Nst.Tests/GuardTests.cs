@@ -274,6 +274,10 @@ public sealed class GuardTests : IDisposable
     }
 
     [Fact]
+    public void The_hooks_reason_starts_with_the_lead_a_transcript_reader_knows_the_guard_by() =>
+        Assert.StartsWith(Nst.Guard.DenyLead, (string)JsonNode.Parse(Hook(Payload("git reset --hard")).Out)!["hookSpecificOutput"]!["permissionDecisionReason"]!);
+
+    [Fact]
     public void The_hook_lets_an_allowed_call_run() => Assert.Equal((0, ""), Hook(Payload("git status")));
 
     [Fact]
