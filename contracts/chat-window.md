@@ -27,7 +27,7 @@ The clauses below describe the window through four parts:
 | `ChatMessageMax` | the longest message |
 | `ChatDeliveryMs` | how long to wait for a sent message to show in the transcript |
 | `ChatAnswerMs` | how long to wait for an answer |
-| `ChatSendTries` | how many sends one message gets |
+| `ChatSendTries` | how many failed sends one message gets before it is Unsent (C11) |
 
 The window prints two kinds of output:
 
