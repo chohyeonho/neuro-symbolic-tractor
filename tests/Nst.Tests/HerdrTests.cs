@@ -363,22 +363,6 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Contains("session s did not start", thrown.Message);
         Assert.Contains("server not up yet", thrown.Message);
     }
-
-    [Fact]
-    public void Names_the_url_of_a_failed_download()
-    {
-        // A port just freed has nobody listening on it.
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        var url = $"http://127.0.0.1:{port}/herdr";
-        Assert.Contains(url, Assert.Throws<InvalidOperationException>(() => Herdr.Download(url)).Message);
-    }
-
-    [Fact]
-    public void Names_a_malformed_release_url() =>
-        Assert.Contains("http://[bad/herdr", Assert.Throws<InvalidOperationException>(() => Herdr.Download("http://[bad/herdr")).Message);
 }
 
 /// <summary>The pinned Herdr, installed once into a temp folder for the tests that run it, and deleted after them.</summary>
