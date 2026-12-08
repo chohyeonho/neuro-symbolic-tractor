@@ -226,7 +226,8 @@ public sealed class Herdr(string exe, int timeoutMs)
         try
         {
             using var file = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var said = new StreamReader(file).ReadToEnd().Trim();
+            using var reader = new StreamReader(file);
+            var said = reader.ReadToEnd().Trim();
             return said.Length == 0 ? "" : $"; it said: {(said.Length > SaidMax ? "..." + said[^SaidMax..] : said)} (all of it is in {log})";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
