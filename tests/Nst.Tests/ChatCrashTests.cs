@@ -64,7 +64,8 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
             var chat = ChatPane(pinned, name);
             using var window = ChatProcess(pinned, name, chat);
             pinned.Run(new(name, chat), chat, said);
-            Assert.True(Wait.Until(() => Got().Length > 0, Ms, 50), "the prompt never reached the stand-in producer; the chat tab shows: "
+            // The stand-in's append holds the file open for writing; a read then is a sharing violation, which means not written yet.
+            Assert.True(Wait.Until(() => { try { return Got().Length > 0; } catch (IOException) { return false; } }, Ms, 50), "the prompt never reached the stand-in producer; the chat tab shows: "
                 + pinned.Read(new(name, chat), chat) + "; the producer tab shows: " + pinned.Read(new(name, ""), pinned.Agents(name)[0].Pane));
             // agent prompt reached the producer, and its transcript does not hold the message: the window dies here.
             window.Kill();
