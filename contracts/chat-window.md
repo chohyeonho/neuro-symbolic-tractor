@@ -101,7 +101,8 @@ So a window that dies during or right after the call leaves the message as a sen
 
 - **C10** The chat pane reads and writes UTF-8 without a byte order mark, whatever the console's code page.
   `ChatConsole` decodes input strictly. When a line holds bytes that are not UTF-8, that line is refused with a reason
-  and the bytes are never replaced. The lines around it are read as usual.
+  and the bytes are never replaced. The lines around it are read as usual. When a read of the pane's input fails, as
+  an `IOException`, one reason line says so and input ends there, as when the owner ends it (C8).
 
 ## Failure and recovery
 

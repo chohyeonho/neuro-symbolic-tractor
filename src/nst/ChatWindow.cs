@@ -285,7 +285,10 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
                     typed.Add(new(line, null));
                 }
             }
-            catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+            // The console disposed as the window exits.
+            catch (ObjectDisposedException) { }
+            // A read that fails ends input as its end does, with one reason line, so the window never stops reading silently.
+            catch (IOException e) { typed.Add(new(null, $"the chat pane's input cannot be read ({e.Message}); nothing typed from now on is read")); }
             finally { typed.CompleteAdding(); }
         }) { IsBackground = true, Name = "chat input" }.Start();
     }
