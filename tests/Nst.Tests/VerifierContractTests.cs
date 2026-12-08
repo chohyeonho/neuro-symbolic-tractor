@@ -353,6 +353,14 @@ public class VerifierContractTests
         v = rounded.Verify();
         Assert.False(v.Approved, v.Evidence.ToJsonString());
         Assert.Equal(["jev"], Failed(v));
+        // The exact value of the next double above the floor, written out in full: a double holds it, so it is approved.
+        const string held = "0.50000000000000011102230246251565404236316680908203125";
+        Assert.Equal(Math.BitIncrement(Rig.Floor), double.Parse(held, CultureInfo.InvariantCulture));
+        var exact = new Rig();
+        exact.Transport.Reply = _ => "{\"answers\":{\"c0\":{\"noul\":" + held + "},\"c1\":{\"noul\":0.9}}}";
+        v = exact.Verify();
+        Assert.True(v.Approved, v.Evidence.ToJsonString());
+        Assert.Empty(Failed(v));
     }
 
     [Theory]

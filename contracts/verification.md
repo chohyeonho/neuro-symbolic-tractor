@@ -51,7 +51,7 @@ Lean, the C# regression gate over every known problem, and Jev's semantic judgme
   names the missing key.
 - **C10** A probability exactly equal to `JevFitFloor` passes that problem; one below it does not. The comparison is on
   the number Jev sent, with no rounding: a number a double cannot hold without rounding, such as 0.4999999999999999999,
-  approves nothing.
+  approves nothing. A literal is kept when it is the shortest text that reads back as the double, or the double's exact value written out in full.
 - **C11** A probability that is not a JSON number, or is below 0 or above 1, approves nothing. JSON has no NaN, so a
   NaN literal is malformed JSON (C18) and a `"NaN"` string is not a number. A Verifier built with a fit floor that is NaN
   or outside 0 to 1 throws `ArgumentOutOfRangeException`.
