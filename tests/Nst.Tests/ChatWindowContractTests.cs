@@ -18,7 +18,7 @@ public sealed class ChatWindowContractTests : IDisposable
     /// <summary>Korean words, as escapes, since this repository holds no Hangul: hello, and next.</summary>
     const string Hello = "\uC548\uB155\uD558\uC138\uC694", Next = "\uB2E4\uC74C";
 
-    ChatWindow Window(FakePane pane, FakeProducer producer, ChatLimits? limits = null) =>
+    ChatWindow Window(FakePane pane, IProducerLink producer, ChatLimits? limits = null) =>
         new(pane, producer, new ChatJournal(JournalFile), limits ?? Limits);
 
     IReadOnlyList<ChatRecord> Journal() => new ChatJournal(JournalFile).Records();
@@ -409,6 +409,41 @@ public sealed class ChatWindowContractTests : IDisposable
         var shown = first.Shown.ToString() + second.Shown;
         Assert.Equal(step == "crash" ? 0 : 1, Count(shown, step == "silent" ? "late answer" : "answer: hi"));
         Assert.Equal(1, Count(shown, Answered(2, "answer: again")));
+    }
+
+    [Fact]
+    public void C16_a_message_the_busy_producer_queued_into_its_running_turn_prints_its_answer_once_and_is_not_sent_again()
+    {
+        var producer = new QueuingProducer(Path.Combine(root, "t.jsonl"));
+        var first = new FakePane("hi");
+        Window(first, producer).Run();
+        var second = new FakePane();
+        Window(second, producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, Count(first.Shown.ToString() + second.Shown, Answered(1, "answer: hi")));
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    /// <summary>A producer busy with a turn of its own: the agent writes what it is sent the way it writes a prompt that
+    /// arrives mid-turn, as queue lines and an attachment and no user line, and answers inside that turn.</summary>
+    sealed class QueuingProducer(string file) : IProducerLink
+    {
+        readonly Transcript transcript = new(file);
+
+        public List<string> Sends { get; } = [];
+
+        public bool Running() => true;
+
+        public void Send(string text)
+        {
+            Sends.Add(text);
+            ChatLinkTests.Append(file, [ChatLinkTests.Block("busy", "tool_use", "text", "on another report"), .. ChatLinkTests.Queued(text),
+                ChatLinkTests.Block("done", "end_turn", "text", "answer: " + text), ChatLinkTests.Bookkeeping()]);
+        }
+
+        public long End() => transcript.End();
+
+        public IReadOnlyList<TranscriptEntry> After(long position) => transcript.After(position);
     }
 
     [Fact]
