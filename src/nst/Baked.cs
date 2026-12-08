@@ -52,8 +52,7 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
 
     /// <summary>Reads the authored form: under "# Knowledge", a "## id" heading, "Keywords:" and "Related:" lines and the text;
     /// under "# Problems" and "# Held-out problems", one "- problem -> id, id" line per problem.</summary>
-    /// <remarks>Refuses an id written twice, a problem without its ids, a relation or problem naming an id nobody wrote, and a
-    /// problem that is both known and held out.</remarks>
+    /// <remarks>Refuses an id written twice, a problem without ids, an unknown id, and a problem both known and held out.</remarks>
     public static Baked Parse(string markdown)
     {
         var knowledge = new List<Knowledge>();
