@@ -9,6 +9,10 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
+  <!-- The Article 0 proofs and their pinned toolchain travel with nst, which checks its own copy before it approves anything. -->
+  <ItemGroup>
+    <None Include="../../lean/Article0.lean;../../lean/lean-toolchain" Link="lean/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs opens, and copied next to nst and to every project that
        references it. A machine without nvcc builds no library, and nst scores on the CPU there. -->
