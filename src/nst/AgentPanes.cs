@@ -29,9 +29,7 @@ public sealed class AgentPanes(Herdr herdr)
     }
 
     /// <summary>A consumer tab labeled label in the running session name, in folder, running program; returns its pane and the folder Herdr reports for it.</summary>
-    /// <remarks>A missing folder, a session that is not running, a label another tab has and a control character in program
-    /// are refused before any tab opens. Any later failure, such as a shell profile that moved the shell to another folder,
-    /// closes the new tab again, so its label stays free.</remarks>
+    /// <remarks>What can be refused is refused before the tab opens; a later failure closes the tab, so its label stays free.</remarks>
     public (string Pane, string Folder) Consumer(IReadOnlyList<string> program, string name, string folder, string label)
     {
         if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
