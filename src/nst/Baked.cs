@@ -42,6 +42,9 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
 {
     static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
+    /// <summary>The problems the Verifier measures a candidate on and the Producer never sees; none when the file names none.</summary>
+    public Problem[] HeldOut { get; init; } = [];
+
     public static Baked Load(string path) =>
         JsonSerializer.Deserialize<Baked>(File.ReadAllText(path), Options) ?? throw new InvalidOperationException($"{path} holds no baked knowledge");
 
