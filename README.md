@@ -194,6 +194,31 @@ The tests that run the model install it once per machine into `nst-tests` under 
 folder, so their first run downloads it. A test of the GPU or DirectML path is skipped, with the reason, on a machine that
 falls back to the CPU; the CPU path is tested on every machine.
 
+## Verification
+
+Article 0: self-improvement cannot weaken the system that verifies it. The Producer's candidate is a strategy, three
+weights and nothing else, so it can retune retrieval but never carry criteria of its own. The Verifier judges it apart from
+the Producer, and approves it only when every gate below passes; any fault approves nothing. `contracts/verification.md`
+states each clause, and `VerifierContractTests` tests them.
+
+| Gate | Refuses when |
+| --- | --- |
+| Lean | `lean/Article0.lean` does not check, prints `sorry`, or Lean cannot run |
+| regression | the candidate loses any problem the current strategy solves, known or held-out |
+| more | the candidate does not solve more problems than the current strategy |
+| Jev | for a newly solved problem, Jev's probability is below `JevFitFloor`, or there is no key or no well-formed answer |
+
+Each verdict carries JSON evidence: the Lean result, the solved counts before and after, the lost problems, Jev's
+probabilities or why there are none, and the failed gates. No Jev reply body ever reaches it.
+
+- Lean is pinned by `lean/lean-toolchain` and installed through elan; nst runs the `lean` on PATH in the folder of its own
+  copy of `Article0.lean`, which the build puts next to nst, and checks it on every verdict.
+- Lean proves the model `verify`, not the C# code. `Verifier.Approve` states the same rule, and the `example` lines at the
+  end of `Article0.lean` are where the two meet: Lean checks them, and the tests run `Verifier.Approve` on the same lines.
+  To change the rule, change both in one pull request and keep those lines in their form.
+- Jev's key comes from `JEV_API_KEY`, else from `~/.config/typesafe/api_key`. Its address, model, deadline and floor are
+  settings in `Directory.Build.props`.
+
 ## Build and test
 
 The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` refuses earlier and preview SDKs. 10.0.404 ships the .NET 10.0.15 runtime, whose security fixes a native program carries inside it.
