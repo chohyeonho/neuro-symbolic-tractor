@@ -14,6 +14,9 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The producer's tab label, and the label a consumer tab takes when the producer names none.</summary>
     public const string ProducerTab = "producer", ConsumerTab = "consumer";
 
+    /// <summary>The longest tab label nst consumer takes.</summary>
+    public const int LabelMax = 64;
+
     /// <summary>Opens the session of cwd and starts program, one argument per element, in its one tab, the producer's.</summary>
     /// <remarks>Returns once Herdr has queued the line; the session stays open. On any failure the session is closed.</remarks>
     public Opened Up(IReadOnlyList<string> program, string cwd)
@@ -37,8 +40,9 @@ public sealed class AgentPanes(Herdr herdr)
     {
         if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
         NoControlCharacter(program);
-        if (label.Length == 0 || label.Any(char.IsControl) || label.StartsWith('-'))
-            throw new InvalidOperationException("no consumer tab opened: a tab label is not empty, holds no control character and does not start with a dash");
+        // The cap keeps the JSON reply, where each non-ASCII character takes six, well inside the output cap.
+        if (label.Length is 0 or > LabelMax || label.Any(char.IsControl) || label.StartsWith('-'))
+            throw new InvalidOperationException($"no consumer tab opened: a tab label is 1 to {LabelMax} characters, holds no control character and does not start with a dash");
         var (session, tab, pane) = Held(name, () =>
         {
             if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");

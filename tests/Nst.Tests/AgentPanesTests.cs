@@ -198,6 +198,15 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void Refuses_a_consumer_label_whose_json_reply_could_outgrow_the_output_cap()
+    {
+        var dir = Temp();
+        var herdr = HerdrTests.Fake(dir, new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"] });
+        Assert.Contains("tab label", Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Consumer(["git"], "s", root, new string('é', AgentPanes.LabelMax + 1))).Message);
+        Assert.False(File.Exists(Path.Combine(dir, "calls.txt")));
+    }
+
+    [Fact]
     public void Herdr_refuses_a_tab_label_it_would_read_as_an_option() =>
         Assert.Contains("dash", Assert.Throws<InvalidOperationException>(() => HerdrTests.Fake(Temp(), new()).NewTab(new("s", "", "", "w1"), "--help", root)).Message);
 
