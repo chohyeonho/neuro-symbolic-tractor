@@ -652,14 +652,17 @@ public class VerifierContractTests
         var rig = new Rig { Key = null };
         rig.Lean.Result = () => (0, "declaration uses 'sorry'");
         rig.Transport.Reply = _ => "not json";
+        // Every failed gate is named, in the fixed order input, lean, consumer, regression, more, jev.
         var v = rig.Verify();
         Assert.False(v.Approved);
-        Assert.Contains("lean", Failed(v));
+        Assert.Equal(["lean", "jev"], Failed(v));
         rig.Retrieval.Fault = new InvalidOperationException("down");
         v = rig.Verify();
         Assert.False(v.Approved);
-        Assert.Contains("lean", Failed(v));
-        Assert.Contains("consumer", Failed(v));
+        Assert.Equal(["lean", "consumer"], Failed(v));
+        v = rig.Verify(candidate: new Strategy(0.2f, 0.8f));
+        Assert.False(v.Approved);
+        Assert.Equal(["input", "lean"], Failed(v));
     }
 
     [Fact]
