@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -62,11 +63,31 @@ public sealed class Jev
         {
             if (answers[$"c{i}"] is not JsonObject entry) return new(null, $"Jev's answer has no c{i}");
             if (entry["noul"] is not JsonValue value || value.GetValueKind() != JsonValueKind.Number
-                || !value.TryGetValue<double>(out var p) || !double.IsFinite(p) || p is < 0 or > 1)
+                || !value.TryGetValue<JsonElement>(out var number) || !number.TryGetDouble(out var p) || !double.IsFinite(p))
                 return new(null, $"Jev's answer for c{i} is not a probability from 0 to 1");
+            // A double rounds a literal it cannot hold, so 0.4999999999999999999 would pass a 0.5 floor; such a number is refused.
+            if (Canonical(number.GetRawText()) is not { } sent || sent != Canonical(p.ToString(CultureInfo.InvariantCulture)))
+                return new(null, $"Jev's answer for c{i} is a number a double cannot hold without rounding");
+            if (p is < 0 or > 1) return new(null, $"Jev's answer for c{i} is not a probability from 0 to 1");
             fit[i] = p;
         }
         return new(fit, null);
+    }
+
+    /// <summary>The value of a decimal number literal as its significant digits and a power of ten, so 0.50, 5e-1 and 0.5
+    /// read the same; null when the exponent is past a long.</summary>
+    static string? Canonical(string literal)
+    {
+        var negative = literal.StartsWith('-');
+        var body = literal.TrimStart('-');
+        var e = body.IndexOfAny(['e', 'E']);
+        var exponent = 0L;
+        if (e >= 0 && !long.TryParse(body[(e + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent)) return null;
+        var mantissa = e < 0 ? body : body[..e];
+        if (mantissa.IndexOf('.') is var dot and >= 0) (mantissa, exponent) = (mantissa.Remove(dot, 1), exponent - (mantissa.Length - dot - 1));
+        var digits = mantissa.TrimStart('0');
+        var significant = digits.TrimEnd('0');
+        return significant.Length == 0 ? "0" : $"{(negative ? "-" : "")}{significant}e{exponent + digits.Length - significant.Length}";
     }
 
     /// <summary>The request: the model, every case in one state text, and one question per case keyed c0, c1 and so on.</summary>
