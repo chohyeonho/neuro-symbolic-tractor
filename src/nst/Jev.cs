@@ -65,7 +65,7 @@ public sealed class Jev
             if (entry["noul"] is not JsonValue value || value.GetValueKind() != JsonValueKind.Number
                 || !value.TryGetValue<JsonElement>(out var number) || !number.TryGetDouble(out var p) || !double.IsFinite(p))
                 return new(null, $"Jev's answer for c{i} is not a probability from 0 to 1");
-            // A double rounds a literal it cannot hold, so 0.4999999999999999999 would pass a 0.5 floor; such a number is refused.
+            // A double rounds a literal it cannot hold, 0.4999999999999999999 up to one half, so such a number is refused.
             if (Canonical(number.GetRawText()) is not { } sent || sent != Canonical(p.ToString(CultureInfo.InvariantCulture)))
                 return new(null, $"Jev's answer for c{i} is a number a double cannot hold without rounding");
             if (p is < 0 or > 1) return new(null, $"Jev's answer for c{i} is not a probability from 0 to 1");
