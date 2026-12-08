@@ -111,3 +111,7 @@ The build needs .NET SDK 10.0.404 or a later released 10.0 SDK; `global.json` re
 dotnet build nst.slnx -c Release
 dotnet test --project tests/Nst.Tests -c Release
 ```
+
+Before a Codex review, every push and pull request runs `pre-codex` (`.github/workflows/pre-codex.yml`): CodeQL with the
+security-and-quality queries and Semgrep's C# rules. Any CodeQL result at warning level or above, and any Semgrep finding,
+fails it. A result reviewed as wrong for this code is suppressed at its line with `// codeql[rule-id] <reason>`.

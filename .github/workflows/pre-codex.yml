@@ -1,0 +1,78 @@
+# Static checks that run before a Codex review: CodeQL and Semgrep on GitHub-hosted runners, with no secrets.
+name: pre-codex
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [develop-v2, main]
+
+# A push to a PR branch starts both a push and a pull_request run; the later one cancels the earlier.
+concurrency:
+  group: pre-codex-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The repository is public, so the results also go to its Security tab.
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      # C# is read from source without a build, so the check does not depend on the SDK the build pins.
+      - uses: github/codeql-action/init@v4
+        with:
+          # A pinned CLI, so the run never falls back from the feature flags to whatever the action ships.
+          tools: https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6/codeql-bundle-linux64.tar.gz
+          languages: csharp
+          build-mode: none
+          # AlertSuppression marks results under a codeql[rule-id] comment as suppressed in the SARIF, so a reviewed false positive stays visible in the source.
+          queries: security-and-quality
+          packs: codeql/csharp-queries:AlertSuppression.ql
+          config: |
+            paths-ignore:
+              - '**/bin'
+              - '**/obj'
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: pre-codex
+          output: codeql-results
+
+      # The upload does not fail the run on a result, so this job judges the SARIF itself.
+      - name: Fail on any result at warning level or above
+        shell: bash
+        run: |
+          # A result suppressed in the source with a codeql[rule] comment is skipped; a result without its own level takes its rule's default level, and SARIF's default is warning.
+          jq -r '
+            .runs[] as $run
+            | ([$run.tool.driver.rules[]?, ($run.tool.extensions[]?.rules[]?)] | map({(.id): (.defaultConfiguration.level // "warning")}) | add // {}) as $levels
+            | $run.results[]
+            | select((.suppressions // []) | length == 0)
+            | (.level // $levels[.ruleId] // "warning") as $level
+            | select($level == "warning" or $level == "error")
+            | (.locations[0].physicalLocation) as $where
+            | "\($level) \(.ruleId) \($where.artifactLocation.uri):\($where.region.startLine // 0) \(.message.text | split("\n")[0])"
+          ' codeql-results/*.sarif > codeql-findings.txt
+          cat codeql-findings.txt
+          count=$(wc -l < codeql-findings.txt)
+          echo "CodeQL results at warning or above: $count"
+          test "$count" -eq 0
+
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v6
+
+      # The C# ruleset from the Semgrep registry; any finding fails the job.
+      - run: semgrep scan --config p/csharp --metrics=off --error --exclude bin --exclude obj
