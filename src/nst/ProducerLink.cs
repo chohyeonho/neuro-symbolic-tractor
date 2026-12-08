@@ -49,8 +49,7 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 
 /// <summary>One agent session's transcript: a JSONL file the agent appends to, read as the owner's messages and the agent's answers.</summary>
 /// <remarks>A position is a line's index. The owner's message is a text user line not marked as meta, or a queued prompt attachment;
-/// an answer block is an assistant line, its chain of parentUuid running back to the message it answers.
-/// A tool call the guard denied comes back as a user line holding an error tool result whose text carries the guard's lead.</remarks>
+/// an answer block is an assistant line, its chain of parentUuid running back to the message it answers.</remarks>
 public sealed class Transcript(string file)
 {
     /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn, its
