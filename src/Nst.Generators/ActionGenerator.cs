@@ -49,27 +49,24 @@ public sealed class ActionGenerator : IIncrementalGenerator
             {
                 readonly int maxLines, maxChars, reasonLines, reasonChars;
                 int lines, chars;
-                bool lastCr;
                 public NstBudget(int maxLines, int maxChars, int reasonLines, int reasonChars)
                 {
                     this.maxLines = maxLines; this.maxChars = maxChars; this.reasonLines = reasonLines; this.reasonChars = reasonChars;
                 }
-                /// <summary>Whether c may still be printed, counting it if so; the room kept for a failure's reason is not given out.</summary>
-                public bool Take(char c) => TakeWithin(c, maxLines - reasonLines, maxChars - reasonChars);
+                /// <summary>Whether c may still be printed, counting it if so; the room kept for a failure's reason is not given out. pair says c is the LF of a CRLF on its own stream.</summary>
+                public bool Take(char c, bool pair) => TakeWithin(c, pair, maxLines - reasonLines, maxChars - reasonChars);
                 /// <summary>Whether a character of a failure's reason may still be printed, within the whole caps.</summary>
-                public bool TakeReason(char c) => TakeWithin(c, maxLines, maxChars);
+                public bool TakeReason(char c, bool pair) => TakeWithin(c, pair, maxLines, maxChars);
                 /// <summary>Characters kept for a failure's reason that are still free, or -1 when no line is left for it.</summary>
                 public int ReasonRoom() { lock (this) return lines >= maxLines ? -1 : global::System.Math.Min(reasonChars, maxChars - chars); }
                 /// <summary>A CR, LF or CRLF ends a line, as readers such as TextReader.ReadLine take it; the LF of a CRLF ends the line its CR already counted.</summary>
-                bool TakeWithin(char c, int lineCap, int charCap)
+                bool TakeWithin(char c, bool pair, int lineCap, int charCap)
                 {
                     lock (this)
                     {
-                        var pair = c == '\n' && lastCr;
                         if ((!pair && lines >= lineCap) || chars >= charCap) return false;
                         chars++;
                         if (c == '\r' || (c == '\n' && !pair)) lines++;
-                        lastCr = c == '\r';
                         return true;
                     }
                 }
@@ -82,9 +79,11 @@ public sealed class ActionGenerator : IIncrementalGenerator
                 readonly NstBudget budget;
                 public NstCappedWriter(global::System.IO.TextWriter inner, NstBudget budget) { this.inner = inner; this.budget = budget; }
                 public override global::System.Text.Encoding Encoding => inner.Encoding;
+                /// <summary>Whether the last character this writer printed was a CR; each stream keeps its own, since a reader pairs CR and LF only on one stream.</summary>
+                bool lastCr;
                 public override void Write(char value)
                 {
-                    if (budget.Take(value)) inner.Write(value);
+                    if (budget.Take(value, value == '\n' && lastCr)) { inner.Write(value); lastCr = value == '\r'; }
                 }
                 public override void Flush() => inner.Flush();
                 /// <summary>Writes a failure's reason, its lines, ended by CR or LF, joined by ' | ', in the room the budget kept for it, never splitting a surrogate pair.</summary>
@@ -99,7 +98,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                         line = line.Substring(0, cut);
                     }
                     foreach (var c in line + new string(CoreNewLine))
-                        if (budget.TakeReason(c)) inner.Write(c);
+                        if (budget.TakeReason(c, c == '\n' && lastCr)) { inner.Write(c); lastCr = c == '\r'; }
                 }
             }
         }
