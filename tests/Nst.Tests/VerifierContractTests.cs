@@ -479,6 +479,57 @@ public class VerifierContractTests
         Assert.DoesNotContain("CANARY", v.Evidence.ToJsonString());
     }
 
+    /// <summary>What JevHttp throws at a loopback server that reads the request head, writes reply, and then sends nothing
+    /// more while keeping the connection open.</summary>
+    static async Task<Exception?> SendToStalledServer(string reply, int timeoutMs)
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var release = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync(release.Token);
+            var stream = client.GetStream();
+            var head = new List<byte>();
+            var buffer = new byte[4096];
+            while (!System.Text.Encoding.ASCII.GetString([.. head]).Contains("\r\n\r\n", StringComparison.Ordinal))
+            {
+                var read = await stream.ReadAsync(buffer, release.Token);
+                if (read == 0) return;
+                head.AddRange(buffer[..read]);
+            }
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(reply), release.Token);
+            await stream.FlushAsync(release.Token);
+            await Task.Delay(Timeout.Infinite, release.Token);
+        });
+        try
+        {
+            var url = $"http://127.0.0.1:{((System.Net.IPEndPoint)listener.LocalEndpoint).Port}/";
+            return await Record.ExceptionAsync(() => Task.Run(() => new JevHttp(url, timeoutMs).Send("{}", "k")).WaitAsync(TimeSpan.FromMinutes(1)));
+        }
+        finally
+        {
+            release.Cancel();
+            try { await server; }
+            catch (OperationCanceledException) { }
+            listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task C17_jev_http_throws_the_status_of_a_failed_reply_without_waiting_for_its_body()
+    {
+        var fault = await SendToStalledServer("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"error\":", 5000);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, Assert.IsType<HttpRequestException>(fault).StatusCode);
+    }
+
+    [Fact]
+    public async Task C17_jev_http_times_out_on_a_success_whose_body_stalls()
+    {
+        var fault = await SendToStalledServer("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"answers\":", 1000);
+        Assert.IsType<TimeoutException>(fault);
+    }
+
     [Theory]
     [InlineData("""{"answers": {"c0": """)]
     [InlineData("not json")]
