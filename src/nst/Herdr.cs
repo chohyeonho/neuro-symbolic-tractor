@@ -408,7 +408,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         var (o, e) = Call(ms, session, args);
         JsonNode? json;
-        try { json = StrictJson.Parse(o); }
+        try { json = Settings.Json(o); }
         catch (JsonException) { json = null; }
         return json is not JsonObject answer || answer["error"] is not null ? throw Failed(args, Joined(o, e)) : json;
     }

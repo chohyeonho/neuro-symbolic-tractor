@@ -8,6 +8,10 @@ namespace Nst;
 /// <remarks>Every failure is an InvalidOperationException naming the setting or the file.</remarks>
 public static class Settings
 {
+    /// <summary>The one way nst reads JSON it did not write: text that is not JSON, or that repeats a key in an object, throws a JsonException.</summary>
+    /// <remarks>A repeated key fails the parse here, not the first read of its object, which would throw an ArgumentException.</remarks>
+    public static JsonNode? Json(string text) => JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false });
+
     public static string Value(string name) => Find(name) ?? throw new InvalidOperationException($"{name} is missing from Directory.Build.props");
 
     /// <summary>A setting that must be a positive whole number, such as a time in milliseconds.</summary>
@@ -29,7 +33,7 @@ public static class Settings
     {
         if (!File.Exists(file)) return new Dictionary<string, IReadOnlyList<string>>();
         JsonNode? root;
-        try { root = StrictJson.Parse(File.ReadAllText(file)); }
+        try { root = Json(File.ReadAllText(file)); }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException($"machine file {file} cannot be read: {e.Message}", e);
