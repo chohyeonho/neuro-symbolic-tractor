@@ -293,7 +293,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         {
             var panes = new AgentPanes(herdr);
             Assert.Contains("is not a folder", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git"], up.Session.Name, Temp(), "consumer")).Message);
-            Assert.Contains("already has a tab labeled producer", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git"], up.Session.Name, root, AgentPanes.ProducerTab)).Message);
+            Assert.Contains("the producer tab's label", Assert.Throws<InvalidOperationException>(() => panes.Consumer(["git"], up.Session.Name, root, AgentPanes.ProducerTab)).Message);
             Assert.Equal([AgentPanes.ProducerTab], herdr.Tabs(up.Session.Name).Select(t => t.Label));
         }
         finally { herdr.Close(up.Session); }
@@ -572,5 +572,75 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
             Assert.Equal((name, null), panes.Reuse(["git", "--version"], Path.Combine(root, ".")));
         }
         finally { installed.Herdr.Close(opened!.Session); }
+    }
+
+    [Fact]
+    public void Up_reopens_the_producer_tab_in_its_running_session_when_the_owner_closed_it()
+    {
+        var (herdr, panes) = (installed.Herdr, new AgentPanes(installed.Herdr));
+        var (name, opened) = panes.Reuse(["git", "--version"], root);
+        try
+        {
+            panes.Consumer(["git", "--version"], name, root, "consumer-a");
+            herdr.CloseTab(opened!.Session, opened.Session.Tab);
+            var (again, reopened) = panes.Reuse(["git", "--version"], root);
+            Assert.Equal(name, again);
+            Assert.NotNull(reopened);
+            Assert.Equal(["consumer-a", AgentPanes.ProducerTab], herdr.Tabs(name).Select(t => t.Label));
+            Assert.Contains(herdr.Tabs(name), t => t.Label == AgentPanes.ProducerTab && t.Tab == reopened.Session.Tab);
+            Assert.Equal((name, null), panes.Reuse(["git", "--version"], root));
+        }
+        finally { herdr.Close(opened!.Session); }
+    }
+
+    [Fact]
+    public void Up_reopens_the_producer_tab_in_its_running_session_when_the_owner_closed_every_tab()
+    {
+        var (herdr, panes) = (installed.Herdr, new AgentPanes(installed.Herdr));
+        var (name, opened) = panes.Reuse(["git", "--version"], root);
+        try
+        {
+            herdr.CloseTab(opened!.Session, opened.Session.Tab);
+            Assert.Empty(herdr.Tabs(name));
+            var (_, reopened) = panes.Reuse(["git", "--version"], root);
+            Assert.NotNull(reopened);
+            Assert.Equal([AgentPanes.ProducerTab], herdr.Tabs(name).Select(t => t.Label));
+            Assert.Contains("git version", Wait.Until(() => herdr.Read(reopened.Session, reopened.Producer).Contains("git version"), Settings.Positive("HerdrTimeoutMs"), 200)
+                ? herdr.Read(reopened.Session, reopened.Producer) : "");
+        }
+        finally { herdr.Close(opened!.Session); }
+    }
+
+    [Fact]
+    public void Up_closes_the_producer_tab_it_reopened_when_its_shell_stands_elsewhere()
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = [$"{{\"sessions\":[{{\"name\":\"{AgentPanes.SessionName(work)}\",\"running\":true}}]}}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t2\",\"label\":\"consumer\",\"workspace_id\":\"w1\"}]}}"],
+            ["tab create"] = ["{\"result\":{\"root_pane\":{\"tab_id\":\"w1:t3\",\"pane_id\":\"w1:p3\"}}}"],
+            ["pane process-info"] = [$"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"bash\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(root)}}}]}}}}}}"],
+        });
+        Assert.Contains($"not {work}", Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Reuse(["git"], work)).Message);
+        var calls = File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()).ToArray();
+        Assert.Contains("tab create", calls);
+        Assert.Contains("tab close", calls);
+        Assert.DoesNotContain("pane run", calls);
+        Assert.DoesNotContain("session stop", calls);
+    }
+
+    [Fact]
+    public void Refuses_a_consumer_tab_labeled_as_the_producer_even_after_the_producer_tab_closed()
+    {
+        // A consumer under the producer's label would pass, at the next nst up, for the producer tab.
+        var dir = Temp();
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t2\",\"label\":\"consumer\",\"workspace_id\":\"w1\"}]}}"],
+        });
+        Assert.Contains(AgentPanes.ProducerTab, Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Consumer(["git"], "s", root, AgentPanes.ProducerTab)).Message);
+        Assert.DoesNotContain("tab create", File.Exists(Path.Combine(dir, "calls.txt")) ? File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()) : []);
     }
 }

@@ -43,25 +43,57 @@ public sealed class AgentPanes(Herdr herdr)
         // The cap keeps the label, and with it the JSON reply, short.
         if (label.Length is 0 or > LabelMax || label.Any(char.IsControl) || label.StartsWith('-'))
             throw new InvalidOperationException($"no consumer tab opened: a tab label is 1 to {LabelMax} characters, holds no control character and does not start with a dash");
+        // nst up takes the tab under this label for the producer's, even after the producer's own tab closed.
+        if (label == ProducerTab)
+            throw new InvalidOperationException($"no consumer tab opened: {ProducerTab} is the producer tab's label; give another name");
         var (session, tab, pane) = Held(name, () =>
         {
             if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");
             var tabs = herdr.Tabs(name);
-            if (tabs.Count == 0) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} has no tab to open one beside; close it and run nst up");
+            if (tabs.Count == 0) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} has no tab to open one beside; run nst up, which opens its producer tab");
             if (tabs.Any(t => t.Label == label)) throw new InvalidOperationException($"no consumer tab opened: the session already has a tab labeled {label}; give another name");
             var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
             try { var (tab, pane) = herdr.NewTab(session, label, folder); return (session, tab, pane); }
             catch (Exception e) { throw Closed(session, label, null, e); }
         });
+        return (pane, Start(session, label, tab, pane, program, folder));
+    }
+
+    /// <summary>Starts program in pane, the one pane of the tab labeled label that nst just opened, once its shell stands in folder; returns that folder.</summary>
+    /// <remarks>On a failure the tab is closed, so its label stays free.</remarks>
+    string Start(Herdr.Session session, string label, string tab, string pane, IReadOnlyList<string> program, string folder)
+    {
         try
         {
             var opened = herdr.PaneFolder(session, pane);
             if (!SameFolder(opened, folder))
-                throw new InvalidOperationException($"consumer tab closed: its shell stands in {opened}, not {folder}; the shell's profile changes the folder");
+                throw new InvalidOperationException($"{label} tab closed: its shell stands in {opened}, not {folder}; the shell's profile changes the folder");
             herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program, folder));
-            return (pane, opened);
+            return opened;
         }
         catch (Exception e) { throw Closed(session, label, tab, e); }
+    }
+
+    /// <summary>Opens the producer's tab again in the running session name, whose tabs lack it, and starts program there in cwd.</summary>
+    /// <remarks>The tab opens beside the session's first tab or, in a session with no tab left, in a workspace of its own; a failure closes it.</remarks>
+    Opened Reopen(IReadOnlyList<string> program, string cwd, string name, IReadOnlyList<(string Tab, string Label, string Workspace)> tabs)
+    {
+        NoControlCharacter(program);
+        Herdr.Session session;
+        if (tabs.Count == 0)
+        {
+            session = herdr.Workspace(name, cwd);
+            try { herdr.NameTab(session, ProducerTab); }
+            catch (Exception e) { throw Closed(session, ProducerTab, session.Tab, e); }
+        }
+        else
+        {
+            var beside = new Herdr.Session(name, "", "", tabs[0].Workspace);
+            try { var (tab, pane) = herdr.NewTab(beside, ProducerTab, cwd); session = beside with { Pane = pane, Tab = tab }; }
+            catch (Exception e) { throw Closed(beside, ProducerTab, null, e); }
+        }
+        Start(session, ProducerTab, session.Tab, session.Pane, program, cwd);
+        return new(session, session.Pane);
     }
 
     /// <summary>Closes the tab of a consumer call that failed with failure, found by its id or else by its label, and returns failure, naming how to close the tab when it did not close.</summary>
@@ -105,12 +137,18 @@ public sealed class AgentPanes(Herdr herdr)
         return "nst-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(full)))[..12];
     }
 
-    /// <summary>The folder's session: the running one if there is one, else one Up opens; Opened is null when it was running.</summary>
-    /// <remarks>Another nst up for the same folder on this machine waits until this one is done, so only one opens the session.</remarks>
+    /// <summary>The folder's session: the running one if there is one, its producer tab opened again when the owner closed it, else one Up opens;
+    /// Opened is null when it was running with its producer tab.</summary>
+    /// <remarks>Another nst up for the same folder on this machine waits until this one is done, so only one opens the session or its producer tab.</remarks>
     public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd)
     {
         var name = SessionName(cwd);
-        return Held<(string, Opened?)>(name, () => herdr.Running(name) ? (name, null) : (name, Up(program, cwd)));
+        return Held<(string, Opened?)>(name, () =>
+        {
+            if (!herdr.Running(name)) return (name, Up(program, cwd));
+            var tabs = herdr.Tabs(name);
+            return (name, tabs.Any(t => t.Label == ProducerTab) ? null : Reopen(program, cwd, name, tabs));
+        });
     }
 
     /// <summary>Refuses a program with a control character, which a terminal acts on instead of passing, whatever the shell.</summary>

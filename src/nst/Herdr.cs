@@ -205,9 +205,7 @@ public sealed class Herdr(string exe, int timeoutMs)
             var exited = false;
             Wait.For(ms => (exited = server.HasExited) || Running(name, ms), timeoutMs, $"herdr session {name} did not start");
             if (exited) throw new InvalidOperationException($"herdr session {name} did not start: its server exited with code {server.ExitCode}{Said(log)}");
-            var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
-            string Root(string field) => Field<string>(created, "workspace create", "result", "root_pane", field);
-            return new(name, Root("pane_id"), Root("tab_id"), Root("workspace_id"));
+            return Workspace(name, cwd);
         }
         catch (Exception e)
         {
@@ -217,6 +215,15 @@ public sealed class Herdr(string exe, int timeoutMs)
             if (left is not null) throw left;
             throw;
         }
+    }
+
+    /// <summary>Opens a workspace in cwd in the running session name, as the session whose root pane is that workspace's one pane.</summary>
+    /// <remarks>A server keeps running after its last tab closes, and a workspace opened then brings it a tab again.</remarks>
+    public Session Workspace(string name, string cwd)
+    {
+        var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
+        string Root(string field) => Field<string>(created, "workspace create", "result", "root_pane", field);
+        return new(name, Root("pane_id"), Root("tab_id"), Root("workspace_id"));
     }
 
     /// <summary>How to start the session's server so that it outlives this call without holding this process's output open;
