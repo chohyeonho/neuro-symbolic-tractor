@@ -46,8 +46,20 @@ A message's state in the journal is one of:
 | Printed | its answer was printed whole |
 | Unanswered | the producer stopped after it was delivered; the reason is kept |
 | Unsent | every send failed; the reason is kept |
+| Unknown | its send was tried and, at the next start, the transcript did not show it; the reason is kept |
 
-The last three end the message. Typed, Sent and Delivered are open.
+The last four end the message. Typed, Sent and Delivered are open.
+
+Each message also has a send state, read from its journal state and its mark. The mark is the transcript position the
+message is looked for after. The window journals a new mark, with the producer's session, before every `agent prompt` call.
+So a window that dies during or right after the call leaves the message as a send tried:
+
+| Send state | In the journal |
+|---|---|
+| not sent | Typed, with no mark (a mark below zero) |
+| send tried | Typed with a mark, or Sent; Unsent when every send failed (C11) |
+| seen in transcript | Delivered, Printed or Unanswered |
+| unknown | Unknown |
 
 ## Supported environment
 
@@ -113,24 +125,35 @@ The last three end the message. Typed, Sent and Delivered are open.
   Each change replaces the file whole, so a crash leaves the old file or the new one and never half of one. At start,
   the window resumes every open message in id order before it reads input. A message's mark is a position in the
   transcript of one producer session, so the journal keeps that session's id with the mark:
-  - a Typed or Sent message is looked for in the transcript and sent only when it is not there. When its mark is in
-    another session than the running producer's, it takes a new mark in the running session first;
+  - a message not sent is sent;
+  - a message whose send was tried is never sent again on its own, since the producer may hold it. Once the producer
+    runs, the window looks for it in the transcript for up to `ChatDeliveryMs`. If it shows up, it is Delivered and its
+    answer prints. If it does not, or its mark is in another session than the running producer's, it becomes Unknown.
+    One reason line, `nst: message N: unknown: ...`, says so. While the window runs it still watches an Unknown message
+    whose mark is in the running session, and if the transcript shows it later, its answer prints under its id;
   - a Delivered message waits for its answer. When its mark is in another session than the running producer's, it
     ends by C14 instead.
+
+  The window may die before the send, right after it, right after the transcript showed the message, or right after
+  the answer printed. In each case the next start shows the message once, by its answer or by its unknown line.
 
   Ids carry on from the highest id in the journal.
 
 ## Properties
 
-- **C16** Exactly once. Across any mix of the failures above and any number of restarts, the producer's transcript holds
-  each accepted message exactly once, as one user entry. The one exception is an Unsent message, which it does not hold
-  at all. No message is ever delivered twice.
+- **C16** At most once. Across any mix of the failures above and any number of restarts, the producer's transcript holds
+  each accepted message at most once, as one user entry. It holds a Delivered, Printed or Unanswered message once, an
+  Unsent message not at all, and an Unknown message once or not at all. Exactly once is not promised: a send that was
+  tried and that the transcript does not show stays unknown and is never tried again on its own. Within one run, two
+  paths still send a message again, so there the transcript can hold it twice: a failed send that lands after
+  `ChatDeliveryMs` (C11), and a send the transcript has not shown when the producer stops (C14).
 - **C17** Same pane, in order. Every answer prints in the chat pane and nowhere else, after its message, under its id.
   Answers print in the order of their messages, and each answer prints whole once. An answer cut off by a closing pane
-  (C13) prints whole again at the next start.
-- **C18** A failure prints a reason. Each failure in C5, C7, C8, C9, C10, C11, C12 and C14 prints a reason line in the
-  chat pane, so no failure is silent. C13 is the one exception, because the pane is gone, and its recovery prints the
-  answer instead.
+  (C13), or printed by a window that died before it journaled the message as Printed (C15), prints whole again at the
+  next start.
+- **C18** A failure prints a reason. Each failure in C5, C7, C8, C9, C10, C11, C12 and C14, and each message C15 makes
+  Unknown, prints a reason line in the chat pane, so no failure is silent. C13 is the one exception, because the pane is
+  gone, and its recovery prints the answer instead.
 - **C19** Nothing is lost on recovery. After any failure and the next start, every accepted message is in the journal
-  with its text unchanged. It is either ended (Printed, or Unanswered or Unsent with a reason) or still open, and none
-  has vanished.
+  with its text unchanged. It is either ended (Printed, or Unanswered, Unsent or Unknown with a reason) or still open,
+  and none has vanished.

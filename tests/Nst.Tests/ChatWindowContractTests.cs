@@ -362,19 +362,135 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.Equal((ChatState.Printed, "b"), (records[1].State, records[1].Session));
     }
 
+    /// <summary>The one line that shows message id as unknown.</summary>
+    static int UnknownLines(string shown, long id) => Reasons(shown).Count(r => r.StartsWith($"nst: message {id}: unknown:", StringComparison.Ordinal));
+
     [Fact]
-    public void C15_a_sent_message_from_another_producer_session_is_looked_for_from_a_new_mark_in_the_running_session()
+    public void C15_a_message_tried_in_another_producer_session_is_unknown_and_is_not_sent_again()
     {
         // At mark 0 in session b's transcript stands an earlier "hi", which is not the message session a was sent.
         var producer = new FakeProducer { Session = "b" };
         producer.Record("hi");
         new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
+        var pane = new FakePane("next");
+        Window(pane, producer).Run();
+        Assert.Equal(["next"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        Assert.Equal(0, Count(shown, Answered(1, "answer: hi")));
+        Assert.Equal(1, UnknownLines(shown, 1));
+        Assert.Contains(Reasons(shown), r => r.StartsWith("nst: message 1:", StringComparison.Ordinal) && r.Contains("session", StringComparison.Ordinal));
+        Assert.Contains(Answered(2, "answer: next"), shown);
+        var record = Journal()[0];
+        Assert.Equal((ChatState.Unknown, 0L, "a"), (record.State, record.Mark, record.Session));
+        Assert.False(string.IsNullOrEmpty(record.Reason));
+    }
+
+    [Fact]
+    public void C15_crash_point_1_before_the_send_the_message_is_journaled_as_tried_and_is_unknown_at_the_next_start_and_never_sent()
+    {
+        // The window dies after it journaled the send as tried and before agent prompt ran.
+        var producer = new FakeProducer { OnSend = _ => throw new Died() };
+        Assert.Throws<Died>(() => Window(new FakePane("hi"), producer).Run());
+        var tried = Assert.Single(Journal());
+        Assert.True(tried is { State: ChatState.Typed, Mark: >= 0, Session: "a" }, $"the journal holds {tried}");
+        producer.OnSend = null;
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Equal(0, producer.Delivered("hi"));
+        Assert.Equal(1, UnknownLines(pane.Shown.ToString(), 1));
+        Assert.Equal(0, Count(pane.Shown.ToString(), "producer [1]:"));
+        Assert.Equal(ChatState.Unknown, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
+    public void C15_crash_point_2_right_after_the_send_the_message_reaches_the_transcript_once_and_its_answer_prints_once()
+    {
+        // agent prompt returned and the window died before it journaled Sent; the busy agent writes the prompt a little later.
+        var producer = new FakeProducer { LagReads = 5 };
+        producer.AfterSend = _ => throw new Died();
+        Assert.Throws<Died>(() => Window(new FakePane("hi"), producer).Run());
+        var tried = Assert.Single(Journal());
+        Assert.True(tried is { State: ChatState.Typed, Mark: >= 0 }, $"the journal holds {tried}");
+        producer.AfterSend = null;
         var pane = new FakePane();
         Window(pane, producer).Run();
         Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
         Assert.Equal(1, Count(pane.Shown.ToString(), Answered(1, "answer: hi")));
-        var record = Assert.Single(Journal());
-        Assert.Equal((ChatState.Printed, 2L, "b"), (record.State, record.Mark, record.Session));
+        Assert.Equal(0, UnknownLines(pane.Shown.ToString(), 1));
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
+    public void C15_crash_point_3_right_after_the_transcript_match_the_answer_prints_once_at_the_next_start_and_nothing_is_resent()
+    {
+        var producer = new FakeProducer { Silent = true };
+        // The first call after the journal took the match is the window's next step, so dying there is dying right after it.
+        producer.OnCall = () => { if (Journal() is [{ State: ChatState.Delivered }]) throw new Died(); };
+        var first = new FakePane("hi");
+        Assert.Throws<Died>(() => Window(first, producer).Run());
+        producer.OnCall = null;
+        producer.Silent = false;
+        producer.Reply("answer: hi");
+        var second = new FakePane();
+        Window(second, producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Equal(1, Count(first.Shown.ToString() + second.Shown, Answered(1, "answer: hi")));
+        Assert.Equal(0, UnknownLines(first.Shown.ToString() + second.Shown, 1));
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
+    public void C15_crash_point_4_right_after_the_print_the_next_start_shows_the_answer_once_and_nothing_is_resent()
+    {
+        var producer = new FakeProducer();
+        // The answer reached the pane, and the window died before it journaled Printed.
+        var first = new FakePane("hi") { AfterWrite = text => { if (text.StartsWith("producer [1]:", StringComparison.Ordinal)) throw new Died(); } };
+        Assert.Throws<Died>(() => Window(first, producer).Run());
+        Assert.Equal(1, Count(first.Shown.ToString(), Answered(1, "answer: hi")));
+        var second = new FakePane();
+        Window(second, producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Equal(1, Count(second.Shown.ToString(), Answered(1, "answer: hi")));
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void C15_a_window_reopened_while_a_sent_message_is_not_yet_in_the_transcript_never_sends_it_again(bool lands)
+    {
+        var producer = new FakeProducer();
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
+        if (lands) producer.Land("hi", reads: 5);
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Equal(lands ? 1 : 0, producer.Delivered("hi"));
+        var shown = pane.Shown.ToString();
+        Assert.Equal(lands ? 1 : 0, Count(shown, Answered(1, "answer: hi")));
+        Assert.Equal(lands ? 0 : 1, UnknownLines(shown, 1));
+        Assert.Equal(lands ? ChatState.Printed : ChatState.Unknown, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
+    public void C15_an_unknown_message_that_reaches_the_transcript_later_while_the_window_runs_prints_its_answer_once()
+    {
+        var producer = new FakeProducer();
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
+        producer.Land("hi", reads: 60);
+        var pane = new FakePane { HoldMs = 3000 };
+        Window(pane, producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+        var shown = pane.Shown.ToString();
+        Assert.Equal(1, UnknownLines(shown, 1));
+        Assert.Equal(1, Count(shown, Answered(1, "answer: hi")));
+        Assert.True(shown.IndexOf("nst: message 1: unknown:", StringComparison.Ordinal) < shown.IndexOf(Answered(1, "answer: hi"), StringComparison.Ordinal));
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
     }
 
     [Fact]
@@ -396,7 +512,10 @@ public sealed class ChatWindowContractTests : IDisposable
         var producer = new FakeProducer();
         producer.OnSend = _ => seen = Journal();
         Window(new FakePane("hi"), producer).Run();
-        Assert.Equal("hi", Assert.Single(seen!).Text);
+        // The mark and its session, journaled before agent prompt runs, are the record that a send was tried.
+        var tried = Assert.Single(seen!);
+        Assert.Equal(("hi", ChatState.Typed, "a"), (tried.Text, tried.State, tried.Session));
+        Assert.True(tried.Mark >= 0);
     }
 
     [Fact]
@@ -408,7 +527,7 @@ public sealed class ChatWindowContractTests : IDisposable
         var journal = new ChatJournal(JournalFile);
         journal.Put(new(1, "b", ChatState.Sent, 0));
         journal.Put(new(2, "c", ChatState.Delivered, 2));
-        journal.Put(new(3, "a", ChatState.Typed, 4));
+        journal.Put(new(3, "a", ChatState.Typed, -1));
         var pane = new FakePane("new");
         Window(pane, producer).Run();
         Assert.Equal(["a", "new"], producer.Sends);
@@ -531,7 +650,7 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.Equal([(1L, said), (2L, "second\nline")], records.Select(r => (r.Id, r.Text)));
         Assert.All(records, r => Assert.True(
             r.State is ChatState.Printed or ChatState.Typed or ChatState.Sent or ChatState.Delivered
-            || r.State is ChatState.Unanswered or ChatState.Unsent && !string.IsNullOrEmpty(r.Reason)));
+            || r.State is ChatState.Unanswered or ChatState.Unsent or ChatState.Unknown && !string.IsNullOrEmpty(r.Reason)));
         Assert.Equal(ChatState.Printed, records[1].State);
     }
 
@@ -574,9 +693,19 @@ sealed class FakePane(params string[] lines) : IChatPane
     /// <summary>When set, the pane takes this many characters in all, then closes.</summary>
     public int? CloseAfterChars { get; init; }
 
+    /// <summary>Runs after each write has reached the pane.</summary>
+    public Action<string>? AfterWrite { get; init; }
+
+    /// <summary>How long input goes on, typing nothing, after the last line, as an owner who has not typed yet.</summary>
+    public int HoldMs { get; init; }
+
     public string? ReadLine()
     {
-        if (!typed.TryDequeue(out var line)) return null;
+        if (!typed.TryDequeue(out var line))
+        {
+            if (HoldMs > 0) Thread.Sleep(HoldMs);
+            return null;
+        }
         return line == Unreadable ? throw new InvalidOperationException("the line holds bytes that are not UTF-8") : line;
     }
 
@@ -590,6 +719,7 @@ sealed class FakePane(params string[] lines) : IChatPane
             throw new IOException("the pane closed");
         }
         Shown.Append(text);
+        AfterWrite?.Invoke(text);
     }
 }
 
@@ -598,12 +728,25 @@ sealed class FakeProducer : IProducerLink
 {
     readonly List<TranscriptEntry> transcript = [];
 
+    /// <summary>A message the producer took that reaches its transcript only after so many more reads of it.</summary>
+    (string Text, int Reads)? landing;
+
     /// <summary>Every text Send was handed, in order, the failed sends among them.</summary>
     public List<string> Sends { get; } = [];
 
     public Func<string, string> Answer { get; set; } = text => "answer: " + text;
 
     public Action<string>? OnSend { get; set; }
+
+    /// <summary>Runs once a send has returned, as herdr answering that it wrote the prompt.</summary>
+    public Action<string>? AfterSend { get; set; }
+
+    /// <summary>Runs at the start of every call the window makes.</summary>
+    public Action? OnCall { get; set; }
+
+    /// <summary>When above zero, a successful send reaches the transcript only after this many reads of it, as an agent
+    /// busy with a turn writes a prompt it took later.</summary>
+    public int LagReads { get; set; }
 
     /// <summary>Running answers false this many times first.</summary>
     public int DownFor { get; set; }
@@ -638,7 +781,11 @@ sealed class FakeProducer : IProducerLink
     void Present()
     {
         if (Gone) throw new SessionGone("the agents' session is gone");
+        OnCall?.Invoke();
     }
+
+    /// <summary>Puts text in the transcript, as Record does, after reads more reads of it.</summary>
+    public void Land(string text, int reads) => landing = (text, reads);
 
     public bool Running()
     {
@@ -659,7 +806,9 @@ sealed class FakeProducer : IProducerLink
             DownFor += DownAfterFailedSend;
             throw new InvalidOperationException("herdr agent prompt: exit 1 timeout");
         }
-        Record(text);
+        if (LagReads > 0) Land(text, LagReads);
+        else Record(text);
+        AfterSend?.Invoke(text);
     }
 
     /// <summary>Puts text in the transcript as the owner's message and, unless silent or crashing, the answer after it.</summary>
@@ -682,6 +831,15 @@ sealed class FakeProducer : IProducerLink
     public IReadOnlyList<TranscriptEntry> After(long position)
     {
         Present();
+        if (landing is { } l)
+        {
+            landing = l.Reads <= 1 ? null : (l.Text, l.Reads - 1);
+            if (landing is null) Record(l.Text);
+        }
         return transcript.Skip((int)position).ToList();
     }
 }
+
+/// <summary>The chat window's process dying at one point of its work: thrown by a fake, it is caught nowhere in the window, so
+/// nothing after that point runs and the journal on disk is all the next start has.</summary>
+sealed class Died() : Exception("the chat window's process died here");
