@@ -74,6 +74,13 @@ public sealed class GuardTests : IDisposable
     [Fact]
     public void Refuses_a_commit_in_a_repository_without_the_commit_hook() => Assert.NotNull(Reason("git commit -m fix", hooked: false));
 
+    /// <summary>The guard checks the hook before anything runs, so a delete earlier in the call, or beside it in a pipe, could remove it first.</summary>
+    [Theory]
+    [InlineData("rm .git/hooks/commit-msg; git commit -m fix")]
+    [InlineData("rm -rf .git/hooks && git commit -m fix")]
+    [InlineData("git commit -m fix | rm .git/hooks/commit-msg")]
+    public void Refuses_a_commit_in_the_same_call_as_a_delete(string call) => Assert.NotNull(Reason(call));
+
     [Fact]
     public void Refuses_every_delete_when_the_machine_file_lists_no_protected_repositories() =>
         Assert.NotNull(Reason("rm -rf bin", listed: false));

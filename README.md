@@ -96,7 +96,8 @@ allowlist names.
 - `git commit` runs only in a repository with nst's commit-msg hook. `nst commit-hook` installs it into the repository of
   the current folder, and leaves another commit-msg hook in place. git hands the hook the message it is about to store,
   trailers included, and the hook stops a commit whose message matches a pattern in the machine file's `AiCredit` list,
-  or every commit without that list.
+  or every commit without that list. The hook is checked before the call runs, so a call that commits may delete
+  nothing: a delete in it could remove the hook first.
 - Any error while judging refuses the call and names the error.
 
 `nst guard <command> [cwd]` judges one call. A consumer tab runs it on every call its agent makes: `nst consumer` writes
