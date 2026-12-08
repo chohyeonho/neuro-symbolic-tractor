@@ -387,6 +387,8 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         var until = Now + limits.AnswerMs;
         while (true)
         {
+            // Earlier messages' answers print first, so answers that are both in the transcript print in message order.
+            Late();
             var (seen, answer) = Look(m);
             if (seen && m.State != ChatState.Delivered) m = Put(m with { State = ChatState.Delivered });
             if (answer is not null) { Print(m, answer); return null; }
@@ -414,7 +416,6 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
                 return null;
             }
             Pump();
-            Late();
             Thread.Sleep(StepMs);
         }
     }
@@ -448,15 +449,31 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         }
     }
 
-    /// <summary>Prints the answers that came for messages that waited their limit.</summary>
+    /// <summary>Prints the answers that came for messages that waited their limit, in id order, each journaled as Delivered
+    /// before it prints, and ends the ones whose producer session changed.</summary>
     void Late()
     {
-        foreach (var m in late.ToList())
+        foreach (var watched in late.OrderBy(r => r.Id).ToList())
         {
+            var m = watched;
+            // A mark indexes one session's transcript, so it is never read against another session's.
+            if (Moved(m))
+            {
+                late.Remove(m);
+                if (m.State == ChatState.Delivered) SessionChanged(m);
+                else if (m.State == ChatState.Sent)
+                    Unknown(m, "the producer's session changed before its transcript showed the message, so whether the producer took it is unknown; it is not sent again");
+                continue;
+            }
             var (seen, answer) = Look(m);
-            // Once the transcript shows it, an Unknown message is no longer unknown, so its reason goes.
-            if (answer is not null) { late.Remove(m); Print(m with { Reason = null }, answer); }
-            else if (seen && m.State != ChatState.Delivered) late[late.IndexOf(m)] = Put(m with { State = ChatState.Delivered, Reason = null });
+            // Once the transcript shows it, an Unknown message is no longer unknown, so its reason goes; a print cut off by a
+            // closing pane is then resumed at the next start.
+            if (seen && m.State != ChatState.Delivered)
+            {
+                m = Put(m with { State = ChatState.Delivered, Reason = null });
+                late[late.IndexOf(watched)] = m;
+            }
+            if (answer is not null) { late.Remove(m); Print(m, answer); }
         }
     }
 

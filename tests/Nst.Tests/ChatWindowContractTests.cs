@@ -319,6 +319,26 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
+    public void C13_an_unknown_messages_late_answer_cut_by_a_closing_pane_prints_whole_at_the_next_start()
+    {
+        var answer = string.Concat(Enumerable.Repeat("abcdefghij", 100));
+        var producer = new FakeProducer { Answer = _ => answer };
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
+        producer.Land("hi", reads: 60);
+        // The unknown line is about 230 characters, so the pane closes inside the answer that follows it.
+        var first = new FakePane { HoldMs = 3000, CloseAfterChars = 600 };
+        Window(first, producer).Run();
+        Assert.Equal(1, UnknownLines(first.Shown.ToString(), 1));
+        Assert.Equal(0, Count(first.Shown.ToString(), Answered(1, answer)));
+        Assert.Equal(ChatState.Delivered, Assert.Single(Journal()).State);
+        var second = new FakePane();
+        Window(second, producer).Run();
+        Assert.Equal(1, Count(second.Shown.ToString(), Answered(1, answer)));
+        Assert.Empty(producer.Sends);
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
     public void C14_a_producer_that_crashes_after_delivery_leaves_the_message_unanswered_and_unsent_again()
     {
         var producer = new FakeProducer { CrashOnDelivery = true };
@@ -359,6 +379,31 @@ public sealed class ChatWindowContractTests : IDisposable
         var records = Journal();
         Assert.Equal((ChatState.Unanswered, "the producer's session changed after the message reached it; it is not sent again"), (records[0].State, records[0].Reason));
         Assert.Single(Reasons(pane.Shown.ToString()), r => r.StartsWith("nst: message 1: the producer's session changed", StringComparison.Ordinal));
+        Assert.Equal((ChatState.Printed, "b"), (records[1].State, records[1].Session));
+    }
+
+    [Fact]
+    public void C14_a_late_message_from_another_producer_session_never_takes_an_answer_of_the_new_session()
+    {
+        var producer = new FakeProducer { Silent = true };
+        // Message 1 waited its limit in session a; the producer comes back in session b before message 2 is delivered.
+        var pane = new FakePane("hi", "hi")
+        {
+            HoldMs = 500,
+            AfterWrite = text =>
+            {
+                if (!text.StartsWith("nst: message 1: no answer", StringComparison.Ordinal)) return;
+                producer.Switch("b");
+                producer.Silent = false;
+            },
+        };
+        Window(pane, producer).Run();
+        Assert.Equal(["hi", "hi"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        Assert.Equal(0, Count(shown, "producer [1]:"));
+        Assert.Equal(1, Count(shown, Answered(2, "answer: hi")));
+        var records = Journal();
+        Assert.Equal((ChatState.Unanswered, "the producer's session changed after the message reached it; it is not sent again"), (records[0].State, records[0].Reason));
         Assert.Equal((ChatState.Printed, "b"), (records[1].State, records[1].Session));
     }
 
@@ -611,6 +656,26 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.Equal(Answered(1, "answer: one") + Answered(2, "answer: two") + Answered(3, "answer: three"), pane.Shown.ToString());
     }
 
+    [Fact]
+    public void C17_a_late_answer_that_lands_with_the_next_answer_prints_first()
+    {
+        var producer = new FakeProducer { Silent = true };
+        // Message 1 waited its limit; its answer lands just before message 2 and its answer.
+        producer.OnSend = text =>
+        {
+            if (text != "two") return;
+            producer.Reply("answer: one");
+            producer.Silent = false;
+        };
+        var pane = new FakePane("one", "two") { HoldMs = 500 };
+        Window(pane, producer, Limits with { AnswerMs = 100 }).Run();
+        Assert.Equal(["one", "two"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        var first = shown.IndexOf(Answered(1, "answer: one"), StringComparison.Ordinal);
+        var second = shown.IndexOf(Answered(2, "answer: two"), StringComparison.Ordinal);
+        Assert.True(first >= 0 && second >= 0 && first < second, $"the pane shows:\n{shown}");
+    }
+
     [Theory]
     [InlineData("long")]
     [InlineData("control")]
@@ -783,6 +848,14 @@ sealed class FakeProducer : IProducerLink
     {
         if (Gone) throw new SessionGone("the agents' session is gone");
         OnCall?.Invoke();
+    }
+
+    /// <summary>The producer comes back in another agent session, whose transcript starts empty.</summary>
+    public void Switch(string session)
+    {
+        Session = session;
+        transcript.Clear();
+        landing = null;
     }
 
     /// <summary>Puts text in the transcript, as Record does, after reads more reads of it.</summary>
