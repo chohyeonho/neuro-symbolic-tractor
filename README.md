@@ -33,8 +33,9 @@ A consumer works inside Herdr: `nst consumer` opens a Herdr session in the curre
 file's `SessionProgram` list names to its pane, quoted for the pane's shell so that every element arrives unchanged, and
 prints the session, the pane and the line it sent as JSON. It quotes for PowerShell, cmd, fish and the POSIX shells, and
 refuses any other shell. An element Windows PowerShell or cmd would drop or change (empty, holding a double quote, ending
-in a backslash, or a `%` in cmd) is refused. Herdr answers once the line is queued, so whether the program started shows
-in the pane. The session stays open for the consumer; attach to it with Herdr to watch it.
+in a backslash, or a `%` in cmd) is refused. So is a control character, such as a line break or an escape, in any shell:
+the line is typed into a terminal, which acts on it. Herdr answers once the line is queued, so whether the program
+started shows in the pane. The session stays open for the consumer; attach to it with Herdr to watch it.
 
 ## Adding an action
 

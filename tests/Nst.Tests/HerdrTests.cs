@@ -138,6 +138,11 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     [InlineData("pwsh", "C:\\a b\\")]
     [InlineData("cmd", "%PATH%")]
     [InlineData("nu", "status")]
+    [InlineData("bash", "a\nexit")]
+    [InlineData("sh", "a\rb")]
+    [InlineData("pwsh", "a\tb")]
+    [InlineData("fish", "\u001b[2J")]
+    [InlineData("zsh", "a\u0007")]
     public void Refuses_a_consumer_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument) =>
         Assert.Throws<InvalidOperationException>(() => ConsumerSession.Line(shell, ["git", argument]));
 

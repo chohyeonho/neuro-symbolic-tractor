@@ -20,13 +20,16 @@ public sealed class ConsumerSession(Herdr herdr)
     }
 
     /// <summary>The command line that runs program in shell with every argument arriving unchanged.</summary>
-    /// <remarks>Refuses what the shell would change: for Windows PowerShell an empty argument, a double quote or a trailing
-    /// backslash, for cmd also a %; and a shell whose quoting nst does not know.</remarks>
+    /// <remarks>Refuses a control character in any shell, since the line is typed into a terminal where a line break or an
+    /// escape acts instead of arriving. Refuses what the shell would change: for Windows PowerShell an empty argument, a
+    /// double quote or a trailing backslash, for cmd also a %; and a shell whose quoting nst does not know.</remarks>
     public static string Line(string shell, IReadOnlyList<string> program)
     {
         for (var i = 0; i < program.Count; i++)
         {
             var a = program[i];
+            if (a.Any(char.IsControl))
+                throw new InvalidOperationException($"SessionProgram element {i} holds a control character (U+{(int)a.First(char.IsControl):X4}), which a terminal acts on instead of passing.");
             var changed = shell switch
             {
                 "powershell" or "pwsh" => a.Length == 0 || a.Contains('"') || a.EndsWith('\\'),
