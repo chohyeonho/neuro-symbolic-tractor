@@ -178,10 +178,12 @@ public sealed class Herdr(string exe, int timeoutMs)
             string Root(string field) => Field<string>(created, "workspace create", "result", "root_pane", field);
             return new(name, Root("pane_id"), Root("tab_id"), Root("workspace_id"));
         }
-        catch
+        catch (Exception e)
         {
-            Abandon(new(name, ""));
-            if (!server.HasExited) server.Kill(entireProcessTree: true);
+            var left = Abandon(new(name, ""), e);
+            // Killing the server this call started stops the session even when herdr would not.
+            if (!server.HasExited) { server.Kill(entireProcessTree: true); left = null; }
+            if (left is not null) throw left;
             throw;
         }
     }
@@ -277,11 +279,15 @@ public sealed class Herdr(string exe, int timeoutMs)
         if (first is not null) throw first;
     }
 
-    /// <summary>Closes a session after another failure, which stays the error: a failure to close is dropped.</summary>
-    public void Abandon(Session session)
+    /// <summary>Closes a session after failure; returns null when it closed, else failure naming the session left running and how to stop it.</summary>
+    /// <remarks>A session left running would be found by the next nst up, which then attaches to it instead of starting a producer.</remarks>
+    public Exception? Abandon(Session session, Exception failure)
     {
-        try { Close(session); }
-        catch (InvalidOperationException) { }
+        try { Close(session); return null; }
+        catch (InvalidOperationException e)
+        {
+            return new InvalidOperationException($"{failure.Message}; the herdr session {session.Name} may still be running ({e.Message}): stop it with {exe} --session {session.Name} session stop {session.Name} before trying again", failure);
+        }
     }
 
     /// <summary>Whether herdr lists the session name as running.</summary>
@@ -323,7 +329,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         var herdr = Pinned();
         var session = herdr.Open(Environment.CurrentDirectory);
         try { output.Write(herdr.Read(session)); }
-        catch { herdr.Abandon(session); throw; }
+        catch (Exception e) { if (herdr.Abandon(session, e) is { } left) throw left; throw; }
         herdr.Close(session);
         return 0;
     }

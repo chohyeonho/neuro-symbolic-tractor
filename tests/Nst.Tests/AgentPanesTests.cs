@@ -310,6 +310,24 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void Up_names_the_session_it_could_not_stop_after_the_producer_could_not_start()
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        var name = AgentPanes.SessionName(work);
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[]}", $"{{\"sessions\":[{{\"name\":\"{name}\",\"running\":true}}]}}"],
+            ["workspace create"] = ["{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\"}}}"],
+            ["tab rename"] = ["{\"result\":{\"tab\":{}}}"],
+            ["pane process-info"] = [$"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"bash\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(root)}}}]}}}}}}"],
+            ["session stop"] = ["{\"error\":\"timed out\"}"],
+        });
+        var thrown = Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Up(["git"], work)).Message;
+        Assert.Contains($"not {work}", thrown);
+        Assert.Contains($"{name} may still be running", thrown);
+    }
+
+    [Fact]
     public void A_consumer_tab_keeps_a_folder_and_label_outside_ascii()
     {
         var herdr = installed.Herdr;

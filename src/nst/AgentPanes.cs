@@ -31,7 +31,7 @@ public sealed class AgentPanes(Herdr herdr)
             herdr.Run(session, session.Pane, Line(herdr.PaneShell(session, session.Pane), program, cwd));
             return new(session, session.Pane);
         }
-        catch { herdr.Abandon(session); throw; }
+        catch (Exception e) { if (herdr.Abandon(session, e) is { } left) throw left; throw; }
     }
 
     /// <summary>A consumer tab labeled label in the running session name, in folder, running program; returns its pane and the folder Herdr reports for it.</summary>
