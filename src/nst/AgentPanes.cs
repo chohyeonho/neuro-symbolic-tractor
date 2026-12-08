@@ -140,7 +140,7 @@ public sealed class AgentPanes(Herdr herdr)
             if (changed)
                 throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash, in PowerShell the stop-parsing token --% even quoted, or, in cmd, a % or !.");
             // A batch launcher, such as an npm shim, gets its arguments through cmd, which expands %VAR% even when PowerShell quoted them.
-            if (shell is "powershell" or "pwsh" && a.Contains('%') && Batch(program[0]))
+            if (shell is "powershell" or "pwsh" && a.Contains('%') && Batch(program[0], folder))
                 throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd expands % in its arguments.");
         }
         // fish reads \\ and \' inside single quotes; the POSIX shells read nothing there but the closing quote.
@@ -162,16 +162,19 @@ public sealed class AgentPanes(Herdr herdr)
         return line;
     }
 
-    /// <summary>Whether program runs as a Windows batch file: named .cmd or .bat, or a bare name whose first match on PATH, by PATHEXT, is one.</summary>
-    static bool Batch(string program)
+    /// <summary>Whether program runs as a Windows batch file: named .cmd or .bat, or, without an extension, first found by PATHEXT as one, on PATH for a bare name or at its path, from folder when relative.</summary>
+    static bool Batch(string program, string? folder)
     {
         static bool IsBatch(string ext) => ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase) || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase);
         if (Path.HasExtension(program)) return IsBatch(Path.GetExtension(program));
-        if (!OperatingSystem.IsWindows() || program.Contains('/') || program.Contains('\\')) return false;
+        if (!OperatingSystem.IsWindows()) return false;
         var exts = (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        IEnumerable<string> places = program.Contains('/') || program.Contains('\\')
+            ? [Path.IsPathRooted(program) ? program : Path.Join(folder ?? Environment.CurrentDirectory, program)]
+            : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Select(dir => Path.Join(dir.Trim('"'), program));
+        foreach (var place in places)
             foreach (var ext in exts)
-                if (File.Exists(Path.Join(dir.Trim('"'), program + ext))) return IsBatch(ext);
+                if (File.Exists(place + ext)) return IsBatch(ext);
         return false;
     }
 

@@ -38,6 +38,16 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void Refuses_a_percent_sign_for_a_batch_launcher_named_by_a_path_without_its_extension()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows finds a batch file by PATHEXT");
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        File.WriteAllText(Path.Combine(dir, "agent.cmd"), "@echo %1\r\n");
+        Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("powershell", [@".\agent", "50%"], dir));
+        Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("powershell", [Path.Combine(dir, "agent"), "50%"]));
+    }
+
+    [Fact]
     public void Passes_a_percent_sign_to_a_launcher_that_is_no_batch_file() =>
         Assert.Equal("& 'agent.exe' '50%'", AgentPanes.Line("powershell", ["agent.exe", "50%"]));
 
