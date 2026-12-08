@@ -50,6 +50,13 @@ public sealed class GuardTests : IDisposable
     [InlineData("rm -r parent")]
     public void Refuses_a_call_that_fits_no_shape_or_is_not_plain(string call) => Assert.NotNull(Reason(call));
 
+    /// <summary>Windows PowerShell 5.1 wraps a word holding a space in " without escaping, so a " inside it, or a \ ending it,
+    /// splits it into several arguments, here --no-verify.</summary>
+    [Theory]
+    [InlineData("git commit -m 'm\" --no-verify --allow-empty -m \"Co-Authored-By: Bot'")]
+    [InlineData("git commit -m 'fix the path C:\\'")]
+    public void Refuses_a_double_quote_inside_single_quotes_or_a_backslash_ending_them(string call) => Assert.NotNull(Reason(call));
+
     [Theory]
     [InlineData(".git")]
     [InlineData(".git/objects")]

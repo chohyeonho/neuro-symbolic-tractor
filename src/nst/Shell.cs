@@ -6,7 +6,7 @@ public static class Shell
 {
     /// <summary>The commands in call, each a list of words, or why nst does not read the call.</summary>
     /// <remarks>Commands are joined by ;, &amp;&amp;, ||, | or a new line. A word is either plain characters or one whole
-    /// quoted string: single quotes, or double quotes holding no $, backtick or backslash.</remarks>
+    /// quoted string: single quotes holding no double quote and not ending in a backslash, or double quotes holding no $, backtick or backslash.</remarks>
     public static (List<List<string>> Commands, string? Unread) Read(string call)
     {
         var commands = new List<List<string>>();
@@ -31,6 +31,8 @@ public static class Shell
                 var text = call[(i + 1)..end];
                 if (text.Length == 0) return ([], "an empty quoted word, which Windows PowerShell drops");
                 if (c == '"' && text.IndexOfAny(['$', '`', '\\']) >= 0) return ([], "$, a backtick or a backslash inside double quotes");
+                if (c == '\'' && (text.Contains('"') || text.EndsWith('\\')))
+                    return ([], "a double quote inside single quotes, or a backslash ending them, which Windows PowerShell hands a program as more arguments");
                 if (text.IndexOfAny(Typographic) >= 0) return ([], "a typographic quote, which PowerShell reads as a quote");
                 if (end + 1 < call.Length && !Ends(call[end + 1])) return ([], "a quoted string joined to more text");
                 words.Add(text);
