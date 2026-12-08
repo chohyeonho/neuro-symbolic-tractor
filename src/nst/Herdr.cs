@@ -270,8 +270,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>The name of the shell running in one of the session's panes, as PaneShell(session) gives it for the root pane.</summary>
     public string PaneShell(Session session, string pane)
     {
-        JsonNode? shell = null;
-        Wait.For(ms => (shell = ForegroundShell(session, pane, ms)) is not null, timeoutMs, $"herdr pane {pane} reported no shell in the foreground");
+        var shell = AwaitShell(session, pane);
         // A login shell names itself with a leading dash, as -bash.
         return Path.GetFileNameWithoutExtension(Field<string>(shell, "pane process-info", "argv0").Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
     }
@@ -279,8 +278,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>The folder the shell in one of the session's panes stands in, once that shell is in the foreground.</summary>
     public string PaneFolder(Session session, string pane)
     {
-        JsonNode? shell = null;
-        Wait.For(ms => (shell = ForegroundShell(session, pane, ms)) is not null, timeoutMs, $"herdr pane {pane} reported no shell in the foreground");
+        var shell = AwaitShell(session, pane);
         return Path.TrimEndingDirectorySeparator(Field<string>(shell, "pane process-info", "cwd"));
     }
 
@@ -288,6 +286,31 @@ public sealed class Herdr(string exe, int timeoutMs)
     public IReadOnlyList<(string Tab, string Label, string Workspace)> Tabs(string name) =>
         Field<JsonArray>(Json(name, "tab", "list"), "tab list", "result", "tabs")
             .Select(t => (Field<string>(t, "tab list", "tab_id"), Field<string>(t, "tab list", "label"), Field<string>(t, "tab list", "workspace_id"))).ToList();
+
+    /// <summary>The pane's shell once it is in the foreground at its prompt, waiting up to the timeout.</summary>
+    /// <remarks>A failure also names the programs the shell ran at any ask, since the last ask can fail for another reason,
+    /// such as a herdr call that was slow on a loaded host.</remarks>
+    JsonNode AwaitShell(Session session, string pane)
+    {
+        JsonNode? shell = null;
+        string? busy = null;
+        try
+        {
+            Wait.For(ms =>
+            {
+                try { return (shell = ForegroundShell(session, pane, ms)) is not null; }
+                catch (ShellBusy e) { busy = e.Message; throw; }
+            }, timeoutMs, $"herdr pane {pane} reported no shell in the foreground");
+        }
+        catch (InvalidOperationException e) when (busy is not null && !e.Message.Contains(busy, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"{e.Message}; the shell still ran programs: {busy}", e);
+        }
+        return shell!;
+    }
+
+    /// <summary>A pane whose shell is in the foreground while a program it started still runs.</summary>
+    sealed class ShellBusy(string message) : InvalidOperationException(message);
 
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
     /// <remarks>On Windows, Herdr reports the shell in the foreground even while a program it started runs, so there the shell
@@ -299,7 +322,7 @@ public sealed class Herdr(string exe, int timeoutMs)
         var shellPid = Id(info["shell_pid"]);
         var shell = (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
         if (shell is not null && OperatingSystem.IsWindows() && ShellChildren.Of(shellPid!.Value) is { Count: > 0 } running)
-            throw new InvalidOperationException($"herdr pane {pane}: its shell still runs {string.Join(", ", running)}");
+            throw new ShellBusy($"herdr pane {pane}: its shell still runs {string.Join(", ", running)}");
         return shell;
     }
 
