@@ -77,10 +77,10 @@ public sealed class CommitHookTests : IDisposable
         var file = Path.Combine(root, "commit-msg");
         var old = File.ReadAllText(file);
         const string line = "exec new-nst commit-msg \"$1\"";
-        using (var running = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var running = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
         {
             var refusal = CommitHook.Write(root, line);
-            Assert.Equal(old, new StreamReader(running).ReadToEnd());
+            Assert.Equal(old, running.ReadToEnd());
             Assert.Equal(refusal is null ? old.Replace("old-nst", "new-nst") : old, File.ReadAllText(file));
         }
         Assert.Equal([file], Directory.GetFiles(root));
