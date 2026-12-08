@@ -366,6 +366,13 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
             }
             // The producer may have taken it while the window could not read its transcript.
             else if (m.Mark >= 0 && Seen(m)) return Put(m with { State = ChatState.Delivered });
+            // The journal holds Delivered only once the transcript showed the message, so the producer took it and never gets it twice.
+            if (m.State == ChatState.Delivered)
+            {
+                const string reason = "the journal shows the producer took it but its transcript no longer holds it; it is not sent again";
+                Say(m.Id, reason);
+                return Put(m with { State = ChatState.Unanswered, Reason = reason });
+            }
             m = Put(m with { Mark = producer.End(), Session = producer.Session });
             try { producer.Send(m.Text); }
             catch (InvalidOperationException e) when (e is not SessionGone)

@@ -622,6 +622,19 @@ public sealed class ChatWindowContractTests : IDisposable
         Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
     }
 
+    [Fact]
+    public void C16_a_delivered_message_the_transcript_no_longer_shows_is_not_sent_again()
+    {
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Delivered, 0, Session: "a"));
+        var producer = new FakeProducer { DownFor = 3 };
+        var pane = new FakePane { HoldMs = 500 };
+        Window(pane, producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Single(Reasons(pane.Shown.ToString()), r => r.StartsWith(
+            "nst: message 1: the journal shows the producer took it but its transcript no longer holds it", StringComparison.Ordinal));
+        Assert.Equal(ChatState.Unanswered, Assert.Single(Journal()).State);
+    }
+
     /// <summary>A producer busy with a turn of its own: the agent writes what it is sent the way it writes a prompt that
     /// arrives mid-turn, as queue lines and an attachment and no user line, and answers inside that turn.</summary>
     sealed class QueuingProducer(string file) : IProducerLink
