@@ -35,6 +35,34 @@ public sealed class ChatLinkTests : IDisposable
 
     internal static string Bookkeeping() => new JsonObject { ["type"] = "system", ["subtype"] = "stop_hook_summary" }.ToJsonString();
 
+    /// <summary>An attachment the agent writes for one Stop hook that ran: hook_success, or hook_blocking_error when the hook
+    /// blocked the stop and the turn goes on.</summary>
+    static string StopHook(string type) => new JsonObject
+    {
+        ["type"] = "attachment",
+        ["attachment"] = new JsonObject { ["type"] = type, ["hookName"] = "Stop", ["hookEvent"] = "Stop" },
+    }.ToJsonString();
+
+    /// <summary>A line the agent writes beside the turn, outside its chain of lines, whenever it makes a request.</summary>
+    static string Beside() => new JsonObject { ["type"] = "data-flow-records", ["sessionId"] = "s-1" }.ToJsonString();
+
+    /// <summary>The lines the agent writes, in its recorded order, for a reply a Stop hook blocks and the reply the producer
+    /// gives after the block: the first stop, its hooks, the hook's feedback as a meta user line, the block, the hooks'
+    /// summary, then the continued reply and the hooks that let it end the turn.</summary>
+    internal static string[] Blocked(string text, string first, string then) =>
+    [
+        Chained(Owner(text), "u1", null),
+        Chained(Block("m1", "end_turn", "thinking"), "a1", "u1"), Chained(Block("m1", "end_turn", "text", first), "a2", "a1"), Beside(),
+        Chained(StopHook("hook_success"), "h1", "a2"),
+        Chained(Meta("Stop hook feedback:\nsay more"), "h2", "h1"),
+        Chained(StopHook("hook_blocking_error"), "h3", "h2"),
+        Chained(Bookkeeping(), "h4", "h3"),
+        Beside(),
+        Chained(Block("m2", "end_turn", "text", then), "a3", "h4"),
+        Chained(StopHook("hook_success"), "h5", "a3"),
+        Chained(Bookkeeping(), "h6", "h5"),
+    ];
+
     /// <summary>The lines the agent writes for a prompt that arrives while it is mid-turn: the queue taking it, the queue
     /// handing it over, and the prompt folded into the running turn as an attachment of the kind mode.</summary>
     internal static string[] Queued(string text, string mode = "prompt") =>
@@ -123,6 +151,74 @@ public sealed class ChatLinkTests : IDisposable
         public long End() => transcript.End();
 
         public IReadOnlyList<TranscriptEntry> After(long position) => transcript.After(position);
+    }
+
+    [Fact]
+    public void A_stop_a_stop_hook_blocks_does_not_end_the_turn_and_no_stop_ends_it_before_its_hooks_ran()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        var transcript = new Transcript(file);
+        var lines = Blocked("hi", "first try", "answer: hi");
+        // Read as the agent writes each line: the turn ends only once the continued reply's hooks have run without a block.
+        for (var i = 0; i < lines.Length; i++)
+        {
+            Append(file, lines[i]);
+            var ends = transcript.After(0).Where(e => e.EndsTurn).Select(e => e.Text).ToList();
+            if (i < lines.Length - 1) Assert.True(ends.Count == 0, $"the turn ended after line {i}: {string.Join(", ", ends)}");
+            else Assert.Equal(["answer: hi"], ends);
+        }
+    }
+
+    [Fact]
+    public void A_stop_the_agent_goes_on_from_after_a_meta_line_does_not_end_the_turn()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        // The agent asks itself to go on after a reply that showed nothing: a meta user line, a request, and a reply on the same chain.
+        Append(file, Chained(Owner("hi"), "u1", null), Chained(Block("m1", "end_turn", "thinking"), "a1", "u1"),
+            Chained(Meta("[Your previous response had no visible output. Please continue.]"), "c1", "a1"), Beside(),
+            Chained(Block("m2", "end_turn", "text", "answer: hi"), "a2", "c1"), Chained(StopHook("hook_success"), "h1", "a2"), Chained(Bookkeeping(), "h2", "h1"));
+        Assert.Equal([(4L, "answer: hi")], new Transcript(file).After(0).Where(e => e.EndsTurn).Select(e => (e.Position, e.Text)));
+    }
+
+    [Fact]
+    public void The_window_prints_a_reply_a_stop_hook_blocked_and_the_reply_after_it_as_one_answer_once()
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        var producer = new BlockedProducer(file);
+        var pane = new FakePane("hi");
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        Assert.Equal("producer [1]:\nfirst try\n\nanswer: hi\n\n", pane.Shown.ToString());
+        Assert.Equal(ChatState.Printed, Assert.Single(new ChatJournal(Path.Combine(root, "chat.json")).Records()).State);
+    }
+
+    /// <summary>A producer whose Stop hook blocks its first reply once: it writes the recorded order up to the hooks' summary of
+    /// the block when it is sent a message, and the continued reply only after the window has read that much a few times.</summary>
+    sealed class BlockedProducer(string file) : IProducerLink
+    {
+        readonly Transcript transcript = new(file);
+
+        string[] rest = [];
+
+        int reads;
+
+        public bool Running() => true;
+
+        public string? Session => "s-1";
+
+        public void Send(string text)
+        {
+            var lines = Blocked(text, "first try", "answer: " + text);
+            Append(file, lines[..9]);
+            rest = lines[9..];
+        }
+
+        public long End() => transcript.End();
+
+        public IReadOnlyList<TranscriptEntry> After(long position)
+        {
+            if (rest.Length > 0 && ++reads == 3) { Append(file, rest); rest = []; }
+            return transcript.After(position);
+        }
     }
 
     [Fact]

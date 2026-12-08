@@ -53,8 +53,17 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 public sealed class Transcript(string file)
 {
     /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn, its
-    /// own uuid and its parent's in the agent's chain of lines, and the owner's message that chain runs back to.</summary>
-    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null);
+    /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, and what it
+    /// says about a stopping reply before it.</summary>
+    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null, Says After = Says.Ended);
+
+    /// <summary>What a line says about a stopping reply before it: that the turn ended there, nothing yet, or that a Stop hook
+    /// blocked the stop and the turn goes on.</summary>
+    enum Says { Ended, Nothing, Blocked }
+
+    /// <summary>Lines the agent writes beside the turn, outside its chain, whenever a prompt is queued or a request is made, so
+    /// also while its Stop hooks run.</summary>
+    static readonly HashSet<string> Beside = ["queue-operation", "api-request", "api-request-blob", "data-flow-records", "prompt_snapshot"];
 
     readonly List<Line> lines = [];
 
@@ -74,7 +83,7 @@ public sealed class Transcript(string file)
     }
 
     /// <summary>The owner's messages and the answer blocks at or after position; an answer block ends the turn when its reply
-    /// stops the turn and a later line shows the reply was written whole.</summary>
+    /// stops the turn and a later line shows the reply was written whole and the turn ended there.</summary>
     public IReadOnlyList<TranscriptEntry> After(long position)
     {
         Load();
@@ -83,14 +92,24 @@ public sealed class Transcript(string file)
         {
             var line = lines[i];
             if (line.Role == "user") entries.Add(new(i, "user", line.Text, false, i));
-            else if (line.Role == "assistant")
-            {
-                var next = i + 1 < lines.Count ? lines[i + 1] : null;
-                var last = next is not null && !(next.Role == "assistant" && next.Message == line.Message);
-                entries.Add(new(i, "assistant", line.Text, line.Stops && last, line.Owner));
-            }
+            else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner));
         }
         return entries;
+    }
+
+    /// <summary>Whether the turn ended at the reply block at i: the first later line that says anything is not a block of the
+    /// same reply, a reply on the same owner's chain, or a Stop hook's block of the stop.</summary>
+    bool Ended(int i)
+    {
+        var line = lines[i];
+        for (var j = i + 1; j < lines.Count; j++)
+        {
+            var next = lines[j];
+            if (next.Role == "assistant") return next.Message != line.Message && !(next.Owner is { } owner && owner == line.Owner);
+            if (next.After != Says.Nothing) return next.After == Says.Ended;
+        }
+        // A Stop hook may still block the stop, and the agent writes nothing while one runs, so the last line ends nothing yet.
+        return false;
     }
 
     /// <summary>Reads the whole lines added since the last read; a file that shrank or went away is read again from its start.</summary>
@@ -155,11 +174,18 @@ public sealed class Transcript(string file)
         if (node is JsonObject queued && queued["attachment"] is JsonObject attachment
             && Text(attachment["type"]) == "queued_command" && Text(attachment["commandMode"]) == "prompt")
             return Said(attachment["prompt"]) is { } prompt ? new("user", prompt, null, false) : Other;
-        if (node is not JsonObject entry || entry["message"] is not JsonObject message) return Other;
+        if (node is not JsonObject entry) return Other;
         var type = Text(entry["type"]);
+        if (type is not null && Beside.Contains(type)) return Other with { After = Says.Nothing };
+        // Each Stop hook that ran leaves an attachment; one that blocked the stop means the turn goes on.
+        if (entry["attachment"] is JsonObject hook && Text(hook["hookEvent"]) == "Stop")
+            return Other with { After = Text(hook["type"]) == "hook_blocking_error" ? Says.Blocked : Says.Nothing };
+        if (entry["message"] is not JsonObject message) return Other;
         var content = message["content"];
         var meta = entry["isMeta"] is JsonValue flag && flag.GetValueKind() == JsonValueKind.True;
-        if (type == "user" && Text(message["role"]) == "user" && !meta)
+        // A meta user line is the agent's own note, such as a Stop hook's feedback, and is no message of the owner.
+        if (type == "user" && meta) return Other with { After = Says.Nothing };
+        if (type == "user" && Text(message["role"]) == "user")
             // Tool results come back as user lines too, but their content is no text.
             return Said(content) is { } said ? new("user", said, null, false) : Other;
         if (type == "assistant")

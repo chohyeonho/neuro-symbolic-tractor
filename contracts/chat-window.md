@@ -8,8 +8,10 @@ producer's answer prints in the same pane.
 `nst up` opens a second tab, `chat`, beside `producer`. The tab runs `nst chat`, which is the chat window. The window reads
 what the owner types and sends each message to the producer agent's pane. It then reads the producer's answer from the
 producer's transcript, which is the JSONL record the agent writes for each session. It never reads the answer from the
-producer pane's screen. Every message, and how far it got, is kept in a journal, a JSON file next to the machine file.
-A window that stops, for any reason, picks up from that journal when it starts again.
+producer pane's screen. The answer is everything the producer replies until its turn ends. A stop that a Stop hook
+blocks does not end the turn, so the reply the producer gives after the block is part of the same answer. Every message,
+and how far it got, is kept in a journal, a JSON file next to the machine file. A window that stops, for any reason,
+picks up from that journal when it starts again.
 
 The clauses below describe the window through four parts:
 
