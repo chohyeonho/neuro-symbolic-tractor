@@ -82,7 +82,8 @@ line, its waits line and its end line were printed.
 - **C2** A work order is `nst order <folder> <task>`, two arguments. `WorkOrder.Parse` checks them, and
   `OrderJournal.Add` journals the order as Queued and gives it the next id, one more than the highest id in the journal.
   The order is journaled before any tab opens for it. Each try is journaled as Handing, with the try counted, before
-  the tab opens.
+  the tab opens. Before it is journaled, `OrderCheck` holds the task against his newest chat message and his recalled
+  lines (contracts/said-vs-answer.md S9 to S11); a refused order is not journaled.
 - **C3** The folder is a fully qualified path to a folder that exists, such as `C:\work\repo`. It is kept as its full
   path without a trailing separator. A relative path, a path that does not exist, a file, or a path holding a control
   character is refused. The reason names the folder, and nothing is journaled.

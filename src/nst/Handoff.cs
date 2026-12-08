@@ -273,12 +273,25 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     public static int Order(TextWriter output, string folder, string task)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
+        string session;
+        try { session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory)); }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        // The task is held against his newest chat message and his recalled lines before it is journaled (contracts/said-vs-answer.md).
+        var chat = new ChatJournal(ChatJournal.Of(session));
+        using var lines = new HippocampusLines(new EpisodeStore(), new Store(), () => new Embedder());
+        var check = new OrderCheck(new SaidCheck(lines, Jev.Configured(), SaidCheck.Floor(), "order"), () => [.. chat.Records().Select(r => r.Text)]);
+        return OrderIn(output, folder, task, new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured().TaskMax, check);
+    }
+
+    /// <summary>Journals the order in journal unless it is refused, by its form or by check, and prints its id or why not.</summary>
+    public static int OrderIn(TextWriter output, string folder, string task, OrderJournal journal, int taskMax, OrderCheck? check)
+    {
         long id;
         try
         {
-            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax);
-            var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
-            id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
+            var order = WorkOrder.Parse(folder, task, taskMax);
+            if (check?.Refusal(order.Task) is { } refused) throw new InvalidOperationException(refused + "; nothing was journaled");
+            id = journal.Add(order).Id;
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         Reply.Write(output, new JsonObject { ["id"] = id });

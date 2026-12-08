@@ -137,6 +137,9 @@ public sealed class ChatConsole(Stream input, Stream output) : IChatPane, IDispo
 /// <summary>The JSON file holding every accepted message and its state, replaced whole on each change.</summary>
 public sealed class ChatJournal(string file)
 {
+    /// <summary>The chat journal of the agents' session, next to the machine file.</summary>
+    public static string Of(string session) => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json");
+
     static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>Every message in the journal, in id order.</summary>
