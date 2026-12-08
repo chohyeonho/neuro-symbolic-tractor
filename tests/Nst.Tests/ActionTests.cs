@@ -26,11 +26,11 @@ static class SampleActions
         return 0;
     }
 
-    [NstAction("spill", "print lines, then fail")]
-    public static int Spill(TextWriter output, int lines)
+    [NstAction("spill", "print lines, then fail with a reason some lines long")]
+    public static int Spill(TextWriter output, int lines, string reason = "spilled", int reasonLines = 1)
     {
         for (var i = 0; i < lines; i++) output.WriteLine("x");
-        throw new InvalidOperationException("spilled");
+        throw new InvalidOperationException(string.Join("\n", Enumerable.Repeat(reason, reasonLines)));
     }
 }
 
@@ -53,18 +53,18 @@ public class ActionTests
     public void Prints_at_most_the_trusted_line_cap_set_in_the_settings_source()
     {
         var cap = Cap("NstMaxOutputLines");
-        Assert.Equal(cap, Run("say", "x", (cap * 2).ToString()).Count(c => c == '\n'));
+        Assert.Equal(cap - Actions.ReasonLines, Run("say", "x", (cap * 2).ToString()).Count(c => c == '\n'));
     }
 
     [Fact]
     public void Prints_at_most_the_trusted_character_cap_however_long_the_line() =>
-        Assert.Equal("0:".Length + Cap("NstMaxOutputChars"), Run("say", new string('x', Cap("NstMaxOutputChars") * 2), "1").Length);
+        Assert.Equal("0:".Length + Cap("NstMaxOutputChars") - Actions.ReasonChars, Run("say", new string('x', Cap("NstMaxOutputChars") * 2), "1").Length);
 
     [Fact]
     public void Caps_what_a_helper_prints_to_console_and_hands_it_to_the_callers_writer()
     {
         var cap = Cap("NstMaxOutputLines");
-        Assert.Equal(cap, Run("shout", "x", (cap * 2).ToString()).Count(c => c == '\n'));
+        Assert.Equal(cap - Actions.ReasonLines, Run("shout", "x", (cap * 2).ToString()).Count(c => c == '\n'));
     }
 
     [Theory]
@@ -87,10 +87,29 @@ public class ActionTests
         Assert.EndsWith("x\nspilled\n", Run("spill", (Cap("NstMaxOutputLines") * 2).ToString()));
 
     [Fact]
+    public void Keeps_a_long_failure_reason_after_spent_output_within_both_caps()
+    {
+        var (lines, chars) = (Cap("NstMaxOutputLines"), Cap("NstMaxOutputChars"));
+        var printed = Run("spill", (lines * 2).ToString(), new string('r', chars), "500")["1:".Length..];
+        Assert.Equal(lines, printed.Count(c => c == '\n'));
+        Assert.True(printed.Length <= chars, $"{printed.Length} chars");
+        Assert.EndsWith("x\n" + new string('r', Actions.ReasonChars - Environment.NewLine.Length) + "\n", printed);
+    }
+
+    [Fact]
+    public void Cuts_a_failure_reason_without_splitting_a_surrogate_pair()
+    {
+        var chars = Cap("NstMaxOutputChars");
+        var printed = Run("spill", "0", string.Concat(Enumerable.Repeat("\U0001F600", chars)))["1:".Length..].TrimEnd('\n');
+        Assert.Equal(Actions.ReasonChars - 2, printed.Length);
+        Assert.True(char.IsLowSurrogate(printed[^1]), "the reason ends inside a pair");
+    }
+
+    [Fact]
     public void Lists_every_action_as_json_from_the_model_that_runs_it() =>
         Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]},"
             + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
-            + "{\"name\":\"spill\",\"help\":\"print lines, then fail\",\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false}]}]\n",
+            + "{\"name\":\"spill\",\"help\":\"print lines, then fail with a reason some lines long\",\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false},{\"name\":\"reason\",\"type\":\"string\",\"optional\":true},{\"name\":\"reasonLines\",\"type\":\"int\",\"optional\":true}]}]\n",
             Run("actions", "--json"));
 
     [Theory]

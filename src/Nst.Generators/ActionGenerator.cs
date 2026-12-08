@@ -47,15 +47,23 @@ public sealed class ActionGenerator : IIncrementalGenerator
             /// <summary>The lines and characters one call may still print, shared by every writer the call prints through.</summary>
             internal sealed class NstBudget
             {
-                readonly int maxLines, maxChars;
+                readonly int maxLines, maxChars, reasonLines, reasonChars;
                 int lines, chars;
-                public NstBudget(int maxLines, int maxChars) { this.maxLines = maxLines; this.maxChars = maxChars; }
-                /// <summary>Whether c may still be printed, counting it if so.</summary>
-                public bool Take(char c)
+                public NstBudget(int maxLines, int maxChars, int reasonLines, int reasonChars)
+                {
+                    this.maxLines = maxLines; this.maxChars = maxChars; this.reasonLines = reasonLines; this.reasonChars = reasonChars;
+                }
+                /// <summary>Whether c may still be printed, counting it if so; the room kept for a failure's reason is not given out.</summary>
+                public bool Take(char c) => TakeWithin(c, maxLines - reasonLines, maxChars - reasonChars);
+                /// <summary>Whether a character of a failure's reason may still be printed, within the whole caps.</summary>
+                public bool TakeReason(char c) => TakeWithin(c, maxLines, maxChars);
+                /// <summary>Characters kept for a failure's reason that are still free, or -1 when no line is left for it.</summary>
+                public int ReasonRoom() { lock (this) return lines >= maxLines ? -1 : global::System.Math.Min(reasonChars, maxChars - chars); }
+                bool TakeWithin(char c, int lineCap, int charCap)
                 {
                     lock (this)
                     {
-                        if (lines >= maxLines || chars >= maxChars) return false;
+                        if (lines >= lineCap || chars >= charCap) return false;
                         chars++;
                         if (c == '\n') lines++;
                         return true;
@@ -75,8 +83,20 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     if (budget.Take(value)) inner.Write(value);
                 }
                 public override void Flush() => inner.Flush();
-                /// <summary>Writes one line outside the budget, cut to max characters, so a failure's reason shows however much came before.</summary>
-                public void WriteReserved(string line, int max) => inner.WriteLine(line.Length > max ? line.Substring(0, max) : line);
+                /// <summary>Writes the first line of a failure's reason in the room the budget kept for it, never splitting a surrogate pair.</summary>
+                public void WriteReason(string reason)
+                {
+                    var line = reason.Split('\n')[0].TrimEnd('\r');
+                    var room = budget.ReasonRoom() - CoreNewLine.Length;
+                    if (room < 0) return;
+                    if (line.Length > room)
+                    {
+                        var cut = room > 0 && char.IsHighSurrogate(line[room - 1]) ? room - 1 : room;
+                        line = line.Substring(0, cut);
+                    }
+                    foreach (var c in line + new string(CoreNewLine))
+                        if (budget.TakeReason(c)) inner.Write(c);
+                }
             }
         }
         """;
@@ -208,6 +228,12 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     /// <summary>The trusted character cap: no call prints more characters than this, however long its lines.</summary>
                     public const int MaxOutputChars = {{chars}};
 
+                    /// <summary>Lines of the line cap kept back for a failure's reason.</summary>
+                    public const int ReasonLines = {{(lines > 1 ? 1 : 0)}};
+
+                    /// <summary>Characters of the character cap kept back for a failure's reason.</summary>
+                    public const int ReasonChars = {{System.Math.Min(500, chars.Value / 4)}};
+
                     public static readonly string[] Usage =
                     {
                         {{usage}}
@@ -224,7 +250,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     {
                         lock (Gate)
                         {
-                            var budget = new global::Nst.NstBudget(MaxOutputLines, MaxOutputChars);
+                            var budget = new global::Nst.NstBudget(MaxOutputLines, MaxOutputChars, ReasonLines, ReasonChars);
                             var (stdout, stderr) = (global::System.Console.Out, global::System.Console.Error);
                             var output = new global::Nst.NstCappedWriter(writer, budget);
                             var error = new global::Nst.NstCappedWriter(stderr, budget);
@@ -257,7 +283,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             output.WriteLine("  nst actions --json  every action as JSON");
                             return args.Length == 1 && args[0] == "--help" ? 0 : 1;
                         }
-                        catch (global::System.Exception e) { output.WriteReserved(e.Message, MaxOutputChars); return 1; }
+                        catch (global::System.Exception e) { output.WriteReason(e.Message); return 1; }
                     }
                 }
             }
