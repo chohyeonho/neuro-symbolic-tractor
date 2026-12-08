@@ -130,10 +130,13 @@ public sealed class JevHttp : IJevTransport
         post.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         try
         {
-            using var reply = http.Send(post, HttpCompletionOption.ResponseContentRead, deadline.Token);
+            // Send returns once the headers are in, so the body is read only on success.
+            using var reply = http.Send(post, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             // The status only; the body of a failed reply is never read.
             if (!reply.IsSuccessStatusCode) throw new HttpRequestException($"Jev answered {(int)reply.StatusCode}", null, reply.StatusCode);
-            using var reader = new StreamReader(reply.Content.ReadAsStream(deadline.Token), new UTF8Encoding(false));
+            // The async read is the one that stops at the deadline; a blocking read of the body would wait on a stalled one.
+            var body = reply.Content.ReadAsByteArrayAsync(deadline.Token).GetAwaiter().GetResult();
+            using var reader = new StreamReader(new MemoryStream(body), new UTF8Encoding(false));
             return reader.ReadToEnd();
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
