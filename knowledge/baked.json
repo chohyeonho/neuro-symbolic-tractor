@@ -1,0 +1,126 @@
+{
+  "knowledge": [
+    {
+      "id": "english",
+      "text": "Text that only machines read, such as logs, status lines and error messages, is written in English.",
+      "keywords": [
+        "english",
+        "log",
+        "status",
+        "error",
+        "message"
+      ],
+      "related": [
+        "comments"
+      ]
+    },
+    {
+      "id": "comments",
+      "text": "Code comments are short English summaries that say why the code is there, not what it does.",
+      "keywords": [
+        "comment",
+        "comments",
+        "summary"
+      ],
+      "related": [
+        "english"
+      ]
+    },
+    {
+      "id": "settings",
+      "text": "Every setting lives in Directory.Build.props; code reads it at run time and never writes the value a second time.",
+      "keywords": [
+        "setting",
+        "settings",
+        "props",
+        "value"
+      ],
+      "related": [
+        "machine"
+      ]
+    },
+    {
+      "id": "machine",
+      "text": "What only one computer knows, such as its protected folders, goes in the machine file under the home folder, never in the repository.",
+      "keywords": [
+        "machine",
+        "protected",
+        "home"
+      ],
+      "related": [
+        "settings"
+      ]
+    },
+    {
+      "id": "tests",
+      "text": "One test per behavior that no other test guards, and each test file starts with a comment saying why it exists.",
+      "keywords": [
+        "test",
+        "tests",
+        "behavior"
+      ],
+      "related": []
+    },
+    {
+      "id": "inject",
+      "text": "A static class does not call other static classes of the repository; a class takes what it calls through its constructor.",
+      "keywords": [
+        "static",
+        "class",
+        "constructor"
+      ],
+      "related": [
+        "tests"
+      ]
+    },
+    {
+      "id": "pin",
+      "text": "Anything downloaded is pinned to a version and its SHA-256, and refused when its bytes differ.",
+      "keywords": [
+        "download",
+        "pin",
+        "sha-256",
+        "version"
+      ],
+      "related": [
+        "settings"
+      ]
+    },
+    {
+      "id": "exit",
+      "text": "Success is judged by exit codes and JSON results, never by the text a terminal printed.",
+      "keywords": [
+        "exit",
+        "json",
+        "terminal"
+      ],
+      "related": []
+    }
+  ],
+  "problems": [
+    {
+      "text": "write the status line the build prints",
+      "relevant": [
+        "english"
+      ]
+    },
+    {
+      "text": "what language should the warning a compiler shows be in",
+      "relevant": [
+        "english"
+      ]
+    },
+    {
+      "text": "where does the path of this computer\u0027s backup drive go",
+      "relevant": [
+        "machine"
+      ]
+    },
+    {
+      "text": "how many seconds to wait for the terminal layer, and where to put that number",
+      "relevant": [
+        "settings"
+      ]
+    }
+  ]
+}
