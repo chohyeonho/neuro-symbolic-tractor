@@ -207,6 +207,12 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     /// <summary>A line the pane gave, or why a line could not be read.</summary>
     sealed record Typed(string? Line, string? Unreadable);
 
+    /// <summary>What a message that may already have reached the producer says while it waits for the producer to run.</summary>
+    const string LookedForNotSentAgain = "the producer is not running; the message is looked for in its transcript once it runs, and is not sent again";
+
+    /// <summary>What a message not yet sent says while it waits for the producer to run.</summary>
+    const string WaitsForProducer = "the producer is not running; the message waits and is sent once it runs";
+
     /// <summary>The pane closed, so nothing more can be shown.</summary>
     sealed class PaneClosed(IOException e) : Exception(e.Message, e);
 
@@ -317,7 +323,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         if (m.State is ChatState.Typed or ChatState.Sent && m.Mark >= 0)
         {
             // A send tried before the window stopped may have reached the producer, so it is looked for and never tried again.
-            if (!WaitRunning(m, "the producer is not running; the message is looked for in its transcript once it runs, and is not sent again")) return false;
+            if (!WaitRunning(m, LookedForNotSentAgain)) return false;
             if (Moved(m))
             {
                 Unknown(m, "its send was tried before the chat window stopped and the producer's session changed since, so whether the producer took it is unknown; it is not sent again");
@@ -359,7 +365,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
                 Say(m.Id, reason);
                 return Put(m with { State = ChatState.Unsent, Reason = reason });
             }
-            if (!WaitRunning(m)) return null;
+            if (!WaitRunning(m, m.State == ChatState.Delivered ? LookedForNotSentAgain : WaitsForProducer)) return null;
             if (Moved(m))
             {
                 if (m.State == ChatState.Delivered) return SessionChanged(m);
@@ -428,7 +434,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     }
 
     /// <summary>Waits for the producer to run, saying once that m waits; false when input ended and the wait ran past the answer limit.</summary>
-    bool WaitRunning(ChatRecord m, string waits = "the producer is not running; the message waits and is sent once it runs")
+    bool WaitRunning(ChatRecord m, string waits = WaitsForProducer)
     {
         var since = Now;
         var said = false;
