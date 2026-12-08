@@ -630,6 +630,8 @@ public sealed class ChatWindowContractTests : IDisposable
         var pane = new FakePane { HoldMs = 500 };
         Window(pane, producer).Run();
         Assert.Empty(producer.Sends);
+        Assert.Contains("nst: message 1: the producer is not running; the message is looked for in its transcript once it runs, and is not sent again", Reasons(pane.Shown.ToString()));
+        Assert.DoesNotContain(Reasons(pane.Shown.ToString()), r => r.Contains("sent once it runs", StringComparison.Ordinal));
         Assert.Single(Reasons(pane.Shown.ToString()), r => r.StartsWith(
             "nst: message 1: the journal shows the producer took it but its transcript no longer holds it", StringComparison.Ordinal));
         Assert.Equal(ChatState.Unanswered, Assert.Single(Journal()).State);
