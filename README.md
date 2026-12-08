@@ -92,7 +92,9 @@ allowlist names.
   named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
   today: building and testing nst, running its actions, everyday git without force, and `rm`.
 - A path a shape marks as deleted may not be a path in the machine file's `ProtectedRepos` list, a folder holding one, or
-  that repository's `.git` or anything in it. Without that list every delete is refused.
+  that repository's `.git` or anything in it. Without that list every delete is refused. Nor may it be a path PowerShell
+  reads its own way: a provider path (`FileSystem::`), a drive name, a device or network path (`//./`) or a
+  drive-relative path (`C:name`).
 - `git commit` runs only in a repository with nst's commit-msg hook. `nst commit-hook` installs it into the repository of
   the current folder, and leaves another commit-msg hook in place. git hands the hook the message it is about to store,
   trailers included, and the hook stops a commit whose message matches a pattern in the machine file's `AiCredit` list,
