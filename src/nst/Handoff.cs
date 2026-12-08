@@ -45,7 +45,39 @@ public sealed class WorkOrder
     public string Task { get; }
 
     /// <summary>The order nst order makes of its two arguments; one it cannot take is refused with an InvalidOperationException naming why.</summary>
-    public static WorkOrder Parse(string folder, string task, int taskMax) => throw new NotImplementedException();
+    public static WorkOrder Parse(string folder, string task, int taskMax)
+    {
+        var full = Refusal(folder) is { } why ? throw new InvalidOperationException(why) : FullFolder(folder);
+        task = task.Replace("\r\n", "\n", StringComparison.Ordinal);
+        for (var i = 0; i < task.Length; i++)
+        {
+            var c = task[i];
+            if (char.IsControl(c) && c is not '\t' and not '\n')
+                throw new InvalidOperationException($"the task holds the control character U+{(int)c:X4}; nothing was journaled");
+            if (char.IsHighSurrogate(c) && i + 1 < task.Length && char.IsLowSurrogate(task[i + 1])) { i++; continue; }
+            if (char.IsSurrogate(c))
+                throw new InvalidOperationException($"the task holds the lone surrogate U+{(int)c:X4}, which is not valid Unicode; nothing was journaled");
+        }
+        if (string.IsNullOrWhiteSpace(task)) throw new InvalidOperationException("the task is blank; nothing was journaled");
+        if (task.Length > taskMax)
+            throw new InvalidOperationException($"the task is {task.Length} UTF-16 code units, over the limit of {taskMax}; nothing was journaled");
+        return new(full, task);
+    }
+
+    /// <summary>Why folder cannot be an order's folder, or null when it can.</summary>
+    static string? Refusal(string folder)
+    {
+        if (folder.Any(char.IsControl))
+            return $"the folder {string.Concat(folder.Select(c => char.IsControl(c) ? $"U+{(int)c:X4}" : c.ToString()))} holds a control character; nothing was journaled";
+        if (!Path.IsPathFullyQualified(folder)) return $"the folder {folder} is not a full path, such as C:\\work\\repo; nothing was journaled";
+        var full = FullFolder(folder);
+        if (Directory.Exists(full)) return null;
+        return File.Exists(full)
+            ? $"the folder {folder} is a file, not a folder; nothing was journaled"
+            : $"the folder {folder} does not exist; nothing was journaled";
+    }
+
+    static string FullFolder(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
 }
 
 /// <summary>The JSON file holding every order and its state, replaced whole on each change.</summary>
@@ -86,7 +118,7 @@ public sealed class Handoff
     public Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock) => throw new NotImplementedException();
 
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
-    public static string? Unsupported() => throw new NotImplementedException();
+    public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
     /// <summary>Moves every open order, in id order, as far as it can go now, printing its lines.</summary>
     /// <remarks>Returns false once no order is open, or when it stopped because the pane closed or the session is gone; it never throws for either.</remarks>
