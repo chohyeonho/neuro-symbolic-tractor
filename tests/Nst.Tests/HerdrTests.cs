@@ -10,7 +10,20 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     /// <summary>This test's own folder, deleted when the test ends.</summary>
     readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => Delete(root);
+
+    /// <summary>Deletes dir, trying again for a few seconds while a pane's shell that just ended still holds it.</summary>
+    internal static void Delete(string dir)
+    {
+        if (Wait.Until(() => TryDelete(dir), 5000, 200)) return;
+        Directory.Delete(dir, recursive: true); // still held: this throws the reason
+    }
+
+    static bool TryDelete(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     string Temp() => Path.Combine(root, Guid.NewGuid().ToString("N"));
 
@@ -178,5 +191,5 @@ public sealed class InstalledHerdr : IDisposable
     /// <summary>The installed Herdr, downloaded on first use.</summary>
     public Herdr Herdr => herdr.Value;
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => HerdrTests.Delete(root);
 }
