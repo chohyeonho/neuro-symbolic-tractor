@@ -153,9 +153,11 @@ So a window that dies during or right after the call leaves the message as a sen
   paths still send a message again, so there the transcript can hold it twice: a failed send that lands after
   `ChatDeliveryMs` (C11), and a send the transcript has not shown when the producer stops (C14).
 - **C17** Same pane, in order. Every answer prints in the chat pane and nowhere else, after its message, under its id.
-  Answers print in the order of their messages, and each answer prints whole once. An answer cut off by a closing pane
-  (C13), or printed by a window that died before it journaled the message as Printed (C15), prints whole again at the
-  next start.
+  Answers print in the order of their messages, and each answer prints whole once. The order rests on the producer
+  answering one turn at a time, so no later message's reply is whole in its transcript while an earlier message's reply
+  is still to come; a transcript that held a later reply whole first would print it first. An answer cut off by a
+  closing pane (C13), or printed by a window that died before it journaled the message as Printed (C15), prints whole
+  again at the next start.
 - **C18** A failure prints a reason. Each failure in C5, C7, C8, C9, C10, C11, C12 and C14, and each message C15 makes
   Unknown, prints a reason line in the chat pane, so no failure is silent. C13 is the one exception, because the pane is
   gone, and its recovery prints the answer instead.
