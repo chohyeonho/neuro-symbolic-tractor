@@ -139,9 +139,9 @@ public sealed class AgentPanes(Herdr herdr)
             };
             if (changed)
                 throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash, in PowerShell the stop-parsing token --% even quoted, or, in cmd, a % or !.");
-            // A batch launcher, such as an npm shim, gets its arguments through cmd, which expands %VAR% even when PowerShell quoted them.
-            if (shell is "powershell" or "pwsh" && a.Contains('%') && Batch(program[0], folder))
-                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd expands % in its arguments.");
+            // A batch launcher, such as an npm shim, gets its arguments through cmd, which reads % ^ & | < > ! in them even when the shell quoted them.
+            if (shell != "cmd" && a.IndexOfAny(BatchMangled) is var at and >= 0 && Batch(program[0], folder))
+                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd reads {a[at]} in its arguments.");
         }
         // fish reads \\ and \' inside single quotes; the POSIX shells read nothing there but the closing quote.
         string Fish(string a) => "'" + a.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
@@ -177,6 +177,9 @@ public sealed class AgentPanes(Herdr herdr)
                 if (File.Exists(place + ext)) return IsBatch(ext);
         return false;
     }
+
+    /// <summary>The characters cmd expands, escapes or splits on in a batch file's arguments that came in without its own quotes.</summary>
+    static readonly char[] BatchMangled = ['%', '^', '&', '|', '<', '>', '!'];
 
     /// <summary>The longest line cmd runs.</summary>
     const int CmdLineMax = 8191;

@@ -48,6 +48,13 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void Refuses_every_character_cmd_reads_in_a_batch_launchers_arguments()
+    {
+        foreach (var a in new[] { "reg^istry", "a&b", "a|b", "a<b", "a>b", "wow!" })
+            Assert.Contains("batch file", Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("powershell", ["npm.cmd", "config", "get", a])).Message);
+    }
+
+    [Fact]
     public void Passes_a_percent_sign_to_a_launcher_that_is_no_batch_file() =>
         Assert.Equal("& 'agent.exe' '50%'", AgentPanes.Line("powershell", ["agent.exe", "50%"]));
 
