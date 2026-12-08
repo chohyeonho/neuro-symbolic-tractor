@@ -50,7 +50,8 @@ Lean, the C# regression gate over every known problem, and Jev's semantic judgme
 - **C9** An answer with no `answers` object, or with no entry for some `c<i>` asked, approves nothing; the `jev` evidence
   names the missing key.
 - **C10** A probability exactly equal to `JevFitFloor` passes that problem; one below it does not. The comparison is on
-  the number Jev sent, with no rounding.
+  the number Jev sent, with no rounding: a number a double cannot hold without rounding, such as 0.4999999999999999999,
+  approves nothing.
 - **C11** A probability that is not a JSON number, or is below 0 or above 1, approves nothing. JSON has no NaN, so a
   NaN literal is malformed JSON (C18) and a `"NaN"` string is not a number. A Verifier built with a fit floor that is NaN
   or outside 0 to 1 throws `ArgumentOutOfRangeException`.
