@@ -4,29 +4,43 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>The agents' session: a Herdr session with a producer agent tab and a consumer agent tab.</summary>
-/// <remarks>Each tab runs this machine's agent program; the owner attaches to the session and opens either tab himself.</remarks>
+/// <summary>The agents' session: a Herdr session with a producer agent tab, and a consumer agent tab for each piece of work the producer opens one for.</summary>
+/// <remarks>Each tab runs this machine's agent program; the owner attaches to the session and opens any tab himself.</remarks>
 public sealed class AgentPanes(Herdr herdr)
 {
-    /// <summary>An open agents' session and the pane of each agent.</summary>
-    public sealed record Opened(Herdr.Session Session, string Producer, string Consumer);
+    /// <summary>An open agents' session and the producer agent's pane.</summary>
+    public sealed record Opened(Herdr.Session Session, string Producer);
 
-    /// <summary>The tab labels, in the order the tabs stand.</summary>
+    /// <summary>The producer's tab label, and the label a consumer tab takes when the producer names none.</summary>
     public const string ProducerTab = "producer", ConsumerTab = "consumer";
 
-    /// <summary>Opens a session in cwd and starts program, one argument per element, in a producer tab and a consumer tab.</summary>
-    /// <remarks>Returns once Herdr has queued both lines; the session stays open. On any failure the session is closed.</remarks>
+    /// <summary>Opens the session of cwd and starts program, one argument per element, in its one tab, the producer's.</summary>
+    /// <remarks>Returns once Herdr has queued the line; the session stays open. On any failure the session is closed.</remarks>
     public Opened Up(IReadOnlyList<string> program, string cwd)
     {
         var session = herdr.Open(cwd, SessionName(cwd));
         try
         {
             herdr.NameTab(session, ProducerTab);
-            var consumer = herdr.NewTab(session, ConsumerTab, cwd);
-            foreach (var pane in new[] { session.Pane, consumer }) herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program));
-            return new(session, session.Pane, consumer);
+            herdr.Run(session, session.Pane, Line(herdr.PaneShell(session, session.Pane), program));
+            return new(session, session.Pane);
         }
         catch { herdr.Abandon(session); throw; }
+    }
+
+    /// <summary>A consumer tab labeled label in the running session name, in folder, running program; returns its pane and the folder Herdr reports for it.</summary>
+    /// <remarks>A missing folder, a session that is not running and a label another tab has are refused before any tab opens.</remarks>
+    public (string Pane, string Folder) Consumer(IReadOnlyList<string> program, string name, string folder, string label)
+    {
+        if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
+        if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");
+        var tabs = herdr.Tabs(name);
+        if (tabs.Any(t => t.Label == label)) throw new InvalidOperationException($"no consumer tab opened: the session already has a tab labeled {label}; give another name");
+        var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
+        var pane = herdr.NewTab(session, label, folder);
+        var opened = herdr.PaneFolder(session, pane);
+        herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program));
+        return (pane, opened);
     }
 
     /// <summary>The session name of a folder, the same on every run, so a later nst up in that folder finds the session.</summary>
@@ -89,16 +103,30 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>Whether nst runs in a terminal it can hand to Herdr to attach.</summary>
     static bool InTerminal => !Console.IsInputRedirected && !Console.IsOutputRedirected;
 
-    [NstAction("up", "open this folder's nst session in Herdr with a producer agent tab and a consumer agent tab, or find it running, and attach")]
+    /// <summary>The folder the agents work in: the machine file's WorkFolder, else cwd.</summary>
+    public static string WorkFolder(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string cwd)
+    {
+        if (!machine.TryGetValue("WorkFolder", out var folder)) return cwd;
+        if (folder.Count != 1) throw new InvalidOperationException($"WorkFolder in this machine's file holds {folder.Count} paths; it takes one, the folder the agents work in.");
+        var full = Settings.Full(folder[0]);
+        return Directory.Exists(full) ? full : throw new InvalidOperationException($"WorkFolder {full} in this machine's file is not a folder.");
+    }
+
+    /// <summary>The machine file's AgentProgram, or null after saying it is missing.</summary>
+    static IReadOnlyList<string>? AgentProgram(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, TextWriter output)
+    {
+        if (machine.TryGetValue("AgentProgram", out var program) && program.Count > 0) return program;
+        output.WriteLine($"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).");
+        return null;
+    }
+
+    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
     public static int Launch(TextWriter output)
     {
-        if (!Settings.Machine().TryGetValue("AgentProgram", out var program) || program.Count == 0)
-        {
-            output.WriteLine($"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).");
-            return 1;
-        }
+        var machine = Settings.Machine();
+        if (AgentProgram(machine, output) is not { } program) return 1;
         var herdr = Herdr.Pinned();
-        var (name, opened) = new AgentPanes(herdr).Reuse(program, Environment.CurrentDirectory);
+        var (name, opened) = new AgentPanes(herdr).Reuse(program, WorkFolder(machine, Environment.CurrentDirectory));
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal) return herdr.Attach(name);
         output.WriteLine(new JsonObject
@@ -107,6 +135,17 @@ public sealed class AgentPanes(Herdr herdr)
             ["opened"] = opened is not null,
             ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
         }.ToJsonString());
+        return 0;
+    }
+
+    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, and print the tab, its pane and its folder as JSON")]
+    public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab)
+    {
+        var machine = Settings.Machine();
+        if (AgentProgram(machine, output) is not { } program) return 1;
+        var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
+        var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
+        output.WriteLine(new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened }.ToJsonString());
         return 0;
     }
 }
