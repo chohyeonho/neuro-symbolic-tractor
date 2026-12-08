@@ -67,6 +67,22 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.Equal("& 'git' 'it’’s ‘‘a‚‚ ‛‛b'''", AgentPanes.Line("powershell", ["git", "it’s ‘a‚ ‛b'"]));
 
     [Fact]
+    public void Leaves_a_switch_unquoted_so_a_powershell_script_binds_it()
+    {
+        Assert.Equal("& 'agent.ps1' -Probe -Verbose '-x:1'", AgentPanes.Line("powershell", ["agent.ps1", "-Probe", "-Verbose", "-x:1"]));
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "this host has no Windows PowerShell");
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var (agent, said) = (Path.Combine(dir, "agent.ps1"), Path.Combine(dir, "said.txt"));
+        File.WriteAllText(agent, $"[CmdletBinding()] param([switch]$Probe)\r\nSet-Content -LiteralPath '{said}' -Value \"probe=$Probe verbose=$($VerbosePreference -eq 'Continue')\"\r\n");
+        var script = Path.Combine(dir, "probe.ps1");
+        File.WriteAllText(script, AgentPanes.Line("powershell", [agent, "-Probe", "-Verbose"]) + "\r\n", new System.Text.UTF8Encoding(true));
+        var run = Runner("powershell", script)!;
+        var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
+        Assert.True(code == 0, o + e);
+        Assert.Equal("probe=True verbose=True", File.ReadAllText(said).Trim());
+    }
+
+    [Fact]
     public void Tells_git_bash_and_msys2_to_leave_path_like_arguments_alone() =>
         Assert.Equal(AgentPanes.NoPathConversion + "'git' '--prefix=/opt'", AgentPanes.Line("bash", ["git", "--prefix=/opt"]));
 

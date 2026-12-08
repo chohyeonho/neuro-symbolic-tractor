@@ -149,7 +149,7 @@ public sealed class AgentPanes(Herdr herdr)
         var line = shell switch
         {
             "powershell" or "pwsh" => (folder is null ? "" : $"Set-Location -LiteralPath '{PowerShellQuoted(folder)}' -ErrorAction Stop; ")
-                + "& " + string.Join(' ', program.Select(a => "'" + PowerShellQuoted(a) + "'")),
+                + "& " + string.Join(' ', program.Select((a, i) => i > 0 && Switch.IsMatch(a) ? a : "'" + PowerShellQuoted(a) + "'")),
             "cmd" => (folder is null ? "" : $"cd /d \"{folder}\" && ") + string.Join(' ', program.Select(a => "\"" + a + "\"")),
             "fish" => (folder is null ? "" : $"cd {Fish(folder)} && ") + string.Join(' ', program.Select(Fish)),
             // Git Bash and MSYS2 rewrite path-like arguments such as --prefix=/opt for Windows programs unless told not to.
@@ -189,6 +189,9 @@ public sealed class AgentPanes(Herdr herdr)
 
     /// <summary>The single quotes PowerShell reads: the ASCII one and U+2018 to U+201B.</summary>
     static readonly char[] PowerShellQuotes = ['\'', '‘', '’', '‚', '‛'];
+
+    /// <summary>A switch such as -Verbose or --help: PowerShell binds it to a script's parameter only when it stands unquoted.</summary>
+    static readonly System.Text.RegularExpressions.Regex Switch = new(@"^--?[A-Za-z][A-Za-z0-9_-]*$");
 
     /// <summary>An argument for inside PowerShell single quotes, each of its single quotes doubled.</summary>
     static string PowerShellQuoted(string a) =>
