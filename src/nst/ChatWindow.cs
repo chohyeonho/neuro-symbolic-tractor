@@ -484,7 +484,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         }
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
-        var link = new HerdrProducer(Herdr.Pinned(), session, AgentFiles.Of(machine));
+        var link = new HerdrAgent(Herdr.Pinned(), session, AgentPanes.ProducerTab, AgentFiles.Of(machine));
         var journal = new ChatJournal(Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json"));
         var limits = ChatLimits.Configured();
         // One window per session, so two never send the same journaled message.
