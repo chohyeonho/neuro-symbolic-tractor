@@ -7,16 +7,20 @@ namespace Nst;
 public static class Proc
 {
     /// <summary>Runs exe with args in cwd (null: the current folder) and returns its exit code, standard output and standard error.
-    /// A program that cannot start, or still runs after timeoutMs, is an InvalidOperationException that names it.</summary>
+    /// A program that cannot start, or whose run and output take longer than timeoutMs, is an InvalidOperationException that names it.</summary>
+    /// <remarks>A program can exit while a child it left behind still holds its output open, so the reads share the deadline.</remarks>
     public static (int Code, string Out, string Err) Run(string exe, IReadOnlyList<string> args, string? cwd, int timeoutMs = Timeout.Infinite)
     {
         Process? started;
         try { started = Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = cwd ?? "", RedirectStandardOutput = true, RedirectStandardError = true }); }
         catch (Win32Exception x) { throw new InvalidOperationException($"cannot run {exe} ({x.Message})", x); }
         using var p = started ?? throw new InvalidOperationException($"{exe} did not start");
+        var clock = Stopwatch.StartNew();
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(timeoutMs)) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"{exe} {string.Join(' ', args)}: timed out"); }
+        int Left() => timeoutMs == Timeout.Infinite ? Timeout.Infinite : (int)Math.Max(0, timeoutMs - clock.ElapsedMilliseconds);
+        if (!p.WaitForExit(Left())) { p.Kill(entireProcessTree: true); throw new InvalidOperationException($"{exe} {string.Join(' ', args)}: timed out"); }
+        if (!Task.WaitAll([o, e], Left())) throw new InvalidOperationException($"{exe} {string.Join(' ', args)}: exited, but its output was still open after {timeoutMs} ms");
         return (p.ExitCode, o.Result, e.Result);
     }
 }
