@@ -54,7 +54,7 @@ public sealed class ChatWindowContractTests : IDisposable
     [Fact]
     public void C2_the_line_end_is_not_part_of_the_message()
     {
-        var pane = new ChatConsole(new MemoryStream(Encoding.UTF8.GetBytes("hi\r\nyo\n")), new MemoryStream());
+        using var pane = new ChatConsole(new MemoryStream(Encoding.UTF8.GetBytes("hi\r\nyo\n")), new MemoryStream());
         Assert.Equal("hi", pane.ReadLine());
         Assert.Equal("yo", pane.ReadLine());
         Assert.Null(pane.ReadLine());
@@ -220,9 +220,9 @@ public sealed class ChatWindowContractTests : IDisposable
     [Fact]
     public void C10_the_console_reads_and_writes_utf8_without_a_byte_order_mark()
     {
-        var input = new MemoryStream([.. Encoding.UTF8.GetBytes(Hello + " 👋\r\n"), 0xFF, 0xFE, 0x41, (byte)'\n', .. Encoding.UTF8.GetBytes(Next + "\n")]);
-        var output = new MemoryStream();
-        var pane = new ChatConsole(input, output);
+        using var input = new MemoryStream([.. Encoding.UTF8.GetBytes(Hello + " 👋\r\n"), 0xFF, 0xFE, 0x41, (byte)'\n', .. Encoding.UTF8.GetBytes(Next + "\n")]);
+        using var output = new MemoryStream();
+        using var pane = new ChatConsole(input, output);
         Assert.Equal(Hello + " 👋", pane.ReadLine());
         Assert.Throws<InvalidOperationException>(() => pane.ReadLine());
         Assert.Equal(Next, pane.ReadLine());
