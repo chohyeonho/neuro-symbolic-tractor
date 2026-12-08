@@ -55,10 +55,22 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
         // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
         if (File.Exists(file) && !Ours(File.ReadAllText(file))) return $"{file} is another commit-msg hook; nst does not replace it.";
         Directory.CreateDirectory(hooks);
+        // A commit may be running the hook, so it is written beside it and moved over it whole, never rewritten in place.
+        var temp = file + "." + Path.GetRandomFileName();
         // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
-        File.WriteAllText(file, $"#!/bin/sh\n{Marker}\n{line}\n");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return null;
+        File.WriteAllText(temp, $"#!/bin/sh\n{Marker}\n{line}\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
+            File.Move(temp, file, overwrite: true);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            File.Delete(temp);
+            return $"nst could not replace {file} ({e.Message}); a running commit may hold it, and it is left as it was. Run nst commit-hook again.";
+        }
     }
 
     /// <summary>Whether the git repository of folder has nst's commit-msg hook.</summary>
