@@ -39,6 +39,7 @@ public static class Shell
                 if (text.IndexOfAny(Typographic) >= 0) return ([], "a typographic quote, which PowerShell reads as a quote");
                 if (end + 1 < call.Length && !Ends(call[end + 1])) return ([], "a quoted string joined to more text");
                 if (OtherTilde(text)) return ([], "a ~ other than the home folder");
+                if (text == "--%") return ([], "--%, after which PowerShell reads the rest as it is, even quoted");
                 words.Add(text);
                 i = end + 1;
             }

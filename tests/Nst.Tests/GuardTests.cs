@@ -93,6 +93,13 @@ public sealed class GuardTests : IDisposable
     [InlineData("git add x\rgit commit -m m")]
     public void Refuses_a_carriage_return_that_PowerShell_reads_as_a_new_statement(string call) => Assert.Contains("U+000D", Reason(call));
 
+    /// <summary>Windows PowerShell 5.1 reads --% as stop-parsing even quoted, so the words after it reach the program split
+    /// otherwise than the guard read them; dotnet run's {any} slot would take it. Unquoted, its % is not plain.</summary>
+    [Theory]
+    [InlineData("dotnet run --project src/nst -c Release -- '--%' 'hello world'")]
+    [InlineData("dotnet run --project src/nst -c Release -- \"--%\" 'hello world'")]
+    public void Refuses_the_stop_parsing_token_quoted(string call) => Assert.Contains("--%, after which PowerShell", Reason(call));
+
     /// <summary>PowerShell parts words at a vertical tab, form feed, NUL, NEL or a Unicode line or paragraph separator, where
     /// bash reads one word. Inside quotes both read them as text, but a NUL ends a program argument, so the guard refuses
     /// every control character but a tab or a new line, quoted or not.</summary>
