@@ -17,7 +17,7 @@ public sealed class ChatLinkTests : IDisposable
     static readonly string Korean = new([(char)0xC548, (char)0xB155]);
 
     /// <summary>Transcript lines in the shape the agent writes them, one JSON object per line.</summary>
-    static string Owner(string text) => new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }.ToJsonString();
+    internal static string Owner(string text) => new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }.ToJsonString();
 
     static string Meta(string text) => new JsonObject { ["type"] = "user", ["isMeta"] = true, ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }.ToJsonString();
 
