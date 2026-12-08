@@ -29,7 +29,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - run: dotnet build -c Release
+      - name: Build
+        # Builds every project in Release, so a compile error fails the run before any test.
+        run: dotnet build -c Release
 
-      # Tests that need a real Herdr session or the real user PATH skip with their reason; every other test must pass.
-      - run: dotnet test --no-build -c Release --project tests/Nst.Tests
+      - name: Test
+        # Tests that need a real Herdr session or the real user PATH skip with their reason; every other test must pass.
+        run: dotnet test --no-build -c Release --project tests/Nst.Tests
