@@ -33,13 +33,18 @@ Herdr session with its own server, prints what its pane shows, and closes it.
 
 ## The agents' session
 
-`nst up` opens the agents' nst session in Herdr with one tab, `producer`, which runs the producer agent in the agents'
-work folder: the machine file's `WorkFolder`, else the folder `nst up` runs in. The machine file holds it as a list of one
-path, as every key there is a list:
+`nst up` opens the agents' nst session in Herdr with two tabs: `producer`, which runs the producer agent in the agents'
+work folder, and `chat`, which runs `nst chat` there, the chat window that sends each typed message to the producer and
+prints its answer. The work folder is the machine file's `WorkFolder`, else the folder `nst up` runs in. The machine
+file holds it as a list of one path, as every key there is a list:
 
 ```json
 { "WorkFolder": ["<the folder the agents work in>"] }
 ```
+
+`nst chat` also needs the machine file's `AgentSessionFolder` and `AgentTranscriptFolder`, each a list of one full path:
+the folder where the agent program writes one record per running agent, and the folder whose subfolders hold each
+session's transcript. Without them it prints which key it lacks and exits.
 
 No consumer agent starts with it. The producer opens one where that work is, when it needs one:
 
