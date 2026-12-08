@@ -154,15 +154,26 @@ public class ActionTests
     [Fact]
     public void Fails_with_the_reason_instead_of_cut_json_when_the_model_outgrows_the_cap()
     {
-        var compilation = Compiled("public static int A(TextWriter o) => 0; [NstAction(\"b\", \"" + new string('h', 200) + "\")] public static int B(TextWriter o) => 0;", "5", "200", out var diagnostics);
+        var (code, printed) = Invoke("public static int A(TextWriter o) => 0; [NstAction(\"b\", \"" + new string('h', 200) + "\")] public static int B(TextWriter o) => 0;", "200", "actions", "--json");
+        Assert.Equal(1, code);
+        Assert.StartsWith("nst actions --json is ", printed);
+        Assert.DoesNotContain("[{", printed);
+    }
+
+    [Fact]
+    public void Calls_the_action_even_beside_a_generic_overload_of_its_name() =>
+        Assert.Equal(0, Invoke("public static int A(TextWriter o) => 0; public static int A<T>(T o) => 42;", "500", "a").Code);
+
+    /// <summary>Compiles member as action "a" under a character cap, runs the generated runtime with args, and returns its code and what it printed.</summary>
+    static (int Code, string Printed) Invoke(string member, string chars, params string[] args)
+    {
+        var compilation = Compiled(member, "5", chars, out var diagnostics);
         Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
         using var image = new MemoryStream();
         Assert.True(compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
         var run = System.Reflection.Assembly.Load(image.ToArray()).GetType("Nst.Actions")!.GetMethod("Run")!;
         var output = new StringWriter();
-        Assert.Equal(1, run.Invoke(null, [new[] { "actions", "--json" }, output]));
-        Assert.StartsWith("nst actions --json is ", output.ToString());
-        Assert.DoesNotContain("[{", output.ToString());
+        return ((int)run.Invoke(null, [args, output])!, output.ToString());
     }
 
     /// <summary>Runs the generator over a class holding member as action "a", and returns every diagnostic of the result.</summary>
