@@ -84,20 +84,10 @@ jobs:
           persist-credentials: false
 
       - name: Fail on a suppression without a rule and a reason
-        # In C# files, the code both scanners read, a suppression names its rule and a reason: the legacy comment that silences every CodeQL query on a line fails, a Semgrep skip (nosemgrep or nosem, any case) passes only as 'nosemgrep: rule-id -- reason', and codeql[rule-id] (any case) needs text after it; a grep that errors fails the step.
+        # The rules are in the script, which tests/Nst.Tests runs on sample files; each Semgrep skip on a line is checked, not just one.
         run: |
           git config --global --add safe.directory "$PWD"
-          found() { git ls-files -z -- '*.cs' | xargs -0 -r sh -c 'grep -nHiE -e "$0" -- "$@"; [ $? -le 1 ]' "$1"; }
-          found '(^|[^[:alnum:]_])l[g]tm([^[:alnum:]_]|$)' > /tmp/lgtm.txt
-          found '(^|[^[:alnum:]_])nos[e]m(grep)?([^[:alnum:]_]|$)' > /tmp/nosem.txt
-          found 'c[o]deql\[' > /tmp/codeql.txt
-          {
-            cat /tmp/lgtm.txt
-            grep -viE 'nos[e]m(grep)?:[[:space:]]*[A-Za-z0-9_.-]+(,[[:space:]]*[A-Za-z0-9_.-]+)*[[:space:]]+--[[:space:]]+[^[:space:]]' /tmp/nosem.txt
-            grep -viE 'c[o]deql\[[^]]+\][[:space:]]*[^[:space:]]' /tmp/codeql.txt
-          } > /tmp/suppressions.txt || true
-          cat /tmp/suppressions.txt
-          test ! -s /tmp/suppressions.txt
+          sh .github/scripts/check-suppressions.sh
 
       - name: Scan with Semgrep's C# rules
         # Scans every tracked file but those .semgrepignore lists, tests included; any finding fails the job.
