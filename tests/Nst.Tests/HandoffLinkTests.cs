@@ -209,6 +209,106 @@ public sealed class HandoffLinkTests : IDisposable
             new Transcript(file).After(0).Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
     }
 
+    /// <summary>A pane that keeps what is written, one character at a time so unlocked writers would interleave, or throws IOException once closed.</summary>
+    sealed class SlowPane : IChatPane
+    {
+        readonly System.Text.StringBuilder shown = new();
+
+        public volatile bool Closed;
+
+        public string? ReadLine() => null;
+
+        public void Write(string text)
+        {
+            if (Closed) throw new IOException("the pane closed");
+            foreach (var c in text)
+            {
+                lock (shown) shown.Append(c);
+                Thread.Yield();
+            }
+        }
+
+        public string Shown { get { lock (shown) return shown.ToString(); } }
+    }
+
+    /// <summary>Consumer tabs whose every Open throws failure.</summary>
+    sealed class FailingTabs(Exception failure) : IConsumerTabs
+    {
+        public IConsumerLink Open(string folder, string label) => throw failure;
+
+        public IConsumerLink? Find(string label) => null;
+
+        public void Close(string label) { }
+    }
+
+    static readonly HandoffLimits Small = new(100, 1, 2, 60_000);
+
+    /// <summary>Replaces file whole, as the journal does, so the loop never reads it half written.</summary>
+    static void Replace(string file, string text)
+    {
+        File.WriteAllText(file + ".next", text);
+        File.Move(file + ".next", file, overwrite: true);
+    }
+
+    HandoffLoop Loop(SlowPane pane, IConsumerTabs tabs, string journal) =>
+        new(() => new Handoff(pane, tabs, new OrderJournal(journal), Small, TimeProvider.System), pane, 20);
+
+    [Fact]
+    public async Task Writes_through_a_locked_pane_never_interleave()
+    {
+        var (slow, text) = (new SlowPane(), new[] { new string('a', 200) + "\n", new string('b', 200) + "\n" });
+        var pane = new LockedPane(slow);
+        await Task.WhenAll(text.Select(t => Task.Run(() => { for (var i = 0; i < 20; i++) pane.Write(t); }, TestContext.Current.CancellationToken)));
+        Assert.Equal(40, slow.Shown.Count(c => c == '\n'));
+        Assert.All(slow.Shown.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => Assert.Contains(line, text.Select(t => t.TrimEnd('\n'))));
+    }
+
+    [Fact]
+    public void The_loop_prints_a_failing_steps_reason_once_in_a_row_and_steps_a_fresh_handoff_after_it()
+    {
+        var journal = Path.Combine(Fresh("orders"), "s.orders.json");
+        File.WriteAllText(journal, "{ not json");
+        var pane = new SlowPane();
+        var loop = Loop(pane, new FailingTabs(new InvalidOperationException("no tab")), journal);
+        int Said() => pane.Shown.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l.StartsWith("nst: order journal ", StringComparison.Ordinal));
+        loop.Start();
+        try
+        {
+            Assert.True(Wait.Until(() => Said() == 1, 5000));
+            Thread.Sleep(300);
+            Assert.Equal(1, Said());
+            Replace(journal, "{\"orders\":[]}");
+            Thread.Sleep(300);
+            Replace(journal, "{ not json");
+            Assert.True(Wait.Until(() => Said() == 2, 5000));
+        }
+        finally { loop.Stop(); }
+        Assert.True(loop.Ended(0));
+    }
+
+    [Fact]
+    public void The_loop_ends_by_itself_once_its_handoff_stops_for_a_session_that_is_gone()
+    {
+        var journal = Path.Combine(Fresh("orders"), "s.orders.json");
+        new OrderJournal(journal).Add(WorkOrder.Parse(root, "the task", Small.TaskMax));
+        var pane = new SlowPane();
+        var loop = Loop(pane, new FailingTabs(new SessionGone("the session is not running")), journal);
+        loop.Start();
+        Assert.True(loop.Ended(10000));
+        Assert.Contains("nst up", pane.Shown);
+        Assert.Equal((OrderState.Queued, 0), new OrderJournal(journal).Records().Select(r => (r.State, r.Tries)).Single());
+    }
+
+    [Fact]
+    public void The_loop_ends_by_itself_when_the_pane_closed_before_a_reason_could_print()
+    {
+        var journal = Path.Combine(Fresh("orders"), "s.orders.json");
+        File.WriteAllText(journal, "{ not json");
+        var loop = Loop(new SlowPane { Closed = true }, new FailingTabs(new InvalidOperationException("no tab")), journal);
+        loop.Start();
+        Assert.True(loop.Ended(10000));
+    }
+
     [Fact]
     public void Nst_order_names_a_machine_file_it_cannot_read_and_journals_nothing()
     {
