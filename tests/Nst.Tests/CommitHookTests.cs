@@ -16,10 +16,16 @@ public sealed class CommitHookTests : IDisposable
         Directory.Delete(root, recursive: true);
     }
 
+    /// <summary>Runs git in root with no global or system config, so this machine's hooks folder, templates or signing never reach the test.</summary>
     int Git(params string[] args)
     {
-        using var git = Process.Start(new ProcessStartInfo("git", ["-C", root, "-c", "user.name=nst", "-c", "user.email=nst@example.com", .. args])
-            { RedirectStandardOutput = true, RedirectStandardError = true })!;
+        var global = Path.Combine(root, "global.gitconfig");
+        if (!File.Exists(global)) File.WriteAllText(global, "");
+        var start = new ProcessStartInfo("git", ["-C", root, "-c", "user.name=nst", "-c", "user.email=nst@example.com", .. args])
+            { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.Environment["GIT_CONFIG_GLOBAL"] = global;
+        start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        using var git = Process.Start(start)!;
         git.StandardOutput.ReadToEnd();
         git.StandardError.ReadToEnd();
         git.WaitForExit();
@@ -30,11 +36,14 @@ public sealed class CommitHookTests : IDisposable
     public void Stops_a_commit_whose_stored_message_carries_a_credit_line_and_keeps_a_clean_one()
     {
         Assert.Equal(0, Git("init", "-q"));
+        // CommitHook.Installed runs git with this machine's config; the repository's own hooksPath outranks a global one.
+        var hooks = Path.Combine(root, ".git", "hooks");
+        Assert.Equal(0, Git("config", "core.hooksPath", hooks.Replace('\\', '/')));
         var machine = Path.Combine(root, "machine.json").Replace('\\', '/');
         File.WriteAllText(machine, """{ "AiCredit": ["^Co-Authored-By:.*ExampleBot"] }""");
         var nst = typeof(CommitHook).Assembly.Location.Replace('\\', '/');
         var host = DotnetHost.Path.Replace('\\', '/');
-        Assert.Null(CommitHook.Write(Path.Combine(root, ".git", "hooks"), $"exec \"{host}\" \"{nst}\" commit-msg \"$1\" \"{machine}\""));
+        Assert.Null(CommitHook.Write(hooks, $"exec \"{host}\" \"{nst}\" commit-msg \"$1\" \"{machine}\""));
         Assert.True(CommitHook.Installed(root));
         // git adds the trailer itself, so only the message git stores shows it.
         Assert.NotEqual(0, Git("commit", "--allow-empty", "-m", "fix", "--trailer", "Co-Authored-By: ExampleBot <bot@example.com>"));
