@@ -9,9 +9,8 @@ public interface ITextEmbedder
 }
 
 /// <summary>Uses the current capability: retrieves the knowledge a problem needs under a strategy.</summary>
-/// <remarks>The symbolic features (keywords, relations) are worked out on the CPU; the semantic cosines and the score of every
-/// strategy come from the GPU scorer, which falls back to the CPU where CUDA is missing. Each strategy keeps at most limit
-/// pieces of knowledge whose score is above zero, highest first.</remarks>
+/// <remarks>Keywords and relations are scored on the CPU, cosines and strategy scores by Gpu, which falls back to the CPU.
+/// Each strategy keeps at most limit pieces of knowledge whose score is above zero, highest first.</remarks>
 public sealed partial class Consumer
 {
     readonly IReadOnlyList<Knowledge> knowledge;
