@@ -5,10 +5,13 @@ namespace Nst;
 public static class Shell
 {
     /// <summary>The commands in call, each a list of words, or why nst does not read the call.</summary>
-    /// <remarks>Commands are joined by ;, &amp;&amp;, ||, | or a new line. A word is either plain characters or one whole
-    /// quoted string: single quotes holding no double quote and not ending in a backslash, or double quotes holding no $, backtick or backslash.</remarks>
+    /// <remarks>Commands are joined by ;, &amp;&amp;, ||, | or a new line, and only a space or a tab parts words. A word is either plain characters
+    /// or one whole quoted string: single quotes holding no double quote and not ending in a backslash, or double quotes holding no $, backtick or backslash.</remarks>
     public static (List<List<string>> Commands, string? Unread) Read(string call)
     {
+        foreach (var c in call)
+            if (Control(c))
+                return ([], $"the control character U+{(int)c:X4}, which PowerShell may read as a new statement or a space where bash reads part of a word");
         var commands = new List<List<string>>();
         var words = new List<string>();
         var i = 0;
@@ -16,7 +19,7 @@ public static class Shell
         {
             var c = call[i];
             var next = i + 1 < call.Length ? call[i + 1] : '\0';
-            if (c is ' ' or '\t' or '\r') i++;
+            if (c is ' ' or '\t') i++;
             else if (c is '\n' or ';' or '|' || c == '&' && next == '&')
             {
                 if (words.Count > 0) commands.Add(words);
@@ -62,5 +65,11 @@ public static class Shell
 
     static bool Plain(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or ':' or '=' or '+' or '@' or '~';
 
-    static bool Ends(char c) => c is ' ' or '\t' or '\r' or '\n' or ';' or '|' or '&';
+    static bool Ends(char c) => c is ' ' or '\t' or '\n' or ';' or '|' or '&';
+
+    /// <summary>Whether c is a control character or a Unicode line or paragraph separator, but a tab or a new line.</summary>
+    /// <remarks>PowerShell reads a lone CR as a new statement and VT, FF, NUL, NEL or a separator as a space, where bash reads part
+    /// of a word; quoted, both read text, but a NUL ends a program argument, so they are refused there too.</remarks>
+    static bool Control(char c) => c is not ('\t' or '\n')
+        && (char.IsControl(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator);
 }

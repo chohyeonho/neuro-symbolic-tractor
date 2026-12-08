@@ -63,6 +63,38 @@ public sealed class GuardTests : IDisposable
     [InlineData("git commit -m 'fix the path C:\\'")]
     public void Refuses_a_double_quote_inside_single_quotes_or_a_backslash_ending_them(string call) => Assert.NotNull(Reason(call));
 
+    /// <summary>Only a space or a tab parts words. PowerShell ends a statement at a lone carriage return, where Git Bash reads
+    /// one word, so the guard would judge one command while PowerShell runs a second one unjudged. The refusal comes from
+    /// reading, not from the first command happening to fit no shape.</summary>
+    [Theory]
+    [InlineData("dotnet run --project src/nst -c Release -- x\rRemove-Item -Recurse -Force {repo}")]
+    [InlineData("git add x\rgit commit -m m")]
+    public void Refuses_a_carriage_return_that_PowerShell_reads_as_a_new_statement(string call) => Assert.Contains("U+000D", Reason(call));
+
+    /// <summary>PowerShell parts words at a vertical tab, form feed, NUL, NEL or a Unicode line or paragraph separator, where
+    /// bash reads one word. Inside quotes both read them as text, but a NUL ends a program argument, so the guard refuses
+    /// every control character but a tab or a new line, quoted or not.</summary>
+    [Theory]
+    [InlineData("git add x\vy")]
+    [InlineData("git add x\fy")]
+    [InlineData("git add x\0y")]
+    [InlineData("git add x\u0085y")]
+    [InlineData("git add x\u2028y")]
+    [InlineData("git add x\u2029y")]
+    [InlineData("git add x\u001fy")]
+    [InlineData("git commit -m 'a\rb'")]
+    [InlineData("git commit -m \"a\vb\"")]
+    [InlineData("git commit -m 'a\0b'")]
+    [InlineData("git commit -m 'a\u2028b'")]
+    public void Refuses_a_control_character_but_a_tab_or_new_line_quoted_or_not(string call) => Assert.NotNull(Reason(call));
+
+    /// <summary>A tab parts words, and a tab or a new line inside quotes is text, to bash and PowerShell alike.</summary>
+    [Theory]
+    [InlineData("git\tstatus")]
+    [InlineData("git commit -m 'subject\n\nbody'")]
+    [InlineData("git commit -m \"a\tb\"")]
+    public void Lets_a_tab_or_a_quoted_new_line_through(string call) => Assert.Null(Reason(call));
+
     [Theory]
     [InlineData(".git")]
     [InlineData(".git/objects")]

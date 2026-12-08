@@ -88,7 +88,10 @@ allowlist names.
 - It reads only plain commands of plain words joined by `;`, `&&`, `||`, `|` or new lines. A word is plain characters or
   one whole quoted string: single quotes holding no double quote and not ending in a backslash, which Windows
   PowerShell would hand a program as more arguments, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
-  redirections, groups, globs and anything else bash and PowerShell might read differently are refused.
+  redirections, groups, globs and anything else bash and PowerShell might read differently are refused. Only a space or a
+  tab parts words, and any other control character is refused, quoted or not: PowerShell reads a lone carriage return as a
+  new statement, and a vertical tab, form feed, NUL, NEL or Unicode line separator as a space, where bash reads them as
+  part of a word.
 - The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
   named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
   today: building and testing nst, running its actions, everyday git without force, and `rm`.
