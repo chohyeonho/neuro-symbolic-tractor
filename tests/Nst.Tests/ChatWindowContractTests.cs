@@ -1,0 +1,614 @@
+using System.Text;
+using Xunit;
+
+namespace Nst.Tests;
+
+/// <summary>The chat window keeps contracts/chat-window.md: one test or more per clause, named by its id, with Herdr and the producer faked.</summary>
+public sealed class ChatWindowContractTests : IDisposable
+{
+    /// <summary>This test's own folder, deleted when the test ends; the journal lives here.</summary>
+    readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
+    string JournalFile => Path.Combine(root, "chat.json");
+
+    static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3);
+
+    /// <summary>Korean words, as escapes, since this repository holds no Hangul: hello, and next.</summary>
+    const string Hello = "\uC548\uB155\uD558\uC138\uC694", Next = "\uB2E4\uC74C";
+
+    ChatWindow Window(FakePane pane, FakeProducer producer, ChatLimits? limits = null) =>
+        new(pane, producer, new ChatJournal(JournalFile), limits ?? Limits);
+
+    IReadOnlyList<ChatRecord> Journal() => new ChatJournal(JournalFile).Records();
+
+    /// <summary>The reason lines the window printed.</summary>
+    static List<string> Reasons(string shown) => shown.Split('\n').Where(l => l.StartsWith("nst:", StringComparison.Ordinal)).ToList();
+
+    static int Count(string text, string part)
+    {
+        var n = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal)) n++;
+        return n;
+    }
+
+    static string Answered(long id, string answer) => $"producer [{id}]:\n{answer}\n\n";
+
+    [Fact]
+    public void C1_runs_on_windows_only()
+    {
+        Assert.True(OperatingSystem.IsWindows());
+        Assert.Null(ChatWindow.Unsupported());
+    }
+
+    [Fact]
+    public void C2_a_typed_line_is_one_message_kept_as_typed()
+    {
+        Assert.Equal("  hello there  ", new ChatInput(Limits.MessageMax).Feed("  hello there  "));
+        var producer = new FakeProducer();
+        Window(new FakePane("  hi ", "yo"), producer).Run();
+        Assert.Equal(["  hi ", "yo"], producer.Sends);
+    }
+
+    [Fact]
+    public void C2_the_line_end_is_not_part_of_the_message()
+    {
+        var pane = new ChatConsole(new MemoryStream(Encoding.UTF8.GetBytes("hi\r\nyo\n")), new MemoryStream());
+        Assert.Equal("hi", pane.ReadLine());
+        Assert.Equal("yo", pane.ReadLine());
+        Assert.Null(pane.ReadLine());
+    }
+
+    [Fact]
+    public void C3_a_trailing_backslash_continues_the_message_with_a_line_break()
+    {
+        var input = new ChatInput(Limits.MessageMax);
+        Assert.Null(input.Feed("first \\"));
+        Assert.Equal("first \nsecond", input.Feed("second"));
+        Assert.Equal("ends in \\", input.Feed("ends in \\\\"));
+    }
+
+    [Fact]
+    public void C3_a_message_of_several_lines_goes_in_one_send()
+    {
+        var producer = new FakeProducer();
+        Window(new FakePane("a\\", "b\\", "c"), producer).Run();
+        Assert.Equal(["a\nb\nc"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("a\nb\nc"));
+    }
+
+    [Fact]
+    public void C4_a_blank_message_is_not_sent_journaled_or_answered()
+    {
+        var input = new ChatInput(Limits.MessageMax);
+        Assert.Null(input.Feed(""));
+        Assert.Null(input.Feed(" \t "));
+        Assert.Null(input.Feed("\\"));
+        Assert.Null(input.Feed(""));
+        var producer = new FakeProducer();
+        var pane = new FakePane("", "   ", "\t", " \\", "");
+        Window(pane, producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Equal("", pane.Shown.ToString());
+        Assert.Empty(Journal());
+    }
+
+    [Fact]
+    public void C5_a_message_over_the_limit_is_refused_and_takes_no_id()
+    {
+        Assert.Equal(new string('a', 10), new ChatInput(10).Feed(new string('a', 10)));
+        var refused = Assert.Throws<InvalidOperationException>(() => new ChatInput(10).Feed(new string('a', 11)));
+        Assert.Contains("11", refused.Message);
+        Assert.Contains("10", refused.Message);
+        var producer = new FakeProducer();
+        var pane = new FakePane(new string('a', 11), "ok");
+        Window(pane, producer, Limits with { MessageMax = 10 }).Run();
+        Assert.Equal(["ok"], producer.Sends);
+        Assert.Contains("10", Assert.Single(Reasons(pane.Shown.ToString())));
+        var record = Assert.Single(Journal());
+        Assert.Equal((1L, "ok"), (record.Id, record.Text));
+    }
+
+    [Fact]
+    public void C5_an_answer_of_any_length_prints_whole()
+    {
+        var answer = string.Concat(Enumerable.Repeat("0123456789", 20_000));
+        var producer = new FakeProducer { Answer = _ => answer };
+        var pane = new FakePane("long please");
+        Window(pane, producer).Run();
+        Assert.Contains(Answered(1, answer), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C6_korean_and_emoji_pass_unchanged_both_ways()
+    {
+        const string said = Hello + ", producer 👋🏽 🇰🇷", answer = Next + ": fine ✅ 👍";
+        var producer = new FakeProducer { Answer = _ => answer };
+        var pane = new FakePane(said);
+        Window(pane, producer).Run();
+        Assert.Equal([said], producer.Sends);
+        Assert.Contains(Answered(1, answer), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C6_a_surrogate_pair_counts_as_two_code_units_and_is_never_split()
+    {
+        Assert.Equal("👋", new ChatInput(2).Feed("👋"));
+        Assert.Throws<InvalidOperationException>(() => new ChatInput(2).Feed("a👋"));
+    }
+
+    [Theory]
+    [InlineData("\u001b[2J", "U+001B")]
+    [InlineData("ring\u0007", "U+0007")]
+    [InlineData("x\u0000y", "U+0000")]
+    [InlineData("del\u007f", "U+007F")]
+    [InlineData("next\u0085line", "U+0085")]
+    [InlineData("a\rb", "U+000D")]
+    public void C7_a_control_character_other_than_tab_refuses_the_message(string line, string named)
+    {
+        Assert.Contains(named, Assert.Throws<InvalidOperationException>(() => new ChatInput(Limits.MessageMax).Feed(line)).Message);
+        var producer = new FakeProducer();
+        var pane = new FakePane(line);
+        Window(pane, producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Contains(named, Assert.Single(Reasons(pane.Shown.ToString())));
+    }
+
+    [Fact]
+    public void C7_a_tab_is_kept_and_a_lone_surrogate_is_refused()
+    {
+        Assert.Equal("a\tb", new ChatInput(Limits.MessageMax).Feed("a\tb"));
+        Assert.Throws<InvalidOperationException>(() => new ChatInput(Limits.MessageMax).Feed("a\ud800b"));
+    }
+
+    [Fact]
+    public void C7_an_answer_cannot_drive_the_pane_terminal()
+    {
+        var producer = new FakeProducer { Answer = _ => "ok\u001b[31mred\u0007\nnext\tline" };
+        var pane = new FakePane("colour?");
+        Window(pane, producer).Run();
+        var shown = pane.Shown.ToString();
+        Assert.DoesNotContain('\u001b', shown);
+        Assert.DoesNotContain('\u0007', shown);
+        Assert.Contains("okU+001B[31mredU+0007\nnext\tline", shown);
+    }
+
+    [Fact]
+    public void C8_a_message_waits_for_the_producer_and_later_ones_queue_behind_it()
+    {
+        var producer = new FakeProducer { DownFor = 3 };
+        var pane = new FakePane("one", "two");
+        Window(pane, producer).Run();
+        Assert.Equal(["one", "two"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        Assert.Single(Reasons(shown), r => r.StartsWith("nst: message 1:", StringComparison.Ordinal));
+        var first = shown.IndexOf(Answered(1, "answer: one"), StringComparison.Ordinal);
+        Assert.True(first >= 0 && first < shown.IndexOf(Answered(2, "answer: two"), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void C8_a_message_still_waiting_when_input_ends_stays_typed_for_the_next_start()
+    {
+        var producer = new FakeProducer { Down = true };
+        Window(new FakePane("hello"), producer).Run();
+        Assert.Empty(producer.Sends);
+        Assert.Equal(ChatState.Typed, Assert.Single(Journal()).State);
+        producer.Down = false;
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Equal(1, producer.Delivered("hello"));
+        Assert.Contains(Answered(1, "answer: hello"), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C9_a_gone_session_stops_the_window_with_a_reason_and_keeps_the_message()
+    {
+        var producer = new FakeProducer { Gone = true };
+        var pane = new FakePane("hello", "more");
+        Window(pane, producer).Run();
+        Assert.Contains("nst up", Assert.Single(Reasons(pane.Shown.ToString())));
+        var record = Assert.Single(Journal());
+        Assert.Equal(("hello", ChatState.Typed), (record.Text, record.State));
+        producer.Gone = false;
+        var next = new FakePane();
+        Window(next, producer).Run();
+        Assert.Equal(["hello"], producer.Sends);
+        Assert.Contains(Answered(1, "answer: hello"), next.Shown.ToString());
+    }
+
+    [Fact]
+    public void C10_the_console_reads_and_writes_utf8_without_a_byte_order_mark()
+    {
+        var input = new MemoryStream([.. Encoding.UTF8.GetBytes(Hello + " 👋\r\n"), 0xFF, 0xFE, 0x41, (byte)'\n', .. Encoding.UTF8.GetBytes(Next + "\n")]);
+        var output = new MemoryStream();
+        var pane = new ChatConsole(input, output);
+        Assert.Equal(Hello + " 👋", pane.ReadLine());
+        Assert.Throws<InvalidOperationException>(() => pane.ReadLine());
+        Assert.Equal(Next, pane.ReadLine());
+        Assert.Null(pane.ReadLine());
+        pane.Write(Next + " ✅");
+        Assert.Equal(new UTF8Encoding(false).GetBytes(Next + " ✅"), output.ToArray());
+    }
+
+    [Fact]
+    public void C10_an_unreadable_line_prints_a_reason_and_the_next_line_is_still_sent()
+    {
+        var producer = new FakeProducer();
+        var pane = new FakePane(FakePane.Unreadable, "after");
+        Window(pane, producer).Run();
+        Assert.Equal(["after"], producer.Sends);
+        Assert.NotEmpty(Reasons(pane.Shown.ToString()));
+    }
+
+    [Fact]
+    public void C11_a_failed_send_is_sent_again_once_the_transcript_shows_it_did_not_arrive()
+    {
+        var producer = new FakeProducer { FailSends = 1 };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        Assert.Equal(["hi", "hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Single(Reasons(pane.Shown.ToString()), r => r.StartsWith("nst: message 1:", StringComparison.Ordinal));
+        Assert.Equal(1, Count(pane.Shown.ToString(), Answered(1, "answer: hi")));
+    }
+
+    [Fact]
+    public void C11_a_failed_send_that_was_queued_anyway_is_not_sent_again()
+    {
+        var producer = new FakeProducer { FailSends = 1, QueueFailed = true };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Contains(Answered(1, "answer: hi"), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C11_a_message_every_send_failed_is_unsent_with_a_reason()
+    {
+        var producer = new FakeProducer { FailSends = 99 };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        Assert.Equal(Limits.SendTries, producer.Sends.Count);
+        Assert.Equal(0, producer.Delivered("hi"));
+        var record = Assert.Single(Journal());
+        Assert.Equal(ChatState.Unsent, record.State);
+        Assert.False(string.IsNullOrEmpty(record.Reason));
+        Assert.NotEmpty(Reasons(pane.Shown.ToString()));
+    }
+
+    [Fact]
+    public void C12_no_answer_in_time_prints_a_reason_and_the_window_moves_on()
+    {
+        var producer = new FakeProducer { Silent = true };
+        var pane = new FakePane("slow", "next");
+        Window(pane, producer).Run();
+        Assert.Equal(["slow", "next"], producer.Sends);
+        var reasons = Reasons(pane.Shown.ToString());
+        Assert.Contains(reasons, r => r.StartsWith("nst: message 1:", StringComparison.Ordinal));
+        Assert.Contains(reasons, r => r.StartsWith("nst: message 2:", StringComparison.Ordinal));
+        Assert.All(Journal(), r => Assert.Equal(ChatState.Delivered, r.State));
+    }
+
+    [Fact]
+    public void C12_a_late_answer_prints_at_the_next_start_under_its_own_id()
+    {
+        var producer = new FakeProducer { Silent = true };
+        Window(new FakePane("slow"), producer).Run();
+        producer.Reply("late ✅");
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Equal(["slow"], producer.Sends);
+        Assert.Contains(Answered(1, "late ✅"), pane.Shown.ToString());
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
+    public void C13_a_pane_closed_mid_answer_gets_the_whole_answer_at_the_next_start_and_nothing_is_resent()
+    {
+        var answer = string.Concat(Enumerable.Repeat("abcdefghij", 10));
+        var producer = new FakeProducer { Answer = _ => answer };
+        Window(new FakePane("hi") { CloseAfterChars = 30 }, producer).Run();
+        Assert.Equal(ChatState.Delivered, Assert.Single(Journal()).State);
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        Assert.Equal(1, Count(pane.Shown.ToString(), Answered(1, answer)));
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
+    public void C14_a_producer_that_crashes_after_delivery_leaves_the_message_unanswered_and_unsent_again()
+    {
+        var producer = new FakeProducer { CrashOnDelivery = true };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        var record = Assert.Single(Journal());
+        Assert.Equal(ChatState.Unanswered, record.State);
+        Assert.False(string.IsNullOrEmpty(record.Reason));
+        Assert.Single(Reasons(pane.Shown.ToString()), r => r.StartsWith("nst: message 1:", StringComparison.Ordinal));
+        producer.Down = false;
+        Window(new FakePane(), producer).Run();
+        Assert.Equal(["hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+    }
+
+    [Fact]
+    public void C14_a_producer_that_stops_before_delivery_gets_the_message_once_it_runs_again()
+    {
+        var producer = new FakeProducer { FailSends = 1, DownAfterFailedSend = 3 };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Contains(Answered(1, "answer: hi"), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C15_the_journal_is_one_json_file_replaced_whole()
+    {
+        var journal = new ChatJournal(JournalFile);
+        journal.Put(new(1, Hello + " 👋", ChatState.Typed, 0));
+        journal.Put(new(1, Hello + " 👋", ChatState.Sent, 0));
+        journal.Put(new(2, "two", ChatState.Typed, 2));
+        Assert.Equal([JournalFile], Directory.GetFiles(root));
+        Assert.NotNull(Settings.Json(File.ReadAllText(JournalFile)));
+        Assert.Equal([new ChatRecord(1, Hello + " 👋", ChatState.Sent, 0), new ChatRecord(2, "two", ChatState.Typed, 2)], Journal());
+    }
+
+    [Fact]
+    public void C15_every_message_is_journaled_before_it_is_sent()
+    {
+        IReadOnlyList<ChatRecord>? seen = null;
+        var producer = new FakeProducer();
+        producer.OnSend = _ => seen = Journal();
+        Window(new FakePane("hi"), producer).Run();
+        Assert.Equal("hi", Assert.Single(seen!).Text);
+    }
+
+    [Fact]
+    public void C15_the_next_start_resumes_open_messages_in_id_order_before_reading_input()
+    {
+        var producer = new FakeProducer();
+        producer.Record("b");
+        producer.Record("c");
+        var journal = new ChatJournal(JournalFile);
+        journal.Put(new(1, "b", ChatState.Sent, 0));
+        journal.Put(new(2, "c", ChatState.Delivered, 2));
+        journal.Put(new(3, "a", ChatState.Typed, 4));
+        var pane = new FakePane("new");
+        Window(pane, producer).Run();
+        Assert.Equal(["a", "new"], producer.Sends);
+        var shown = pane.Shown.ToString();
+        var at = new[] { "b", "c", "a", "new" }.Select((t, i) => shown.IndexOf(Answered(i + 1, "answer: " + t), StringComparison.Ordinal)).ToList();
+        Assert.All(at, i => Assert.True(i >= 0));
+        Assert.Equal(at.Order(), at);
+        Assert.Equal([1L, 2, 3, 4], Journal().Select(r => r.Id));
+        Assert.All(Journal(), r => Assert.Equal(ChatState.Printed, r.State));
+    }
+
+    [Theory]
+    [InlineData("down")]
+    [InlineData("send")]
+    [InlineData("queued")]
+    [InlineData("silent")]
+    [InlineData("pane")]
+    [InlineData("crash")]
+    [InlineData("gone")]
+    public void C16_each_step_fails_in_turn_and_no_message_is_delivered_twice(string step)
+    {
+        var producer = new FakeProducer();
+        var first = new FakePane("hi") { CloseAfterChars = step == "pane" ? 20 : null };
+        Break(producer, step);
+        Window(first, producer).Run();
+        Mend(producer, step);
+        var second = new FakePane("again");
+        Window(second, producer).Run();
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Equal(1, producer.Delivered("again"));
+        var shown = first.Shown.ToString() + second.Shown;
+        Assert.Equal(step == "crash" ? 0 : 1, Count(shown, step == "silent" ? "late answer" : "answer: hi"));
+        Assert.Equal(1, Count(shown, Answered(2, "answer: again")));
+    }
+
+    [Fact]
+    public void C17_every_answer_prints_in_the_pane_under_its_id_in_message_order()
+    {
+        var producer = new FakeProducer();
+        var pane = new FakePane("one", "two", "three");
+        Window(pane, producer).Run();
+        Assert.Equal(["one", "two", "three"], producer.Sends);
+        Assert.Equal(Answered(1, "answer: one") + Answered(2, "answer: two") + Answered(3, "answer: three"), pane.Shown.ToString());
+    }
+
+    [Theory]
+    [InlineData("long")]
+    [InlineData("control")]
+    [InlineData("unreadable")]
+    [InlineData("down")]
+    [InlineData("gone")]
+    [InlineData("allsends")]
+    [InlineData("silent")]
+    [InlineData("crash")]
+    public void C18_every_failure_prints_a_reason_line_in_the_pane(string failure)
+    {
+        var producer = new FakeProducer();
+        var line = failure switch { "long" => new string('a', 11), "control" => "a\u001bb", "unreadable" => FakePane.Unreadable, _ => "hi" };
+        Break(producer, failure);
+        var pane = new FakePane(line);
+        Window(pane, producer, Limits with { MessageMax = 10 }).Run();
+        Assert.NotEmpty(Reasons(pane.Shown.ToString()));
+    }
+
+    [Theory]
+    [InlineData("down")]
+    [InlineData("send")]
+    [InlineData("allsends")]
+    [InlineData("queued")]
+    [InlineData("silent")]
+    [InlineData("pane")]
+    [InlineData("crash")]
+    [InlineData("gone")]
+    public void C19_after_any_failure_and_the_next_start_every_accepted_message_is_still_in_the_journal(string step)
+    {
+        const string said = Hello + " 👋 first";
+        var producer = new FakeProducer();
+        Break(producer, step);
+        Window(new FakePane(said) { CloseAfterChars = step == "pane" ? 20 : null }, producer).Run();
+        Mend(producer, step);
+        Window(new FakePane("second\\", "line"), producer).Run();
+        var records = Journal();
+        Assert.Equal([(1L, said), (2L, "second\nline")], records.Select(r => (r.Id, r.Text)));
+        Assert.All(records, r => Assert.True(
+            r.State is ChatState.Printed or ChatState.Typed or ChatState.Sent or ChatState.Delivered
+            || r.State is ChatState.Unanswered or ChatState.Unsent && !string.IsNullOrEmpty(r.Reason)));
+        Assert.Equal(ChatState.Printed, records[1].State);
+    }
+
+    /// <summary>Makes one step of the producer fail.</summary>
+    static void Break(FakeProducer producer, string step)
+    {
+        switch (step)
+        {
+            case "down": producer.Down = true; break;
+            case "send": producer.FailSends = 1; break;
+            case "allsends": producer.FailSends = 99; break;
+            case "queued": producer.FailSends = 1; producer.QueueFailed = true; break;
+            case "silent": producer.Silent = true; break;
+            case "crash": producer.CrashOnDelivery = true; break;
+            case "gone": producer.Gone = true; break;
+        }
+    }
+
+    /// <summary>Mends what Break broke, as a restarted producer or session would; a silent producer answers late.</summary>
+    static void Mend(FakeProducer producer, string step)
+    {
+        producer.Down = producer.Gone = producer.Silent = false;
+        producer.FailSends = 0;
+        if (step == "silent") producer.Reply("late answer");
+    }
+}
+
+/// <summary>A scripted chat pane: the lines it types, everything written to it, and a close after so many characters.</summary>
+sealed class FakePane(params string[] lines) : IChatPane
+{
+    /// <summary>A line that reads as bytes that are not UTF-8.</summary>
+    public const string Unreadable = "\uffff unreadable";
+
+    readonly Queue<string> typed = new(lines);
+
+    bool closed;
+
+    public StringBuilder Shown { get; } = new();
+
+    /// <summary>When set, the pane takes this many characters in all, then closes.</summary>
+    public int? CloseAfterChars { get; init; }
+
+    public string? ReadLine()
+    {
+        if (!typed.TryDequeue(out var line)) return null;
+        return line == Unreadable ? throw new InvalidOperationException("the line holds bytes that are not UTF-8") : line;
+    }
+
+    public void Write(string text)
+    {
+        if (closed) throw new IOException("the pane is closed");
+        if (CloseAfterChars is { } most && Shown.Length + text.Length > most)
+        {
+            Shown.Append(text, 0, most - Shown.Length);
+            closed = true;
+            throw new IOException("the pane closed");
+        }
+        Shown.Append(text);
+    }
+}
+
+/// <summary>A producer agent in memory: a transcript, and switches that make each step fail.</summary>
+sealed class FakeProducer : IProducerLink
+{
+    readonly List<TranscriptEntry> transcript = [];
+
+    /// <summary>Every text Send was handed, in order, the failed sends among them.</summary>
+    public List<string> Sends { get; } = [];
+
+    public Func<string, string> Answer { get; set; } = text => "answer: " + text;
+
+    public Action<string>? OnSend { get; set; }
+
+    /// <summary>Running answers false this many times first.</summary>
+    public int DownFor { get; set; }
+
+    /// <summary>Running answers false until this is cleared.</summary>
+    public bool Down { get; set; }
+
+    /// <summary>This many sends fail.</summary>
+    public int FailSends { get; set; }
+
+    /// <summary>A failing send still reaches the transcript.</summary>
+    public bool QueueFailed { get; set; }
+
+    /// <summary>After a failing send, Running answers false this many times.</summary>
+    public int DownAfterFailedSend { get; set; }
+
+    /// <summary>Messages reach the transcript, but no answer comes.</summary>
+    public bool Silent { get; set; }
+
+    /// <summary>The next message reaches the transcript, then the producer stops before it answers.</summary>
+    public bool CrashOnDelivery { get; set; }
+
+    /// <summary>Every call throws SessionGone.</summary>
+    public bool Gone { get; set; }
+
+    /// <summary>How many user entries in the transcript hold text.</summary>
+    public int Delivered(string text) => transcript.Count(e => e.Role == "user" && e.Text == text);
+
+    void Present()
+    {
+        if (Gone) throw new SessionGone("the agents' session is gone");
+    }
+
+    public bool Running()
+    {
+        Present();
+        if (DownFor > 0) { DownFor--; return false; }
+        return !Down;
+    }
+
+    public void Send(string text)
+    {
+        Present();
+        OnSend?.Invoke(text);
+        Sends.Add(text);
+        if (FailSends > 0)
+        {
+            FailSends--;
+            if (QueueFailed) Record(text);
+            DownFor += DownAfterFailedSend;
+            throw new InvalidOperationException("herdr agent prompt: exit 1 timeout");
+        }
+        Record(text);
+    }
+
+    /// <summary>Puts text in the transcript as the owner's message and, unless silent or crashing, the answer after it.</summary>
+    public void Record(string text)
+    {
+        transcript.Add(new(transcript.Count, "user", text, false));
+        if (CrashOnDelivery) { CrashOnDelivery = false; Down = true; return; }
+        if (!Silent) Reply(Answer(text));
+    }
+
+    /// <summary>Puts an answer that ends the producer's turn in the transcript.</summary>
+    public void Reply(string answer) => transcript.Add(new(transcript.Count, "assistant", answer, true));
+
+    public long End()
+    {
+        Present();
+        return transcript.Count;
+    }
+
+    public IReadOnlyList<TranscriptEntry> After(long position)
+    {
+        Present();
+        return transcript.Skip((int)position).ToList();
+    }
+}
