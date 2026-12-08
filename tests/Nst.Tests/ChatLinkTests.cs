@@ -217,6 +217,28 @@ public sealed class ChatLinkTests : IDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void The_walk_below_a_shell_finds_the_agent_through_a_cycle_a_reused_pid_and_console_hosts()
+    {
+        var at = new DateTime(2026, 12, 9, 4, 0, 0);
+        // The shell 10 started the shim 20, which started the agent 30. The snapshot also holds a loop back to the shell,
+        // a console host, a process 50 older than the shell that names it as parent because Windows reused pid 10, and 50's child.
+        ProcessEntry[] snapshot =
+        [
+            new(10, 30, "powershell.exe"), new(20, 10, "node.exe"), new(30, 20, "claude.exe"), new(40, 30, "conhost.exe"),
+            new(41, 10, "OpenConsole.exe"), new(50, 10, "old.exe"), new(60, 50, "older-child.exe"), new(70, 99, "elsewhere.exe"),
+        ];
+        var born = new Dictionary<long, DateTime>
+        {
+            [10] = at, [20] = at.AddSeconds(1), [30] = at.AddSeconds(2), [40] = at.AddSeconds(2), [41] = at,
+            [50] = at.AddHours(-1), [60] = at.AddMinutes(-30), [70] = at,
+        };
+        Assert.Equal([20L, 30], ShellChildren.Below(snapshot, 10, id => born.TryGetValue(id, out var t) ? (true, t) : (false, null)));
+        // A process that is gone has nothing below it.
+        Assert.Empty(ShellChildren.Below(snapshot, 99, id => born.TryGetValue(id, out var t) ? (true, t) : (false, null)));
+    }
+
+    [Fact]
     public void Agent_files_name_the_machine_key_they_lack()
     {
         Assert.Contains("AgentSessionFolder", Assert.Throws<InvalidOperationException>(() => AgentFiles.Of(new Dictionary<string, IReadOnlyList<string>>())).Message);
