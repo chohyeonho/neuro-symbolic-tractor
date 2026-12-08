@@ -94,7 +94,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
 
     [Fact]
     public void Tells_git_bash_and_msys2_to_leave_path_like_arguments_alone() =>
-        Assert.Equal(AgentPanes.NoPathConversion + "'git' '--prefix=/opt'", AgentPanes.Line("bash", ["git", "--prefix=/opt"]));
+        Assert.Equal(AgentPanes.NoPathConversion + "git '--prefix=/opt'", AgentPanes.Line("bash", ["git", "--prefix=/opt"]));
 
     /// <summary>Elements each shell gets wrong when quoted wrong: quotes of every kind, backslash, $, backtick, ! and a POSIX path.</summary>
     static readonly string[] Hard = ["it's", "a\\b", "$HOME", "`date`", "it’s ‘a‚ ‛b", "x!y", "/opt/x", "a b"];
@@ -159,6 +159,29 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.True(code == 0, o + e);
         for (var i = 0; i < values.Count; i++) Assert.Equal(values[i], ConfigValue(cfg, $"nst.v{i}"));
         Assert.True(Directory.Exists(Path.Combine(folder, "moved")), $"git init ran outside {folder}");
+    }
+
+    [Fact]
+    public void Runs_an_agent_program_git_bash_knows_as_an_alias()
+    {
+        // An install that puts the agent behind an alias in .bashrc, such as alias agent=~/.agent/local/agent, runs it in a
+        // Git Bash pane only when the name stands unquoted; PowerShell's & resolves an alias even quoted.
+        const string shell = "bash";
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var cfg = Path.Combine(dir, "probe.cfg");
+        var script = Path.Combine(dir, "probe.sh");
+        // A pane's shell is interactive and expands aliases; a script's bash expands them only when told to.
+        File.WriteAllText(script, "shopt -s expand_aliases 2>/dev/null\nalias nst-agent.v2=git\n"
+            + AgentPanes.Line(shell, ["nst-agent.v2", "config", "--file", cfg, "nst.alias", "ran"]) + "\n");
+        var run = OnPath("git") ? Runner(shell, script) : null;
+        if (run is not null)
+        {
+            var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
+            Assert.True(code == 0, o + e);
+            Assert.Equal("ran", ConfigValue(cfg, "nst.alias"));
+        }
+        Assert.Equal(AgentPanes.NoPathConversion + "nst-agent.v2 '--x'", AgentPanes.Line(shell, ["nst-agent.v2", "--x"]));
+        Assert.SkipWhen(run is null, $"this host has no {shell} or no git to run the line with");
     }
 
     [Fact]

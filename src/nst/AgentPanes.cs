@@ -153,8 +153,11 @@ public sealed class AgentPanes(Herdr herdr)
             "cmd" => (folder is null ? "" : $"cd /d \"{folder}\" && ") + string.Join(' ', program.Select(a => "\"" + a + "\"")),
             "fish" => (folder is null ? "" : $"cd {Fish(folder)} && ") + string.Join(' ', program.Select(Fish)),
             // Git Bash and MSYS2 rewrite path-like arguments such as --prefix=/opt for Windows programs unless told not to.
+            // A plain program name stands unquoted, so the shell expands it as an alias, as PowerShell's & does quoted;
+            // after the prefix's assignments it is never read as a reserved word such as if.
             "sh" or "bash" or "zsh" or "dash" or "ksh" or "mksh" or "ash" or "yash" =>
-                (folder is null ? "" : $"cd -- {Posix(folder)} && ") + NoPathConversion + string.Join(' ', program.Select(Posix)),
+                (folder is null ? "" : $"cd -- {Posix(folder)} && ") + NoPathConversion
+                + string.Join(' ', program.Select((a, i) => i == 0 && PlainName.IsMatch(a) ? a : Posix(a))),
             _ => throw new InvalidOperationException($"nst does not know how {shell}, the pane's shell, quotes arguments, so it sends no AgentProgram."),
         };
         if (shell == "cmd" && line.Length > CmdLineMax)
@@ -192,6 +195,9 @@ public sealed class AgentPanes(Herdr herdr)
 
     /// <summary>A switch such as -Verbose or --help: PowerShell binds it to a script's parameter only when it stands unquoted.</summary>
     static readonly System.Text.RegularExpressions.Regex Switch = new(@"^--?[A-Za-z][A-Za-z0-9_-]*$");
+
+    /// <summary>A program name a POSIX shell reads as itself unquoted: no character it expands, splits on or reads as an option.</summary>
+    static readonly System.Text.RegularExpressions.Regex PlainName = new(@"^[A-Za-z0-9_./+][A-Za-z0-9_./+-]*$");
 
     /// <summary>An argument for inside PowerShell single quotes, each of its single quotes doubled.</summary>
     static string PowerShellQuoted(string a) =>
