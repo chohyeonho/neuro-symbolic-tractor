@@ -383,13 +383,26 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
-    public void C14_a_producer_that_stops_before_delivery_gets_the_message_once_it_runs_again()
+    public void C14_a_producer_that_stops_after_a_failed_send_gets_the_message_once_it_runs_again()
     {
         var producer = new FakeProducer { FailSends = 1, DownAfterFailedSend = 3 };
         var pane = new FakePane("hi");
         Window(pane, producer).Run();
         Assert.Equal(1, producer.Delivered("hi"));
         Assert.Contains(Answered(1, "answer: hi"), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C14_a_producer_that_stops_after_a_send_it_never_wrote_gets_the_message_once_it_runs_again()
+    {
+        var producer = new FakeProducer { LoseSends = 1 };
+        producer.AfterSend = _ => { if (producer.Sends.Count == 1) producer.DownFor = 3; };
+        var pane = new FakePane("hi");
+        Window(pane, producer).Run();
+        Assert.Equal(["hi", "hi"], producer.Sends);
+        Assert.Equal(1, producer.Delivered("hi"));
+        Assert.Equal(1, Count(pane.Shown.ToString(), Answered(1, "answer: hi")));
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
     }
 
     [Fact]
@@ -945,6 +958,9 @@ sealed class FakeProducer : IProducerLink
     /// <summary>After a failing send, Running answers false this many times.</summary>
     public int DownAfterFailedSend { get; set; }
 
+    /// <summary>This many successful sends never reach the transcript, as a prompt the agent lost when it stopped.</summary>
+    public int LoseSends { get; set; }
+
     /// <summary>Messages reach the transcript, but no answer comes.</summary>
     public bool Silent { get; set; }
 
@@ -996,7 +1012,8 @@ sealed class FakeProducer : IProducerLink
             DownFor += DownAfterFailedSend;
             throw new InvalidOperationException("herdr agent prompt: exit 1 timeout");
         }
-        if (LagReads > 0) Land(text, LagReads);
+        if (LoseSends > 0) LoseSends--;
+        else if (LagReads > 0) Land(text, LagReads);
         else Record(text);
         AfterSend?.Invoke(text);
     }
