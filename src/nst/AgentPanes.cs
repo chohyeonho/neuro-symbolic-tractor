@@ -78,7 +78,8 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>Runs act while holding the machine-wide mutex of the session name, so two nst calls for one session never interleave.</summary>
     static T Held<T>(string name, Func<T> act)
     {
-        using var one = new Mutex(false, name);
+        // The Global prefix makes the name one per machine: unprefixed, it is one per Windows session or Linux login, so two logins would both hold it.
+        using var one = new Mutex(false, @"Global\" + name);
         // A holder that died leaves the mutex abandoned, and the wait then owns it.
         try { one.WaitOne(); }
         catch (AbandonedMutexException) { }

@@ -246,6 +246,22 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
+    public void A_consumer_call_waits_on_the_machine_wide_lock_of_its_session()
+    {
+        var (dir, name) = (Temp(), "nst-test-" + Guid.NewGuid().ToString("N")[..12]);
+        var herdr = HerdrTests.Fake(dir, new() { ["session list"] = [$"{{\"sessions\":[{{\"name\":\"{name}\",\"running\":false}}]}}"] });
+        Task call;
+        using (var other = new Mutex(true, @"Global\" + name))
+        {
+            call = Task.Run(() => new AgentPanes(herdr).Consumer(["git"], name, root, "consumer"), TestContext.Current.CancellationToken);
+            Assert.False(call.Wait(1000, TestContext.Current.CancellationToken), "the call ran while another login held the session's lock");
+            Assert.False(File.Exists(Path.Combine(dir, "calls.txt")));
+            other.ReleaseMutex();
+        }
+        Assert.Contains("not running", Assert.Throws<AggregateException>(() => call.Wait(TestContext.Current.CancellationToken)).InnerException!.Message);
+    }
+
+    [Fact]
     public void A_consumer_tab_keeps_a_folder_and_label_outside_ascii()
     {
         var herdr = installed.Herdr;
