@@ -182,10 +182,14 @@ public sealed class Herdr(string exe, int timeoutMs)
             case true: throw new InvalidOperationException($"herdr session {name} is already running; nst opens no second server for it");
             case false: Json(name, "session", "delete", name, "--json"); break;
         }
-        using var server = Start(Server(name));
+        var log = ServerLog(name);
+        using var server = Start(Server(name, log));
         try
         {
-            Wait.For(ms => Running(name, ms), timeoutMs, $"herdr session {name} did not start");
+            // A server that exited will never list the session, so the wait ends there instead of at the timeout.
+            var exited = false;
+            Wait.For(ms => (exited = server.HasExited) || Running(name, ms), timeoutMs, $"herdr session {name} did not start");
+            if (exited) throw new InvalidOperationException($"herdr session {name} did not start: its server exited with code {server.ExitCode}{Said(log)}");
             var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
             string Root(string field) => Field<string>(created, "workspace create", "result", "root_pane", field);
             return new(name, Root("pane_id"), Root("tab_id"), Root("workspace_id"));
@@ -200,15 +204,36 @@ public sealed class Herdr(string exe, int timeoutMs)
         }
     }
 
-    /// <summary>How to start the session's server so that it outlives this call without holding this process's output open.</summary>
-    ProcessStartInfo Server(string name)
+    /// <summary>How to start the session's server so that it outlives this call without holding this process's output open;
+    /// outside Windows its standard error goes to log.</summary>
+    ProcessStartInfo Server(string name, string? log)
     {
         // On Windows a hidden shell-executed process gets no handles of ours. Elsewhere sh points the server's standard
-        // streams at /dev/null and then becomes the server, so nothing writes into a pipe nobody reads.
-        if (OperatingSystem.IsWindows())
+        // streams at /dev/null and its log file and then becomes the server, so nothing writes into a pipe nobody reads.
+        if (log is null)
             return new(exe, ["--session", name, "server"]) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true };
-        return new("/bin/sh", ["-c", "exec \"$0\" \"$@\" </dev/null >/dev/null 2>&1", exe, "--session", name, "server"]);
+        return new("/bin/sh", ["-c", "log=$1; shift; exec \"$0\" \"$@\" </dev/null >/dev/null 2>\"$log\"", exe, log, "--session", name, "server"]);
     }
+
+    /// <summary>The file a session's server writes its standard error to, beside the herdr exe in a folder only nst writes;
+    /// null on Windows, where the server starts with none of nst's handles.</summary>
+    string? ServerLog(string name) => OperatingSystem.IsWindows() ? null : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(exe))!, $"{name}.server.log");
+
+    /// <summary>The end of what the server wrote to log and where the rest is, or nothing when it wrote nothing that can be read.</summary>
+    static string Said(string? log)
+    {
+        if (log is null) return "";
+        try
+        {
+            using var file = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var said = new StreamReader(file).ReadToEnd().Trim();
+            return said.Length == 0 ? "" : $"; it said: {(said.Length > SaidMax ? "..." + said[^SaidMax..] : said)} (all of it is in {log})";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    /// <summary>The most of a server's own words an error quotes, so the error stays short.</summary>
+    const int SaidMax = 1000;
 
     /// <summary>The name of the shell running in the session's pane, lower case without .exe, such as powershell or bash.</summary>
     /// <remarks>A fresh pane may still run its profile's programs in the foreground, so this waits up to the timeout for the

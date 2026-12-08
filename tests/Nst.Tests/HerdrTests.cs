@@ -206,6 +206,25 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     }
 
     [Fact]
+    public void Names_the_exit_code_and_what_the_server_said_as_soon_as_a_new_session_server_exits()
+    {
+        // A server that cannot make its session folder exits at once; every other call answers as a herdr with no session would.
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var win = OperatingSystem.IsWindows();
+        var exe = Path.Combine(dir, win ? "herdr.cmd" : "herdr");
+        File.WriteAllText(exe, win
+            ? "@echo off\r\nif \"%3\"==\"server\" (echo cannot make the session folder 1>&2& exit /b 3)\r\necho {\"sessions\":[],\"stopped\":true}\r\n"
+            : "#!/bin/sh\nif [ \"$3\" = server ]; then echo 'cannot make the session folder' >&2; exit 3; fi\necho '{\"sessions\":[],\"stopped\":true}'\n");
+        if (!win) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var thrown = Assert.Throws<InvalidOperationException>(() => new Herdr(exe, 30000).Open(root, "s")).Message;
+        Assert.True(clock.ElapsedMilliseconds < 10000, $"waited {clock.ElapsedMilliseconds} ms for a server that had exited");
+        Assert.Contains("exited with code 3", thrown);
+        // Only outside Windows does nst keep what the server wrote; on Windows it starts hidden with none of nst's handles.
+        if (!win) Assert.Contains("cannot make the session folder", thrown);
+    }
+
+    [Fact]
     public void Refuses_to_open_a_session_whose_name_is_already_running()
     {
         var dir = Temp();
