@@ -42,12 +42,14 @@ path, as every key there is a list:
 No consumer agent starts with it. The producer opens one where that work is, when it needs one:
 
 ```sh
-nst consumer <folder> [<name>]
+nst consumer C:/work/game
+nst consumer C:/work/game tools
 ```
 
-It opens a tab labeled `<name>` (default `consumer`) in the running session, in `<folder>`, starts the consumer agent
-there, and prints the tab, its pane and the folder Herdr reports for it as JSON. It refuses a folder that does not exist,
-a session that is not running, and a name another tab has.
+The first word after `consumer` is the folder; the second, when given, labels the tab (default `consumer`). nst opens that
+tab in the running session, in that folder, starts the consumer agent there, and prints the tab, its pane and the folder
+Herdr reports for it as JSON. It refuses a folder that does not exist, a session that is not running, and a label another
+tab has.
 
 Every agent runs the program the machine file's
 `AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
