@@ -5,7 +5,8 @@ namespace Nst.Tests;
 
 /// <summary>The Consumer finds what a problem needs by keyword, by relation and by meaning, keeps only the best few, and needs
 /// semantic weight for a problem that names none of the keywords it needs.</summary>
-public sealed class ConsumerTests : IDisposable
+[Collection(nameof(InstalledModel))]
+public sealed class ConsumerTests(InstalledModel model) : IDisposable
 {
     /// <summary>This test's own folder, deleted when the test ends.</summary>
     readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
@@ -59,7 +60,7 @@ public sealed class ConsumerTests : IDisposable
     [Fact]
     public void Retrieves_by_keyword_but_needs_semantic_weight_for_a_problem_that_names_none_of_its_keywords()
     {
-        using var embedder = new Embedder(Model.Home);
+        using var embedder = new Embedder(model.Home);
         var (knowledge, problems) = Baked.Load(Path.Combine(Repo.Root, "knowledge", "baked.json"));
         var consumer = new Consumer(knowledge, embedder, Gpu.Shared, Settings.Positive("RetrievalLimit"));
         var solved = consumer.Solved(problems, [new Store(root).Strategy(), new(0.6f, 0.3f, 0.1f)]);
@@ -71,7 +72,7 @@ public sealed class ConsumerTests : IDisposable
     {
         var store = new Store(Path.Combine(root, "store"));
         store.Record(new(0.6f, 0.3f, 0.1f), approved: true, new JsonObject());
-        using var embedder = new Embedder(Model.Home);
+        using var embedder = new Embedder(model.Home);
         var output = new StringWriter();
         Assert.Equal(0, Consumer.RetrieveWith(output, Path.Combine(Repo.Root, "knowledge", "baked.json"), "what language should the warning a compiler shows be in", store, embedder));
         Assert.Equal("english", output.ToString().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)[0]);
