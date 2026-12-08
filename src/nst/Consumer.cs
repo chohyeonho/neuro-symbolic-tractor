@@ -8,6 +8,9 @@ public interface ITextEmbedder
     float[][] Embed(IReadOnlyList<string> texts, bool query);
 }
 
+/// <summary>One piece of knowledge as ranked for a problem: its score under the strategy and the three features it weighed.</summary>
+public sealed record Ranked(string Id, float Score, float Semantic, float Keyword, float Relation);
+
 /// <summary>Uses the current capability: retrieves the knowledge a problem needs under a strategy.</summary>
 /// <remarks>Keywords and relations are scored on the CPU, cosines and strategy scores by Gpu, which falls back to the CPU.
 /// Each strategy keeps at most limit pieces of knowledge whose score is above zero, highest first.</remarks>
@@ -67,6 +70,16 @@ public sealed partial class Consumer
         float Score(int s, int p, int i) => scores[(s * problems + p) * n + i];
         return [.. Enumerable.Range(0, strategies.Count).Select(s => Enumerable.Range(0, problems).Select(p =>
             Enumerable.Range(0, n).Where(i => Score(s, p, i) > 0).OrderByDescending(i => Score(s, p, i)).Take(limit).Select(i => knowledge[i].Id).ToArray()).ToArray())];
+    }
+
+    /// <summary>Every piece of knowledge for one problem under one strategy, highest score first, with the features it was scored on.</summary>
+    /// <remarks>Unlike Retrieve it keeps every piece, so a caller can choose by a feature as well as by the score.</remarks>
+    public Ranked[] Rank(Problem problem, Strategy strategy)
+    {
+        var features = Features([problem]);
+        var scores = gpu.Score(features, strategy.Weights, Strategy.Width);
+        return [.. knowledge.Select((k, i) => new Ranked(k.Id, scores[i], features[i * Strategy.Width], features[i * Strategy.Width + 1], features[i * Strategy.Width + 2]))
+            .OrderByDescending(r => r.Score)];
     }
 
     /// <summary>Whether each strategy solves each problem: every id that solves it is among what it retrieved.</summary>
