@@ -1,0 +1,35 @@
+# Builds nst and runs its tests on Windows, the only platform nst supports for now.
+name: test
+
+on:
+  push:
+  pull_request:
+
+# Only a newer run of the same event on the same ref cancels an older one.
+concurrency:
+  group: test-${{ github.repository }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # A same-repository pull request is already tested by its head's push run.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # The SDK global.json pins.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - run: dotnet build -c Release
+
+      # Tests that need a real Herdr session or the real user PATH skip with their reason; every other test must pass.
+      - run: dotnet test --no-build -c Release --project tests/Nst.Tests
