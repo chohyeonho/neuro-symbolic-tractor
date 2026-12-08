@@ -532,7 +532,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         var exe = Path.Combine(herdrHome, Path.GetFileName(pinned.Exe));
         var machine = Home("MachineFile");
         Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
-        File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work) }.ToJsonString());
+        File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work), ["GuardArguments"] = new System.Text.Json.Nodes.JsonArray("--settings", "{hooks}") }.ToJsonString());
 
         System.Text.Json.Nodes.JsonNode Nst(params string[] args)
         {
