@@ -238,12 +238,17 @@ public sealed class Herdr(string exe, int timeoutMs)
             .Select(t => (Field<string>(t, "tab list", "tab_id"), Field<string>(t, "tab list", "label"), Field<string>(t, "tab list", "workspace_id"))).ToList();
 
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
+    /// <remarks>On Windows, Herdr reports the shell in the foreground even while a program it started runs, so there the shell
+    /// counts as at its prompt only once it runs no program but a console host; a failure names the programs still running.</remarks>
     JsonNode? ForegroundShell(Session session, string pane, int ms)
     {
         var info = Field<JsonObject>(Json(ms, session.Name, "pane", "process-info", "--pane", pane), "pane process-info", "result", "process_info");
         static long? Id(JsonNode? n) => n is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
         var shellPid = Id(info["shell_pid"]);
-        return (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
+        var shell = (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
+        if (shell is not null && OperatingSystem.IsWindows() && ShellChildren.Of(shellPid!.Value) is { Count: > 0 } running)
+            throw new InvalidOperationException($"herdr pane {pane}: its shell still runs {string.Join(", ", running)}");
+        return shell;
     }
 
     /// <summary>Labels the session's first tab.</summary>

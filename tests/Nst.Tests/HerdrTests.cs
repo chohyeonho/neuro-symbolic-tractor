@@ -117,7 +117,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
 
     /// <summary>A stand-in herdr in dir that answers each call, named by its two words, with the next of its answers, then
     /// keeps the last; any other call answers {}. Each call's two words are added to calls.txt.</summary>
-    internal static Herdr Fake(string dir, Dictionary<string, string[]> answers)
+    internal static Herdr Fake(string dir, Dictionary<string, string[]> answers, int timeoutMs = 5000)
     {
         var win = OperatingSystem.IsWindows();
         var script = new System.Text.StringBuilder(win ? "@echo off\r\necho %3 %4>> \"%~dp0calls.txt\"\r\n" : "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$3 $4\" >> \"$d/calls.txt\"\n");
@@ -134,7 +134,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         var exe = Path.Combine(dir, win ? "herdr.cmd" : "herdr");
         File.WriteAllText(exe, script.ToString());
         if (!win) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return new(exe, 5000);
+        return new(exe, timeoutMs);
     }
 
     [Fact]
@@ -154,6 +154,30 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         var herdr = Fake(dir, new() { ["pane process-info"] = [Info(9, "starship"), Info(7, "-bash")] });
         Assert.Equal("bash", herdr.PaneShell(new("s", "p")));
         Assert.Equal(2, File.ReadAllLines(Path.Combine(dir, "calls.txt")).Count(l => l.Trim() == "pane process-info"));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void Waits_on_windows_while_the_shell_herdr_calls_foreground_still_runs_a_program_it_started()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Herdr on Windows reports the shell in the foreground while its program runs");
+        static string Info(int pid, string argv0) => $"{{\"result\":{{\"process_info\":{{\"shell_pid\":{pid},\"foreground_processes\":[{{\"pid\":{pid},\"argv0\":\"{argv0}\"}}]}}}}}}";
+        static System.Diagnostics.Process Start(string exe, string args) =>
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args) { CreateNoWindow = true, UseShellExecute = false })!;
+        using var busy = Start("cmd.exe", "/d /c ping -n 60 127.0.0.1 >nul");
+        using var idle = Start("ping.exe", "-n 60 127.0.0.1");
+        try
+        {
+            Assert.True(Wait.Until(() => ShellChildren.Of(busy.Id).Count > 0, 10000), "cmd never started ping");
+            var thrown = Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["pane process-info"] = [Info(busy.Id, "cmd")] }, 1500).PaneShell(new("s", "p")));
+            Assert.Contains("PING.EXE", thrown.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("ping", Fake(Temp(), new() { ["pane process-info"] = [Info(idle.Id, "ping")] }, 1500).PaneShell(new("s", "p")));
+        }
+        finally
+        {
+            busy.Kill(entireProcessTree: true);
+            idle.Kill(entireProcessTree: true);
+        }
     }
 
     [Fact]
