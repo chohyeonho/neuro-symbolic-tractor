@@ -45,10 +45,10 @@ public sealed class PinTests : IDisposable
         var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         var url = $"http://127.0.0.1:{port}/herdr";
-        Assert.Contains(url, Assert.Throws<InvalidOperationException>(() => Pin.Download(url)).Message);
+        Assert.Contains(url, Assert.Throws<InvalidOperationException>(() => Pin.Download(url, TimeSpan.FromMinutes(1))).Message);
     }
 
     [Fact]
     public void Names_a_malformed_url() =>
-        Assert.Contains("http://[bad/herdr", Assert.Throws<InvalidOperationException>(() => Pin.Download("http://[bad/herdr")).Message);
+        Assert.Contains("http://[bad/herdr", Assert.Throws<InvalidOperationException>(() => Pin.Download("http://[bad/herdr", TimeSpan.FromMinutes(1))).Message);
 }
