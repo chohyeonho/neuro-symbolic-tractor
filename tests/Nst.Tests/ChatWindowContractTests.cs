@@ -540,7 +540,7 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
-    public void C15_the_journal_is_one_json_file_replaced_whole()
+    public void C15_the_journal_is_one_json_file_holding_each_messages_last_record()
     {
         var journal = new ChatJournal(JournalFile);
         journal.Put(new(1, Hello + " 👋", ChatState.Typed, 0));

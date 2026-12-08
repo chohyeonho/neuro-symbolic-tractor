@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>The chat window's limits: the longest message, the waits for a delivery and an answer, and the sends one message gets.</summary>
+/// <summary>The chat window's limits: the longest message, the waits for a delivery and an answer, and the failed sends one message gets before it is Unsent.</summary>
 public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, int SendTries)
 {
     /// <summary>The limits Directory.Build.props sets.</summary>
@@ -351,7 +351,7 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         }
     }
 
-    /// <summary>Brings m to the producer: Delivered when the transcript holds it, Sent when herdr took it, Unsent when every send failed, or null when the window stops.</summary>
+    /// <summary>Brings m to the producer: Delivered when the transcript holds it, Sent when herdr took it, Unsent when every send failed, Unanswered when m was journaled Delivered and the producer's session changed or its transcript no longer holds it, or null when the window stops.</summary>
     ChatRecord? Deliver(ChatRecord m)
     {
         var failures = 0;

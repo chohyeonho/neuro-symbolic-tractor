@@ -5,7 +5,7 @@ producer's answer prints in the same pane.
 
 ## Scope
 
-`nst up` opens a third tab, `chat`, beside `producer`. The tab runs `nst chat`, which is the chat window. The window reads
+`nst up` opens a second tab, `chat`, beside `producer`. The tab runs `nst chat`, which is the chat window. The window reads
 what the owner types and sends each message to the producer agent's pane. It then reads the producer's answer from the
 producer's transcript, which is the JSONL record the agent writes for each session. It never reads the answer from the
 producer pane's screen. Every message, and how far it got, is kept in a journal, a JSON file next to the machine file.

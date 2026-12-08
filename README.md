@@ -81,8 +81,9 @@ The work folder has one session, named from its path, so `nst up` finds it again
 to come back. Run without a terminal, as from a script, `nst up` prints the session, whether it opened it, and the attach
 command as JSON instead. Herdr answers once each line is queued, so whether an agent started shows in its tab.
 
-What to check in Herdr: open PowerShell anywhere and type `nst up`. The nst session shows one tab, `producer`, with the
-producer agent started in the work folder. Detach, type `nst up` again, and the same producer is there.
+What to check in Herdr: open PowerShell anywhere and type `nst up`. The nst session shows two tabs: `producer`, with
+the producer agent started in the work folder, and `chat`, running `nst chat`. Detach, type `nst up` again, and the
+same producer is there.
 
 ## The guard
 
