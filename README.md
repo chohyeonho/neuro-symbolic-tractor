@@ -229,16 +229,16 @@ probabilities or why there are none, and the failed gates. No Jev reply body eve
 dotnet run --project src/nst -c Release -- improve knowledge/baked.json
 ```
 
-1. The Consumer counts the known problems, those under `# Problems`, that the stored strategy solves. When it solves all of
-   them, nst prints the strategy and its count and stops.
-2. The Producer scores the stored strategy and every weight split on the grid `ProducerGridStep` sets in one GPU pass, and
-   proposes the splits that solve more known problems: the most solved first, and among equals the nearest to the stored
-   strategy. It sees the known problems only, and proposes weights and nothing else.
-3. The Verifier above judges the Producer's first candidates, at most `CandidatesVerified` of them, on the known problems
-   and on the held-out ones under `# Held-out problems`, which the Producer never sees. A candidate that solves more known
-   problems but loses a held-out one the stored strategy solves is refused. Judging stops at the first approval.
-4. The store records each verdict before the next candidate is judged. An approved candidate becomes the strategy every
-   later run starts from, `retrieve` included.
+- The Consumer counts the known problems, those under `# Problems`, that the stored strategy solves. When it solves all of
+  them, nst prints the strategy and its count and stops.
+- The Producer scores the stored strategy and every weight split on the grid `ProducerGridStep` sets in one GPU pass, and
+  proposes the splits that solve more known problems: the most solved first, and among equals the nearest to the stored
+  strategy. It sees the known problems only, and proposes weights and nothing else.
+- The Verifier above judges the Producer's first candidates, at most `CandidatesVerified` of them, on the known problems
+  and on the held-out ones under `# Held-out problems`, which the Producer never sees. A candidate that solves more known
+  problems but loses a held-out one the stored strategy solves is refused. Judging stops at the first approval.
+- The store records each verdict before the next candidate is judged. An approved candidate becomes the strategy every
+  later run starts from, `retrieve` included.
 
 | Case | Prints | Exit code |
 | --- | --- | --- |
