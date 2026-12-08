@@ -174,6 +174,12 @@ public class ActionTests
     [InlineData("NST003", "public static int Bad(TextWriter o) { TextWriter w = Console.Out; w.Write(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.OpenStandardOutput().WriteByte(1); return 0; }")]
     [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"say \\\"hi\\\"\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"Say\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"a--b\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"a-\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"1a\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"a_b\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"\", \"h\")] public static int B(TextWriter o) => 0;")]
     public void Refuses_an_action_written_wrong_and_bakes_code_that_still_compiles(string id, string member, string? lines = "5", string? chars = "500")
     {
         var diagnostics = Generate(member, lines, chars).ToList();
