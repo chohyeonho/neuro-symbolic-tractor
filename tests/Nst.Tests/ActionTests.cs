@@ -131,6 +131,9 @@ public class ActionTests
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"a\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"actions\", \"h\")] public static int B(TextWriter o) => 0;")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.WriteLine(1); return 0; }")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { Console.Out.Write(1); return 0; }")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { Console.SetError(o); return 0; }")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { Console.OpenStandardOutput().WriteByte(1); return 0; }")]
     [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"say \\\"hi\\\"\", \"h\")] public static int B(TextWriter o) => 0;")]
     public void Refuses_an_action_written_wrong_and_bakes_code_that_still_compiles(string id, string member, string? lines = "5", string? chars = "500")
     {
@@ -143,8 +146,34 @@ public class ActionTests
     public void Calls_an_action_whose_method_is_named_by_a_keyword() =>
         Assert.DoesNotContain(Generate("public static int @event(TextWriter o) => 0;", "5", "500"), d => d.Severity == DiagnosticSeverity.Error);
 
+    [Fact]
+    public void Lets_an_action_read_console_without_a_diagnostic() =>
+        Assert.DoesNotContain(Generate("public static int A(TextWriter o) => Console.IsInputRedirected || Console.IsOutputRedirected ? 1 : 0;", "5", "500"),
+            d => d.Id == "NST003" || d.Severity == DiagnosticSeverity.Error);
+
+    [Fact]
+    public void Fails_with_the_reason_instead_of_cut_json_when_the_model_outgrows_the_cap()
+    {
+        var compilation = Compiled("public static int A(TextWriter o) => 0; [NstAction(\"b\", \"" + new string('h', 200) + "\")] public static int B(TextWriter o) => 0;", "5", "200", out var diagnostics);
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        using var image = new MemoryStream();
+        Assert.True(compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var run = System.Reflection.Assembly.Load(image.ToArray()).GetType("Nst.Actions")!.GetMethod("Run")!;
+        var output = new StringWriter();
+        Assert.Equal(1, run.Invoke(null, [new[] { "actions", "--json" }, output]));
+        Assert.StartsWith("nst actions --json is ", output.ToString());
+        Assert.DoesNotContain("[{", output.ToString());
+    }
+
     /// <summary>Runs the generator over a class holding member as action "a", and returns every diagnostic of the result.</summary>
     static IEnumerable<Diagnostic> Generate(string member, string? lines, string? chars)
+    {
+        var output = Compiled(member, lines, chars, out var diagnostics);
+        return diagnostics.Concat(output.GetDiagnostics(TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>The probe compilation of member as action "a" after the generator ran, and the generator's diagnostics.</summary>
+    static Compilation Compiled(string member, string? lines, string? chars, out IEnumerable<Diagnostic> diagnostics)
     {
         var source = $"using System; using System.IO; using Nst; static class C {{ [NstAction(\"a\", \"h\")] {member} }}";
         var compilation = CSharpCompilation.Create("probe", [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
@@ -155,8 +184,9 @@ public class ActionTests
         if (chars is not null) properties["build_property.NstMaxOutputChars"] = chars;
         var options = new Options(properties);
         CSharpGeneratorDriver.Create([new ActionGenerator().AsSourceGenerator()], optionsProvider: options)
-            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics, TestContext.Current.CancellationToken);
-        return diagnostics.Concat(output.GetDiagnostics(TestContext.Current.CancellationToken));
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generated, TestContext.Current.CancellationToken);
+        diagnostics = generated;
+        return output;
     }
 
     sealed class Options(Dictionary<string, string> global) : Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider

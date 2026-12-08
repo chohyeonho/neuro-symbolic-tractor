@@ -48,6 +48,19 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
                 output.WriteLine($"the new nst could not replace {exe} ({x.Message}); the old one stays");
                 return 1;
             }
+            // The old exe goes only once the PATH holds bin, so a PATH that cannot be written leaves the old nst as it was.
+            try
+            {
+                var path = readPath();
+                if (!OnPath(path, bin)) writePath(path.Length == 0 ? bin : path.TrimEnd(Path.PathSeparator) + Path.PathSeparator + bin);
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
+            {
+                File.Delete(exe);
+                if (aside is not null) File.Move(aside, exe);
+                output.WriteLine($"the PATH could not be written ({x.Message}); {(aside is null ? "no nst was installed" : "the old nst stays")}");
+                return 1;
+            }
             if (aside is not null) TryDelete(aside);
         }
         finally
@@ -55,8 +68,6 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
             try { if (Directory.Exists(built)) Directory.Delete(built, recursive: true); }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         }
-        var path = readPath();
-        if (!OnPath(path, bin)) writePath(path.Length == 0 ? bin : path.TrimEnd(Path.PathSeparator) + Path.PathSeparator + bin);
         output.WriteLine(exe);
         return 0;
     }

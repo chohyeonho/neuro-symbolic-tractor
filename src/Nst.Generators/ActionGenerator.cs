@@ -161,11 +161,16 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     : p.ExplicitDefaultValue is int i ? i.ToString(CultureInfo.InvariantCulture)
                     : "null",
             });
-        foreach (var access in syntax.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+        // Only what prints counts; reading Console, such as whether its input is redirected, prints nothing.
+        foreach (var access in syntax.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Where(a => Writes(a.Name.Identifier.Text)))
             if (model.GetSymbolInfo(access.Expression).Symbol is INamedTypeSymbol { Name: "Console", ContainingNamespace.Name: "System" })
                 action.Problems.Add(Diagnostic.Create(ConsoleUse, access.GetLocation()));
         return action;
     }
+
+    /// <summary>Whether a Console member of this name prints or hands out what prints.</summary>
+    static bool Writes(string member) => member.StartsWith("Write", StringComparison.Ordinal)
+        || member is "Out" or "Error" or "SetOut" or "SetError" or "OpenStandardOutput" or "OpenStandardError";
 
     /// <summary>Whether the method and every type around it are public or internal, and none of those types is generic.</summary>
     static bool Reachable(IMethodSymbol method)
@@ -274,6 +279,9 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             switch (args.Length > 0 ? args[0] : "")
                             {
             {{cases}}                                case "actions" when args.Length == 2 && args[1] == "--json":
+                                    // Cut JSON reads as a model with actions missing, so a model the cap cannot hold whole is a failure instead.
+                                    if (Model.Length + global::System.Environment.NewLine.Length > MaxOutputChars - ReasonChars || MaxOutputLines - ReasonLines < 1)
+                                        throw new global::System.InvalidOperationException($"nst actions --json is {Model.Length} characters on one line, more than the output cap leaves ({MaxOutputChars - ReasonChars} characters, {MaxOutputLines - ReasonLines} lines); raise NstMaxOutputChars");
                                     output.WriteLine(Model);
                                     return 0;
                                 default: break;
