@@ -4,10 +4,9 @@ using Microsoft.ML.Tokenizers;
 
 namespace Nst;
 
-/// <summary>Turns text into unit vectors with a small embedding model on ONNX Runtime: on the GPU through DirectML when it opens,
-/// on the CPU otherwise.</summary>
-/// <remarks>An embedding model maps text to a searchable vector; it generates nothing, so nst still runs no local generative model.
-/// The model is multilingual-e5-small (XLM-R tokens, mean pooling, "query: " and "passage: " prefixes), pinned by SHA-256.</remarks>
+/// <summary>Turns text into unit vectors with multilingual-e5-small on ONNX Runtime: on the GPU through DirectML when it opens,
+/// on the CPU otherwise. It generates nothing, so nst still runs no local generative model.</summary>
+/// <remarks>XLM-R tokens, mean pooling, and "query: " and "passage: " prefixes; both files are pinned by SHA-256.</remarks>
 public sealed class Embedder : ITextEmbedder, IDisposable
 {
     const int MaxTokens = 512;
@@ -33,7 +32,11 @@ public sealed class Embedder : ITextEmbedder, IDisposable
     public string? Fallback { get; }
 
     [NstAction("model-install", "install the pinned embedding model and its tokenizer, refusing bytes whose SHA-256 is not the pinned one")]
-    public static int Install(TextWriter output) => InstallIn(output, Home, Pin.Download);
+    public static int Install(TextWriter output)
+    {
+        var timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs"));
+        return InstallIn(output, Home, url => Pin.Download(url, timeout));
+    }
 
     /// <summary>Installs the pinned model and its tokenizer under home, unless they are there already, and prints home.</summary>
     public static int InstallIn(TextWriter output, string home, Func<string, byte[]> download)
