@@ -24,7 +24,8 @@ Lean, the C# regression gate over every known problem, and Jev's semantic judgme
 - **C3** The problems come in two lists: the known problems and the held-out problems, which the Producer never sees
   and which may be empty. The Verifier gates both alike: a held-out problem counts for regression, for the solved
   count and for Jev, as a known one does. A problem is solved when every one of its relevant ids is among what the
-  strategy retrieves for it. Retrieval goes through `IRetrieval`, which the Consumer implements.
+  strategy retrieves for it and none of its misfit ids is: a misfit id is a case once shown for it and marked a wrong
+  fit (`contracts/recall-in-path.md` R9). Retrieval goes through `IRetrieval`, which the Consumer and `Recall` implement.
 - **C4** Jev's request is one JSON object: `model`, the model `JevModel` names; `state`, the text of every case; and
   `questions`, one object per case keyed `c0`, `c1` and so on, in the order of the newly solved problems. Jev's answer
   is one JSON object `{"answers": {"c0": {"noul": p}, ...}}` where each `p` is a JSON number from 0 to 1, the

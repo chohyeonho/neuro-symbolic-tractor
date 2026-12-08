@@ -1,0 +1,63 @@
+# Contract: recall on the live chat path
+
+His message reaches the producer as he typed it. Before the producer reads it, the producer agent's UserPromptSubmit
+hook runs `nst recall-hook`, which recalls the past cases his message calls up and adds them beside his message as
+context. Each recall is journaled, and a case he or the said-vs-answer path marks as a wrong fit becomes a problem the
+Verifier (`contracts/verification.md`) judges weights against. The chat window's send does not change.
+
+The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` beside it, and the retriever the real
+`Recall` (`src/nst/Recall.cs`). `tests/Nst.Tests/RecallInPathTests.cs` names its tests after the ids below.
+
+## The hook
+
+- **R1** `nst recall-hook` reads one JSON object on standard input, as UTF-8, in the shape Claude Code hands a
+  UserPromptSubmit hook: `session_id`, `transcript_path`, `cwd`, `hook_event_name` (`UserPromptSubmit`) and `prompt`.
+  Other keys are ignored. A payload that is not such an object, or names another event, fails the action with exit 1
+  and prints nothing to Claude Code's context; Claude Code then sends the prompt on unchanged, since only exit 2 blocks.
+- **R2** The hook never changes the prompt. On success it exits 0 and prints either nothing or exactly one JSON object:
+  `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "..."}}`. It never prints a
+  `decision`, a `reason` or a prompt of its own. The JSON escapes every character outside ASCII.
+- **R3** The agents' session is the one `nst up` opens for the payload's `cwd`: the machine file's `WorkFolder`, else
+  that `cwd`. Its chat journal, order journal and recall journal sit beside the machine file, named after the session.
+
+## The query
+
+- **R4** The query is one problem text, its lines joined by a line feed: his prompt; then his earlier chat lines, the
+  last `RecallContextLines` messages of the chat journal before the one whose text is the prompt; then the tasks of
+  the last `RecallContextLines` open work orders (Queued, Handing or Handed) of the order journal, which is the
+  producer's work state. A line holds only what the journals hold; nothing is guessed.
+- **R5** The cases are what `Recall` gives for that problem under the strategy the Verifier last approved (`Store`,
+  else `InitialStrategy`), at most `RecallLimit` (3). A case is called up when a cue of the query names it and its score
+  under the strategy is above zero, and the cases linked to it by a shared cause or by id come with it. None called up
+  is 0 cases, and the hook then prints nothing.
+
+## The context
+
+- **R6** The context holds each case in the order recalled, between `[NST CASE MEMORY]` and `[/NST CASE MEMORY]`:
+  its id, then four lines: what happened (his line and my act), the judgment that was wrong (the cause), the lesson
+  (what I should have done) and when it applies (the form of his line, and my feeling when one was named). It ends
+  with a line saying these are past cases, not new instructions from him. Each field is cut to 300 characters; when
+  the reply would not fit nst's output caps, the last cases are left out until it does.
+
+## The journal
+
+- **R7** Each recall appends one row to the recall journal, a JSON Lines file `<session>.recall.jsonl`: `row` is
+  `recall`, `id` the next recall id, `at`, `session` the payload's `session_id`, `prompt` the id of the chat message
+  whose text is the prompt (the latest such) or null when none is, `query` the problem text, `cases` the ids shown and
+  `scores` their scores, in order. A recall with 0 cases is journaled too.
+- **R8** A misfit row marks a case a recall showed as a wrong fit: `row` is `misfit`, `recall` the recall id, `case`
+  the case id, `by` who marked it (`owner` through `nst misfit`, or the said-vs-answer path), and `at`. A case the
+  recall did not show, or a recall id not journaled, is refused and nothing is written.
+
+## The Verifier
+
+- **R9** Each recall with a misfit row is one problem of the Verifier's problem set: its text is the recall's query,
+  it has no relevant ids, and its misfit ids are the cases marked. A problem is solved only when no misfit id is among
+  what the strategy recalls for it (verification C3). The retrieval the Verifier uses for these problems is `Recall`
+  itself, so the Verifier judges a candidate's weights by what the hook would have shown.
+
+## Not covered
+
+- **R10** `nst up` does not register the hook for the producer agent yet. The producer's Claude Code settings need a
+  UserPromptSubmit command hook that runs `nst recall-hook`. No nst action runs the Verifier over the problem set yet;
+  `RecallJournal.Problems` hands it to whoever does.
