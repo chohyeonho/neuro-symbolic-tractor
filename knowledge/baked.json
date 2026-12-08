@@ -123,5 +123,30 @@
       ]
     }
   ],
-  "heldOut": []
+  "heldOut": [
+    {
+      "text": "write the log line a failed download prints",
+      "relevant": [
+        "english"
+      ]
+    },
+    {
+      "text": "pick the language for the crash report a tool writes",
+      "relevant": [
+        "english"
+      ]
+    },
+    {
+      "text": "the folder that holds this laptop\u0027s private keys, where is it written down",
+      "relevant": [
+        "machine"
+      ]
+    },
+    {
+      "text": "how long to wait for a download before giving up, and where that number lives",
+      "relevant": [
+        "settings"
+      ]
+    }
+  ]
 }
