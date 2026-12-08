@@ -7,4 +7,33 @@
   <ItemGroup>
     <ProjectReference Include="../Nst.Generators/Nst.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs opens, and copied next to nst and to every project that
+       references it. A machine without nvcc builds no library, and nst scores on the CPU there. -->
+  <PropertyGroup>
+    <NstScoreSource>$(MSBuildProjectDirectory)/../native/score.cu</NstScoreSource>
+    <NstScoreOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)nst_score.dll</NstScoreOut>
+  </PropertyGroup>
+  <Target Name="NstFindNvcc" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="where nvcc" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="NstNvccMissing" />
+    </Exec>
+    <Message Condition="'$(NstNvccMissing)' != '0'" Importance="high"
+             Text="nst: nvcc is not on PATH, so no CUDA library is built and nst scores on the CPU. Install the CUDA 12.6 toolkit to score on the GPU." />
+  </Target>
+  <!-- nvcc of CUDA 12.6 accepts the MSVC toolsets of Visual Studio 2017 to 2022 only, so it runs inside the developer
+       environment of the toolset NstMsvcToolset names. -->
+  <Target Name="NstCuda" DependsOnTargets="NstFindNvcc" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Inputs="$(NstScoreSource)" Outputs="$(NstScoreOut)">
+    <Exec Condition="'$(NstNvccMissing)' == '0'" Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -latest -prerelease -property installationPath"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NstVisualStudio" />
+    </Exec>
+    <Exec Condition="'$(NstNvccMissing)' == '0'"
+          Command="call &quot;$(NstVisualStudio)\VC\Auxiliary\Build\vcvars64.bat&quot; -vcvars_ver=$(NstMsvcToolset) &gt;nul &amp;&amp; nvcc -shared -O2 -Xcompiler /wd4819 -o &quot;$(NstScoreOut)&quot; &quot;$(NstScoreSource)&quot;" />
+  </Target>
+  <Target Name="NstCopyCuda" DependsOnTargets="NstCuda" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <None Include="$(NstScoreOut)" Link="nst_score.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" Condition="Exists('$(NstScoreOut)')" />
+    </ItemGroup>
+  </Target>
 </Project>
