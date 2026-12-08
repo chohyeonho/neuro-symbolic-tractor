@@ -103,7 +103,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
 
     /// <summary>A stand-in herdr in dir that answers each call, named by its two words, with the next of its answers, then
     /// keeps the last; any other call answers {}. Each call's two words are added to calls.txt.</summary>
-    static Herdr Fake(string dir, Dictionary<string, string[]> answers)
+    internal static Herdr Fake(string dir, Dictionary<string, string[]> answers)
     {
         var win = OperatingSystem.IsWindows();
         var script = new System.Text.StringBuilder(win ? "@echo off\r\necho %3 %4>> \"%~dp0calls.txt\"\r\n" : "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$3 $4\" >> \"$d/calls.txt\"\n");
@@ -163,6 +163,17 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         var thrown = Assert.Throws<InvalidOperationException>(() => herdr.Running("s"));
         Assert.Contains("session list", thrown.Message);
         Assert.Contains("running", thrown.Message);
+        // An answer that is JSON but no object is named with its call too.
+        Assert.Contains("session list", Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["session list"] = ["[]"] }).Running("s")).Message);
+    }
+
+    [Fact]
+    public void Refuses_to_open_a_session_whose_name_is_already_running()
+    {
+        var dir = Temp();
+        var herdr = Fake(dir, new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"] });
+        Assert.Contains("already running", Assert.Throws<InvalidOperationException>(() => herdr.Open(root, "s")).Message);
+        Assert.Equal(["session list"], File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()));
     }
 
     [Fact]
@@ -186,9 +197,12 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     [Fact]
     public void Hands_each_ask_only_the_time_left_so_a_hanging_ask_ends_near_the_deadline()
     {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        Assert.False(Wait.Until(ms => { Thread.Sleep(ms); return false; }, 1000));
-        Assert.True(clock.ElapsedMilliseconds < 1000 + Wait.MinAskMs + 400, $"{clock.ElapsedMilliseconds} ms");
+        // The time handed to each ask is checked, not the wall clock, so a busy machine cannot fail it.
+        var handed = new List<int>();
+        Assert.False(Wait.Until(ms => { handed.Add(ms); Thread.Sleep(ms); return false; }, 1000));
+        Assert.All(handed, ms => Assert.InRange(ms, Wait.MinAskMs, 1000));
+        Assert.Equal(Wait.MinAskMs, handed[^1]);
+        Assert.True(handed.Sum() <= 1000 + Wait.MinAskMs, string.Join(", ", handed));
     }
 
     [Fact]
@@ -225,9 +239,15 @@ public sealed class InstalledHerdr : IDisposable
     readonly Lazy<Herdr> herdr;
 
     public InstalledHerdr() => herdr = new(() =>
-        Herdr.InstallIn(TextWriter.Null, root) == 0 ? Herdr.PinnedIn(root) : throw new InvalidOperationException("the pinned Herdr did not install"));
+    {
+        using var said = new StringWriter();
+        if (Herdr.InstallIn(said, root) == 0) return Herdr.PinnedIn(root);
+        // A host nothing is pinned for skips the tests that run Herdr; any other refusal fails them with its reason.
+        Assert.SkipWhen(said.ToString().Contains("has no pinned build"), said.ToString().Trim());
+        throw new InvalidOperationException($"the pinned Herdr did not install: {said.ToString().Trim()}");
+    });
 
-    /// <summary>The installed Herdr, downloaded on first use.</summary>
+    /// <summary>The installed Herdr, downloaded on first use; the tests that use it skip on a host nothing is pinned for.</summary>
     public Herdr Herdr => herdr.Value;
 
     public void Dispose() => HerdrTests.Delete(root);

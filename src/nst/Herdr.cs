@@ -161,9 +161,12 @@ public sealed class Herdr(string exe, int timeoutMs)
     public Session Open(string cwd) => Open(cwd, "nst-" + Guid.NewGuid().ToString("N")[..12]);
 
     /// <summary>Opens a session named name as Open(cwd) does, first deleting a stopped session left under that name.</summary>
+    /// <remarks>A running session of that name is refused, so this call never starts a second server for it nor closes it.</remarks>
     public Session Open(string cwd, string name)
     {
-        if (Listed(name) is false) Json(name, "session", "delete", name, "--json");
+        var listed = Listed(name);
+        if (listed is true) throw new InvalidOperationException($"herdr session {name} is already running; nst opens no second server for it");
+        if (listed is false) Json(name, "session", "delete", name, "--json");
         using var server = Start(Server(name));
         try
         {
@@ -230,10 +233,15 @@ public sealed class Herdr(string exe, int timeoutMs)
     public void NameTab(Session session, string label) =>
         Field<JsonObject>(Json(session.Name, "tab", "rename", session.Tab, label), "tab rename", "result", "tab");
 
-    /// <summary>Opens a tab labeled label in cwd, in the session's workspace without taking focus, and returns its root pane.</summary>
-    public string NewTab(Session session, string label, string cwd) =>
-        Field<string>(Json(session.Name, "tab", "create", "--workspace", session.Workspace, "--cwd", cwd, "--label", label, "--no-focus"),
-            "tab create", "result", "root_pane", "pane_id");
+    /// <summary>Opens a tab labeled label in cwd, in the session's workspace without taking focus, and returns it and its root pane.</summary>
+    public (string Tab, string Pane) NewTab(Session session, string label, string cwd)
+    {
+        var created = Json(session.Name, "tab", "create", "--workspace", session.Workspace, "--cwd", cwd, "--label", label, "--no-focus");
+        return (Field<string>(created, "tab create", "result", "root_pane", "tab_id"), Field<string>(created, "tab create", "result", "root_pane", "pane_id"));
+    }
+
+    /// <summary>Closes one of the session's tabs.</summary>
+    public void CloseTab(Session session, string tab) => Json(session.Name, "tab", "close", tab);
 
     /// <summary>Submits a command line to the session's root pane, as typed and followed by Enter.</summary>
     /// <remarks>Herdr answers once the line is queued; that the program then started is not known from this call.</remarks>
@@ -325,17 +333,20 @@ public sealed class Herdr(string exe, int timeoutMs)
         JsonNode? json;
         try { json = JsonNode.Parse(o); }
         catch (JsonException) { json = null; }
-        return json is null || json["error"] is not null
-            ? throw new InvalidOperationException($"herdr {string.Join(' ', args)}: {o}{e}".Trim())
+        return json is not JsonObject answer || answer["error"] is not null
+            ? throw new InvalidOperationException($"herdr {string.Join(' ', args)}: {Joined(o, e)}".Trim())
             : json;
     }
+
+    /// <summary>The non-empty outputs of a call, apart.</summary>
+    static string Joined(params string[] outputs) => string.Join("; ", outputs.Select(t => t.Trim()).Where(t => t.Length > 0));
 
     (string Out, string Err) Call(string session, params string[] args) => Call(timeoutMs, session, args);
 
     (string Out, string Err) Call(int ms, string session, params string[] args)
     {
         var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, ms);
-        return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {e}{o}".Trim());
+        return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {Joined(e, o)}".Trim());
     }
 
     /// <summary>Starts the session's server, naming a missing or unrunnable herdr as the reason.</summary>

@@ -64,7 +64,8 @@ Install nst once, so that `nst` works in any new terminal:
 dotnet run --project src/nst -c Release -- install
 ```
 
-It publishes nst as one exe into the folder `NstBin` in `Directory.Build.props` names and puts that folder on the user PATH.
+It publishes nst as one exe into the folder `NstBin` in `Directory.Build.props` names and, on Windows, puts that folder on the
+user PATH; elsewhere it prints the line to add to the shell profile.
 The exe needs the .NET 10 runtime. Run it again after pulling to install the new nst.
 
 The work folder has one session, named from its path, so `nst up` finds it again from any folder. If it is running,

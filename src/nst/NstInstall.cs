@@ -34,9 +34,21 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
             }
             Directory.CreateDirectory(bin);
             // Windows will not overwrite an exe that is running, such as the nst doing this, but lets it be renamed.
-            foreach (var stale in Directory.GetFiles(bin, ExeName + ".old-*")) TryDelete(stale);
-            if (File.Exists(exe)) { var aside = $"{exe}.old-{Guid.NewGuid():N}"; File.Move(exe, aside); TryDelete(aside); }
-            File.Move(Path.Combine(built, ExeName), exe);
+            foreach (var stale in Directory.GetFiles(bin, ExeName + ".old-*").Concat(Directory.GetFiles(bin, ExeName + ".new-*"))) TryDelete(stale);
+            // The new exe is moved into bin first, so a failed move leaves the old nst working.
+            var fresh = $"{exe}.new-{Guid.NewGuid():N}";
+            File.Move(Path.Combine(built, ExeName), fresh);
+            var aside = File.Exists(exe) ? $"{exe}.old-{Guid.NewGuid():N}" : null;
+            if (aside is not null) File.Move(exe, aside);
+            try { File.Move(fresh, exe); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                if (aside is not null) File.Move(aside, exe);
+                TryDelete(fresh);
+                output.WriteLine($"the new nst could not replace {exe} ({x.Message}); the old one stays");
+                return 1;
+            }
+            if (aside is not null) TryDelete(aside);
         }
         finally
         {
@@ -49,10 +61,10 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         return 0;
     }
 
-    /// <summary>Whether folder is one of path's entries, matched as Windows matches paths there.</summary>
+    /// <summary>Whether folder is one of path's entries, matched as Windows matches paths there, %VARIABLE% expanded.</summary>
     public static bool OnPath(string path, string folder)
     {
-        static string Norm(string p) => Path.TrimEndingDirectorySeparator(p.Trim().Trim('"'));
+        static string Norm(string p) => Path.TrimEndingDirectorySeparator(Environment.ExpandEnvironmentVariables(p.Trim().Trim('"')));
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return path.Split(Path.PathSeparator).Any(p => p.Trim().Length > 0 && string.Equals(Norm(p), Norm(folder), cmp));
     }

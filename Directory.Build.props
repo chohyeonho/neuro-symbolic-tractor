@@ -21,7 +21,7 @@
   <ItemGroup>
     <!-- What only this machine knows, such as the program each agent pane runs, lives in this file. -->
     <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
-    <!-- nst install publishes nst from this project as one exe into NstBin and puts NstBin on the user PATH. -->
+    <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
     <NstSetting Include="NstProject" Value="$(MSBuildThisFileDirectory)src/nst/nst.csproj" />
     <NstSetting Include="NstBin" Value="~/.nst/bin" />
     <!-- Herdr, the terminal layer nst drives. Pinned to v0.9.5, released 2026-10-14, the latest stable tag on 2026-12-04.
