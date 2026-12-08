@@ -1,0 +1,292 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Nst.Generators;
+
+/// <summary>Bakes every [NstAction] method into one runtime: registration, argument parsing, usage and the output cap.</summary>
+/// <remarks>An action is written once as a method; nothing else is written by hand to add it.</remarks>
+[Generator]
+public sealed class ActionGenerator : IIncrementalGenerator
+{
+    const string Attribute = "Nst.NstActionAttribute";
+    const string LinesProperty = "NstMaxOutputLines";
+    const string CharsProperty = "NstMaxOutputChars";
+
+    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is public or internal, static and not generic, in a type that is public or internal and not generic; it returns int and takes a TextWriter first, then only string or int parameters passed by value");
+    static readonly DiagnosticDescriptor Duplicate = Rule("NST002", "Two [NstAction] methods share the name '{0}'");
+    static readonly DiagnosticDescriptor ConsoleUse = Rule("NST003", "An [NstAction] method writes to its TextWriter, never to Console, so the caller that passed the writer gets all it prints");
+    static readonly DiagnosticDescriptor NoCap = Rule("NST004", "The trusted limit {0} is not set in Directory.Build.props");
+
+    static readonly DiagnosticDescriptor BadName = Rule("NST005", "The [NstAction] name '{0}' is not lower-case words of letters and digits joined by single dashes");
+
+    /// <summary>Whether name is a command word: lower-case letters and digits in words joined by single dashes, starting with a letter.</summary>
+    static bool IsName(string name)
+    {
+        if (name.Length == 0 || name[0] is < 'a' or > 'z' || name[name.Length - 1] == '-') return false;
+        for (var i = 0; i < name.Length; i++)
+            if (!(name[i] is >= 'a' and <= 'z' or >= '0' and <= '9' || name[i] == '-' && name[i - 1] != '-')) return false;
+        return true;
+    }
+
+    static DiagnosticDescriptor Rule(string id, string message) => new(id, message, message, "Nst", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    const string Runtime = """
+        namespace Nst
+        {
+            /// <summary>Marks a method as an nst action: name is the command word, help the one line usage shows.</summary>
+            [global::System.AttributeUsage(global::System.AttributeTargets.Method)]
+            internal sealed class NstActionAttribute : global::System.Attribute
+            {
+                public NstActionAttribute(string name, string help) { }
+            }
+
+            /// <summary>The lines and characters one call may still print, shared by every writer the call prints through.</summary>
+            internal sealed class NstBudget
+            {
+                readonly int maxLines, maxChars, reasonLines, reasonChars;
+                int lines, chars;
+                public NstBudget(int maxLines, int maxChars, int reasonLines, int reasonChars)
+                {
+                    this.maxLines = maxLines; this.maxChars = maxChars; this.reasonLines = reasonLines; this.reasonChars = reasonChars;
+                }
+                /// <summary>Whether c may still be printed, counting it if so; the room kept for a failure's reason is not given out.</summary>
+                public bool Take(char c) => TakeWithin(c, maxLines - reasonLines, maxChars - reasonChars);
+                /// <summary>Whether a character of a failure's reason may still be printed, within the whole caps.</summary>
+                public bool TakeReason(char c) => TakeWithin(c, maxLines, maxChars);
+                /// <summary>Characters kept for a failure's reason that are still free, or -1 when no line is left for it.</summary>
+                public int ReasonRoom() { lock (this) return lines >= maxLines ? -1 : global::System.Math.Min(reasonChars, maxChars - chars); }
+                bool TakeWithin(char c, int lineCap, int charCap)
+                {
+                    lock (this)
+                    {
+                        if (lines >= lineCap || chars >= charCap) return false;
+                        chars++;
+                        if (c == '\n') lines++;
+                        return true;
+                    }
+                }
+            }
+
+            /// <summary>Passes text through while its budget lasts, then drops the rest.</summary>
+            internal sealed class NstCappedWriter : global::System.IO.TextWriter
+            {
+                readonly global::System.IO.TextWriter inner;
+                readonly NstBudget budget;
+                public NstCappedWriter(global::System.IO.TextWriter inner, NstBudget budget) { this.inner = inner; this.budget = budget; }
+                public override global::System.Text.Encoding Encoding => inner.Encoding;
+                public override void Write(char value)
+                {
+                    if (budget.Take(value)) inner.Write(value);
+                }
+                public override void Flush() => inner.Flush();
+                /// <summary>Writes the first line of a failure's reason in the room the budget kept for it, never splitting a surrogate pair.</summary>
+                public void WriteReason(string reason)
+                {
+                    var line = reason.Split('\n')[0].TrimEnd('\r');
+                    var room = budget.ReasonRoom() - CoreNewLine.Length;
+                    if (room < 0) return;
+                    if (line.Length > room)
+                    {
+                        var cut = room > 0 && char.IsHighSurrogate(line[room - 1]) ? room - 1 : room;
+                        line = line.Substring(0, cut);
+                    }
+                    foreach (var c in line + new string(CoreNewLine))
+                        if (budget.TakeReason(c)) inner.Write(c);
+                }
+            }
+        }
+        """;
+
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        context.RegisterPostInitializationOutput(c => c.AddSource("NstRuntime.g.cs", Runtime));
+        var actions = context.SyntaxProvider.ForAttributeWithMetadataName(Attribute,
+            static (node, _) => node is MethodDeclarationSyntax,
+            static (c, _) => Describe((IMethodSymbol)c.TargetSymbol, c.Attributes[0], (MethodDeclarationSyntax)c.TargetNode, c.SemanticModel)).Collect();
+        var caps = context.AnalyzerConfigOptionsProvider.Select(static (o, _) => (Lines: Limit(o, LinesProperty), Chars: Limit(o, CharsProperty)));
+        context.RegisterSourceOutput(actions.Combine(caps), static (c, pair) => Emit(c, pair.Left, pair.Right.Lines, pair.Right.Chars));
+    }
+
+    /// <summary>The trusted limit the build property name sets, or null when it is not set to a whole number.</summary>
+    static int? Limit(Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider options, string name) =>
+        options.GlobalOptions.TryGetValue("build_property." + name, out var v) && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+
+    sealed class Action
+    {
+        public string Name = "", Help = "", Call = "";
+        public List<Parameter> Parameters = [];
+        public List<Diagnostic> Problems = [];
+        public Location? Where;
+    }
+
+    static readonly Action[] Reserved = [new() { Name = "actions" }, new() { Name = "--help" }];
+
+    sealed class Parameter
+    {
+        public string Name = "", Type = "";
+        public string? Default;
+    }
+
+    static Action Describe(IMethodSymbol method, AttributeData attribute, MethodDeclarationSyntax syntax, SemanticModel model)
+    {
+        var args = attribute.ConstructorArguments;
+        var action = new Action
+        {
+            Name = args.Length > 0 ? args[0].Value as string ?? "" : "",
+            Help = args.Length > 1 ? args[1].Value as string ?? "" : "",
+            // A method named by a keyword, as @event, is called with its @.
+            Call = method.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "."
+                + (SyntaxFacts.GetKeywordKind(method.Name) != SyntaxKind.None ? "@" : "") + method.Name,
+            Where = syntax.Identifier.GetLocation(),
+        };
+        var ps = method.Parameters;
+        // The baked call is written in this assembly outside the method's type, without type arguments, passing each value as is.
+        var shaped = method.IsStatic && !method.IsGenericMethod && Reachable(method) && method.ReturnType.SpecialType == SpecialType.System_Int32
+            && ps.Length > 0 && ps[0].Type.ToDisplayString() == "System.IO.TextWriter"
+            && ps.All(p => p.RefKind == RefKind.None)
+            && ps.Skip(1).All(p => p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
+        if (!shaped) action.Problems.Add(Diagnostic.Create(Shape, action.Where));
+        if (!IsName(action.Name)) action.Problems.Add(Diagnostic.Create(BadName, action.Where, action.Name));
+        foreach (var p in ps.Skip(1))
+            action.Parameters.Add(new Parameter
+            {
+                Name = p.Name,
+                Type = p.Type.SpecialType == SpecialType.System_Int32 ? "int" : "string",
+                Default = !p.HasExplicitDefaultValue ? null
+                    : p.ExplicitDefaultValue is string s ? SymbolDisplay.FormatLiteral(s, quote: true)
+                    : p.ExplicitDefaultValue is int i ? i.ToString(CultureInfo.InvariantCulture)
+                    : "null",
+            });
+        foreach (var access in syntax.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+            if (model.GetSymbolInfo(access.Expression).Symbol is INamedTypeSymbol { Name: "Console", ContainingNamespace.Name: "System" })
+                action.Problems.Add(Diagnostic.Create(ConsoleUse, access.GetLocation()));
+        return action;
+    }
+
+    /// <summary>Whether the method and every type around it are public or internal, and none of those types is generic.</summary>
+    static bool Reachable(IMethodSymbol method)
+    {
+        static bool Open(Accessibility a) => a is Accessibility.Public or Accessibility.Internal;
+        if (!Open(method.DeclaredAccessibility)) return false;
+        for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+            if (!Open(type.DeclaredAccessibility) || type.IsGenericType) return false;
+        return true;
+    }
+
+    static string Json(string s)
+    {
+        var b = new StringBuilder("\"");
+        foreach (var c in s)
+            b.Append(c switch { '"' => "\\\"", '\\' => "\\\\", < ' ' => $"\\u{(int)c:x4}", _ => c.ToString() });
+        return b.Append('"').ToString();
+    }
+
+    static void Emit(SourceProductionContext context, ImmutableArray<Action> actions, int? lines, int? chars)
+    {
+        foreach (var problem in actions.SelectMany(a => a.Problems)) context.ReportDiagnostic(problem);
+        // "actions" and "--help" are nst's own words, so an action by either name is a twin of them.
+        foreach (var twin in actions.Concat(Reserved).GroupBy(a => a.Name).Where(g => g.Count() > 1).SelectMany(g => g.Where(a => a.Where is not null).Skip(g.Any(a => a.Where is null) ? 0 : 1)))
+            context.ReportDiagnostic(Diagnostic.Create(Duplicate, twin.Where, twin.Name));
+        if (lines is null) context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None, LinesProperty));
+        if (chars is null) context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None, CharsProperty));
+        if (lines is null || chars is null) return;
+
+        var cases = new StringBuilder();
+        foreach (var a in actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()))
+        {
+            var required = a.Parameters.Count(p => p.Default is null);
+            cases.Append($"                case {SymbolDisplay.FormatLiteral(a.Name, quote: true)} when args.Length >= {1 + required} && args.Length <= {1 + a.Parameters.Count}:\n                {{\n");
+            for (var i = 0; i < a.Parameters.Count; i++)
+            {
+                var p = a.Parameters[i];
+                var given = $"args.Length > {i + 1}";
+                cases.Append(p.Type == "int"
+                    ? $"                    int a{i} = {p.Default ?? "0"};\n                    if ({given} && !int.TryParse(args[{i + 1}], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out a{i})) break;\n"
+                    : $"                    string a{i} = {given} ? args[{i + 1}] : {p.Default ?? "\"\""};\n");
+            }
+            cases.Append($"                    return {a.Call}(output{string.Concat(Enumerable.Range(0, a.Parameters.Count).Select(i => $", a{i}"))});\n                }}\n");
+        }
+        var usage = string.Join(",\n            ", actions.Select(a =>
+            SymbolDisplay.FormatLiteral(string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]"))) + "  " + a.Help, quote: true)));
+        var model = "[" + string.Join(",", actions.Select(a =>
+            $"{{\"name\":{Json(a.Name)},\"help\":{Json(a.Help)},\"parameters\":[" + string.Join(",", a.Parameters.Select(p =>
+                $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}}}")) + "]}")) + "]";
+
+        context.AddSource("NstActions.g.cs", $$"""
+            namespace Nst
+            {
+                /// <summary>Every [NstAction] of this assembly, baked by the action generator.</summary>
+                internal static class Actions
+                {
+                    /// <summary>The trusted line cap: no call prints more lines than this.</summary>
+                    public const int MaxOutputLines = {{lines}};
+
+                    /// <summary>The trusted character cap: no call prints more characters than this, however long its lines.</summary>
+                    public const int MaxOutputChars = {{chars}};
+
+                    /// <summary>Lines of the line cap kept back for a failure's reason.</summary>
+                    public const int ReasonLines = {{(lines > 1 ? 1 : 0)}};
+
+                    /// <summary>Characters of the character cap kept back for a failure's reason.</summary>
+                    public const int ReasonChars = {{System.Math.Min(500, chars.Value / 4)}};
+
+                    public static readonly string[] Usage =
+                    {
+                        {{usage}}
+                    };
+
+                    /// <summary>Every action, its help and its parameters, as one JSON array: what nst actions --json prints.</summary>
+                    public const string Model = {{SymbolDisplay.FormatLiteral(model, quote: true)}};
+
+                    static readonly object Gate = new object(); // Console is one per process, so one call runs at a time.
+
+                    /// <summary>Runs the action args name; unknown or ill-formed calls print usage and return 1, and an action that throws
+                    /// prints the exception's message and returns 1. Its writer and Console share the caps while it runs.</summary>
+                    public static int Run(string[] args, global::System.IO.TextWriter writer)
+                    {
+                        lock (Gate)
+                        {
+                            var budget = new global::Nst.NstBudget(MaxOutputLines, MaxOutputChars, ReasonLines, ReasonChars);
+                            var (stdout, stderr) = (global::System.Console.Out, global::System.Console.Error);
+                            var output = new global::Nst.NstCappedWriter(writer, budget);
+                            var error = new global::Nst.NstCappedWriter(stderr, budget);
+                            global::System.Console.SetOut(output);
+                            global::System.Console.SetError(error);
+                            try { return Call(args, output); }
+                            finally
+                            {
+                                output.Flush();
+                                error.Flush();
+                                global::System.Console.SetOut(stdout);
+                                global::System.Console.SetError(stderr);
+                            }
+                        }
+                    }
+
+                    static int Call(string[] args, global::Nst.NstCappedWriter output)
+                    {
+                        try
+                        {
+                            switch (args.Length > 0 ? args[0] : "")
+                            {
+            {{cases}}                                case "actions" when args.Length == 2 && args[1] == "--json":
+                                    output.WriteLine(Model);
+                                    return 0;
+                                default: break;
+                            }
+                            output.WriteLine("usage:");
+                            foreach (var line in Usage) output.WriteLine("  nst " + line);
+                            output.WriteLine("  nst actions --json  every action as JSON");
+                            return args.Length == 1 && args[0] == "--help" ? 0 : 1;
+                        }
+                        catch (global::System.Exception e) { output.WriteReason(e.Message); return 1; }
+                    }
+                }
+            }
+            """);
+    }
+}

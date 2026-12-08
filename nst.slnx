@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Nst.Generators/Nst.Generators.csproj" />
+    <Project Path="src/nst/nst.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Nst.Tests/Nst.Tests.csproj" />
+  </Folder>
+</Solution>
