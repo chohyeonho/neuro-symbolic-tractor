@@ -151,8 +151,11 @@ public sealed class Herdr(string exe, int timeoutMs)
 
     static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    /// <summary>A herdr session nst opened: its own server, with one workspace whose root pane is Pane.</summary>
-    public sealed record Session(string Name, string Pane);
+    /// <summary>A herdr session nst opened: its own server, with one workspace whose first tab holds the root pane Pane.</summary>
+    public sealed record Session(string Name, string Pane, string Tab = "", string Workspace = "");
+
+    /// <summary>The herdr exe this drives, for the line that attaches to a session.</summary>
+    public string Exe => exe;
 
     /// <summary>Starts a server for a fresh session and opens one workspace in cwd; on any failure the server is stopped.</summary>
     public Session Open(string cwd)
@@ -163,7 +166,8 @@ public sealed class Herdr(string exe, int timeoutMs)
         {
             Wait.For(ms => Running(name, ms), timeoutMs, $"herdr session {name} did not start");
             var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
-            return new(name, Field<string>(created, "workspace create", "result", "root_pane", "pane_id"));
+            string Root(string field) => Field<string>(created, "workspace create", "result", "root_pane", field);
+            return new(name, Root("pane_id"), Root("tab_id"), Root("workspace_id"));
         }
         catch
         {
@@ -186,29 +190,47 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>The name of the shell running in the session's pane, lower case without .exe, such as powershell or bash.</summary>
     /// <remarks>A fresh pane may still run its profile's programs in the foreground, so this waits up to the timeout for the
     /// shell itself to be there.</remarks>
-    public string PaneShell(Session session)
+    public string PaneShell(Session session) => PaneShell(session, session.Pane);
+
+    /// <summary>The name of the shell running in one of the session's panes, as PaneShell(session) gives it for the root pane.</summary>
+    public string PaneShell(Session session, string pane)
     {
         JsonNode? shell = null;
-        Wait.For(ms => (shell = ForegroundShell(session, ms)) is not null, timeoutMs, $"herdr pane {session.Pane} reported no shell in the foreground");
+        Wait.For(ms => (shell = ForegroundShell(session, pane, ms)) is not null, timeoutMs, $"herdr pane {pane} reported no shell in the foreground");
         // A login shell names itself with a leading dash, as -bash.
         return Path.GetFileNameWithoutExtension(Field<string>(shell, "pane process-info", "argv0").Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
     }
 
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
-    JsonNode? ForegroundShell(Session session, int ms)
+    JsonNode? ForegroundShell(Session session, string pane, int ms)
     {
-        var info = Field<JsonObject>(Json(ms, session.Name, "pane", "process-info", "--pane", session.Pane), "pane process-info", "result", "process_info");
+        var info = Field<JsonObject>(Json(ms, session.Name, "pane", "process-info", "--pane", pane), "pane process-info", "result", "process_info");
         static long? Id(JsonNode? n) => n is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
         var shellPid = Id(info["shell_pid"]);
         return (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
     }
 
-    /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
-    /// <remarks>Herdr answers once the line is queued; that the program then started is not known from this call.</remarks>
-    public void Run(Session session, string command) => Call(session.Name, "pane", "run", session.Pane, command);
+    /// <summary>Labels the session's first tab.</summary>
+    public void NameTab(Session session, string label) =>
+        Field<JsonObject>(Json(session.Name, "tab", "rename", session.Tab, label), "tab rename", "result", "tab");
 
-    /// <summary>What the session's pane shows now, its recent rows unwrapped.</summary>
-    public string Read(Session session) => Call(session.Name, "pane", "read", session.Pane, "--source", "recent-unwrapped").Out;
+    /// <summary>Opens a tab labeled label in cwd, in the session's workspace without taking focus, and returns its root pane.</summary>
+    public string NewTab(Session session, string label, string cwd) =>
+        Field<string>(Json(session.Name, "tab", "create", "--workspace", session.Workspace, "--cwd", cwd, "--label", label, "--no-focus"),
+            "tab create", "result", "root_pane", "pane_id");
+
+    /// <summary>Submits a command line to the session's root pane, as typed and followed by Enter.</summary>
+    /// <remarks>Herdr answers once the line is queued; that the program then started is not known from this call.</remarks>
+    public void Run(Session session, string command) => Run(session, session.Pane, command);
+
+    /// <summary>Submits a command line to one of the session's panes, as Run(session, command) does to the root pane.</summary>
+    public void Run(Session session, string pane, string command) => Call(session.Name, "pane", "run", pane, command);
+
+    /// <summary>What the session's root pane shows now, its recent rows unwrapped.</summary>
+    public string Read(Session session) => Read(session, session.Pane);
+
+    /// <summary>What one of the session's panes shows now, its recent rows unwrapped.</summary>
+    public string Read(Session session, string pane) => Call(session.Name, "pane", "read", pane, "--source", "recent-unwrapped").Out;
 
     /// <summary>Stops the session's server and forgets the session.</summary>
     /// <remarks>The session is deleted even when it did not stop; the first failure is the one thrown.</remarks>

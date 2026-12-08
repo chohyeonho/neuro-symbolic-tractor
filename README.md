@@ -29,6 +29,26 @@ into the install folder under the version. Beside the exe it stamps the pinned S
 no longer matches, or a pin that changed, is downloaded and replaced on the next install. `herdr-session` then opens a
 Herdr session with its own server, prints what its pane shows, and closes it.
 
+## The agents' session
+
+`nst up` opens an nst session in Herdr in the current folder and starts the agents in it: the first tab, `producer`, runs
+the producer agent and the second tab, `consumer`, runs the consumer agent. Both run the program the machine file's
+`AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
+cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
+(empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
+as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it.
+
+```sh
+dotnet run --project src/nst -c Release -- up
+```
+
+It prints the session, the pane of each agent, and the command that attaches to the session. The session stays open:
+attach to it with Herdr and open either tab to watch that agent or talk to it. Herdr answers once each line is queued, so
+whether an agent started shows in its tab.
+
+What to check in Herdr: run `nst up`, then the printed attach command. The nst session shows two tabs, `producer` and
+`consumer`, and each shows its agent started in this folder.
+
 ## Adding an action
 
 An action is one method, and nothing else is written by hand:
