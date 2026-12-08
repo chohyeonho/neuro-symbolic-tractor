@@ -28,8 +28,8 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, ["git", argument]));
 
     [Fact]
-    public void Quotes_an_agent_argument_for_fish_with_its_own_escapes() =>
-        Assert.Equal(@"'git' 'it\'s \\ here'", AgentPanes.Line("fish", ["git", @"it's \ here"]));
+    public void Quotes_every_hard_argument_for_fish_with_its_own_escapes() =>
+        Assert.Equal(@"'git' 'it\'s' 'a\\b' '$HOME' '`date`' 'it’s ‘a‚ ‛b' 'x!y' '/opt/x' 'a b'", AgentPanes.Line("fish", ["git", .. Hard]));
 
     [Fact]
     public void Doubles_every_single_quote_powershell_reads_including_the_typographic_ones() =>
@@ -52,6 +52,8 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
             "cmd" when OperatingSystem.IsWindows() => ["cmd", "/d", "/c", script],
             "bash" when OperatingSystem.IsWindows() => File.Exists(gitBash) ? [gitBash, script] : null,
             "bash" => File.Exists("/bin/bash") ? ["/bin/bash", script] : null,
+            "sh" when !OperatingSystem.IsWindows() => File.Exists("/bin/sh") ? ["/bin/sh", script] : null,
+            "fish" or "zsh" => OnPath(shell) ? [shell, script] : null,
             _ => null,
         };
     }
@@ -76,6 +78,9 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     [InlineData("powershell")]
     [InlineData("cmd")]
     [InlineData("bash")]
+    [InlineData("sh")]
+    [InlineData("fish")]
+    [InlineData("zsh")]
     public void Passes_every_hard_argument_whole_through_each_shell_on_this_host(string shell)
     {
         Assert.SkipUnless(OnPath("git"), "this host has no git on PATH");
@@ -85,9 +90,9 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         // cmd refuses ! (delayed expansion may be on), so it gets every other element.
         var values = Hard.Where(v => shell != "cmd" || !v.Contains('!')).ToList();
         var lines = values.Select((v, i) => AgentPanes.Line(shell, ["git", "config", "--file", cfg, $"nst.v{i}", v])).ToList();
-        var script = Path.Combine(dir, shell switch { "powershell" => "probe.ps1", "cmd" => "probe.cmd", _ => "probe.sh" });
+        var script = Path.Combine(dir, shell switch { "powershell" => "probe.ps1", "cmd" => "probe.cmd", "fish" => "probe.fish", _ => "probe.sh" });
         if (shell == "cmd") lines.Insert(0, "@chcp 65001 >nul");
-        File.WriteAllText(script, string.Join(shell == "bash" ? "\n" : "\r\n", lines) + "\n", new System.Text.UTF8Encoding(shell == "powershell"));
+        File.WriteAllText(script, string.Join(shell is "powershell" or "cmd" ? "\r\n" : "\n", lines) + "\n", new System.Text.UTF8Encoding(shell == "powershell"));
         Assert.SkipWhen(Runner(shell, script) is null, $"this host has no {shell}");
         var run = Runner(shell, script)!;
         var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
