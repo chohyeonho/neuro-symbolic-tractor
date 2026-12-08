@@ -111,6 +111,41 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
     }
 
     [Fact]
+    public void R10_the_producers_settings_hold_one_recall_hook_beside_their_other_hooks_however_often_nst_up_writes_them()
+    {
+        var settings = Path.Combine(root, ".nst", AgentPanes.SessionName(root) + ".producer-settings.json");
+        Assert.Equal(settings, AgentPanes.ProducerSettings(AgentPanes.SessionName(root), Path.Combine(root, ".nst", "machine.json")));
+        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+        // A key and hooks that are not nst's recall hook stay as they are.
+        var guard = """{"matcher":"*","hooks":[{"type":"command","command":"g","args":["guard-hook"]}]}""";
+        var other = """{"type":"command","command":"other","args":["prompt"]}""";
+        File.WriteAllText(settings, """{"model":"m","hooks":{"PreToolUse":[""" + guard + """],"UserPromptSubmit":[{"hooks":[""" + other + "]}]}}");
+        RecallHook.Register(settings, ["C:/tools/nst.exe"]);
+        var once = File.ReadAllText(settings);
+        RecallHook.Register(settings, ["C:/tools/nst.exe"]);
+        Assert.Equal(once, File.ReadAllText(settings));
+        // An nst that moved replaces its entry instead of adding a second one.
+        RecallHook.Register(settings, ["C:/new/dotnet.exe", "C:/new/nst.dll"]);
+        var json = Settings.Json(File.ReadAllText(settings))!;
+        Assert.Equal("m", (string?)json["model"]);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(guard), Assert.Single(json["hooks"]!["PreToolUse"]!.AsArray())));
+        var commands = json["hooks"]!["UserPromptSubmit"]!.AsArray().SelectMany(g => g!["hooks"]!.AsArray()).ToList();
+        Assert.Equal(2, commands.Count);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(other), commands[0]));
+        Assert.Equal(("command", "C:/new/dotnet.exe"), ((string?)commands[1]!["type"], (string?)commands[1]!["command"]));
+        Assert.Equal(["C:/new/nst.dll", "recall-hook"], commands[1]!["args"]!.AsArray().Select(a => (string?)a));
+        // A file not written yet holds the hook alone.
+        var fresh = Path.Combine(root, "fresh", "s.producer-settings.json");
+        RecallHook.Register(fresh, ["C:/tools/nst.exe"]);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"C:/tools/nst.exe","args":["recall-hook"]}]}]}}"""),
+            Settings.Json(File.ReadAllText(fresh))));
+        // The producer starts with the machine file's GuardArguments naming that file; without them it starts as before, with no hook.
+        var machine = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--settings", "{hooks}"] };
+        Assert.Equal(["claude", "--x", "--settings", settings], AgentPanes.ProducerProgram(["claude", "--x"], machine, settings)!);
+        Assert.Null(AgentPanes.ProducerProgram(["claude"], new Dictionary<string, IReadOnlyList<string>>(), settings));
+    }
+
+    [Fact]
     public void R01_R03_R08_nst_reads_claude_codes_payload_on_standard_input_adds_nothing_for_no_case_and_refuses_a_misfit_never_shown()
     {
         var work = Directory.CreateDirectory(Path.Combine(root, "work")).FullName;
