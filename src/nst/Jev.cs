@@ -96,13 +96,13 @@ public sealed class Jev
     /// double's mantissa times a power of two, both scaled to whole numbers and compared, so nothing is rounded.</summary>
     static bool ExactlyEquals((bool Negative, string Digits, long Exponent) literal, double p)
     {
-        if (literal.Digits == "0") return p == 0;
-        if (p == 0 || literal.Negative != double.IsNegative(p)) return false;
-        // A finite double is between about 1e-324 and 1.8e308, so a literal far outside is not one.
-        if (literal.Exponent + literal.Digits.Length is < -330 or > 310) return false;
         var bits = BitConverter.DoubleToInt64Bits(p);
         var field = (int)((bits >> 52) & 0x7FF);
         var mantissa = new BigInteger(bits & 0xFFFFFFFFFFFFFL) + (field == 0 ? BigInteger.Zero : BigInteger.One << 52);
+        if (literal.Digits == "0" || mantissa.IsZero) return literal.Digits == "0" && mantissa.IsZero;
+        if (literal.Negative != bits < 0) return false;
+        // A finite double is between about 1e-324 and 1.8e308, so a literal far outside is not one.
+        if (literal.Exponent + literal.Digits.Length is < -330 or > 310) return false;
         var power = (field == 0 ? 1 : field) - 1075;
         var left = BigInteger.Parse(literal.Digits, CultureInfo.InvariantCulture) * BigInteger.Pow(10, (int)Math.Max(literal.Exponent, 0)) * BigInteger.Pow(2, Math.Max(-power, 0));
         var right = mantissa * BigInteger.Pow(10, (int)Math.Max(-literal.Exponent, 0)) * BigInteger.Pow(2, Math.Max(power, 0));
