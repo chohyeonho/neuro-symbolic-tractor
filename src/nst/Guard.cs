@@ -60,8 +60,8 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     }
 
     /// <summary>Whether args from a fit the shape from s; the indexes of args that a {deleted} matched go to doomed.</summary>
-    /// <remarks>{name} is a branch or file name, {path} a path, {deleted} a path the call deletes, {text} any word that is not a
-    /// flag and {any} any word. A placeholder followed by ... matches one or more words.</remarks>
+    /// <remarks>{name} is a branch or file name, {path} a path no program reads as a switch or response file, {deleted} such a path the
+    /// call deletes, {text} any word that is not a flag and {any} any word. A placeholder followed by ... matches one or more words.</remarks>
     static bool Fits(string[] shape, int s, List<string> args, int a, List<int> doomed)
     {
         if (s == shape.Length) return a == args.Count;
@@ -79,11 +79,15 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     static bool Matches(string token, string word) => token switch
     {
         "{name}" => word[0] is not ('-' or '.') && word.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/'),
-        "{path}" or "{deleted}" => word[0] is not ('-' or '+') && word.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or ':' or '~' or '+' or '@' or '='),
+        "{path}" or "{deleted}" => word[0] is not ('-' or '+' or '@') && !Switch(word) && word.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or ':' or '~' or '+' or '@' or '='),
         "{text}" => word[0] != '-',
         "{any}" => true,
         _ => word == token,
     };
+
+    /// <summary>Whether dotnet's MSBuild could read word, starting with /, as a switch such as /flp:logfile= or /pp:, which write any file.</summary>
+    /// <remarks>MSBuild names a / switch by what comes before the first :, so a path passes only with a second / before any :.</remarks>
+    static bool Switch(string word) => word[0] == '/' && word.IndexOf('/', 1) is var slash && (slash < 0 || word.IndexOf(':') is >= 0 and var colon && colon < slash);
 
     /// <summary>Why deleting word from cwd is refused: it names a ProtectedRepos path, a folder holding one, or its .git or anything in it.</summary>
     /// <remarks>Deleting .git alone deletes the repository's whole history, so the .git of a protected repository is as protected as the repository.</remarks>

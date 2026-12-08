@@ -23,7 +23,7 @@
          guard's hooks file, its protected repositories, and the AI credit patterns a commit may not carry. -->
     <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
     <!-- The guard's allowlist: Allow.<program> lists, split by |, the shapes of that program's calls nst lets run; any other
-         call is refused. {name} is a branch or file name, {path} a path, {deleted} a path the call deletes, which may not hold
+         call is refused. {name} is a branch or file name, {path} a path no program reads as a switch, {deleted} such a path the call deletes, which may not hold
          a protected repository, {text} a word that is not a flag, {any} any word; ... after one matches one or more words.
          It holds what the harness and the consumer run today: building and testing nst, running its actions, committing. -->
     <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test --project {path} | test --project {path} -c Release | run --project {path} -c Release -- {any}..." />

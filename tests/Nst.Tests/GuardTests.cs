@@ -50,6 +50,25 @@ public sealed class GuardTests : IDisposable
     [InlineData("rm -r parent")]
     public void Refuses_a_call_that_fits_no_shape_or_is_not_plain(string call) => Assert.NotNull(Reason(call));
 
+    /// <summary>dotnet hands MSBuild a word starting with / as a switch, named by what comes before its first :, and a word
+    /// starting with @ as a response file; /flp:logfile= or /pp: would overwrite any file, a protected repository's .git included.</summary>
+    [Theory]
+    [InlineData("dotnet build /flp:logfile={repo}/.git/packed-refs -c Release")]
+    [InlineData("dotnet build /pp:{repo}/.git/HEAD -c Release")]
+    [InlineData("dotnet build /fileLogger -c Release")]
+    [InlineData("dotnet build /bl -c Release")]
+    [InlineData("dotnet build /p:OutputPath={repo}/.git/ -c Release")]
+    [InlineData("dotnet build '@build.rsp' -c Release")]
+    [InlineData("dotnet test --project /flp:logfile=out.log")]
+    public void Refuses_a_path_slot_word_the_program_reads_as_a_switch(string call) => Assert.Contains("fits no shape in Allow.dotnet", Reason(call));
+
+    /// <summary>A Git Bash path has a second / before any :, so the switch name MSBuild would read holds a /, which none does.</summary>
+    [Theory]
+    [InlineData("dotnet build /c/Users/x/proj -c Release")]
+    [InlineData("dotnet test --project /c/Users/x/proj/tests")]
+    [InlineData("git add /c/Users/x/proj/a.cs")]
+    public void Lets_a_git_bash_path_through_a_path_slot(string call) => Assert.Null(Reason(call));
+
     /// <summary>An 8.3 short name such as PARENT~1 can name a folder holding a protected repository under another spelling.</summary>
     [Theory]
     [InlineData("rm -rf 'PARENT~1'")]
