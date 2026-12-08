@@ -15,18 +15,35 @@ public class SettingsTests
             .Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(f => File.Exists(Path.Combine(Repo.Root, f))).ToList();
 
     [Fact]
-    public void A_setting_is_written_in_one_place()
+    public void A_setting_is_written_in_one_place() =>
+        Assert.Empty(Twice(XDocument.Load(Path.Combine(Repo.Root, Source)),
+            Files().Where(f => f != Source).Select(f => (f, File.ReadAllText(Path.Combine(Repo.Root, f))))));
+
+    [Fact]
+    public void A_constant_holding_an_output_cap_is_a_second_copy()
     {
         var source = XDocument.Load(Path.Combine(Repo.Root, Source));
+        // The constant is built from the cap, so this file holds no copy of it.
+        var cap = source.Descendants("NstMaxOutputLines").Single().Value;
+        Assert.Contains(Twice(source, [("src/nst/Cap.cs", $"const int NstMaxOutputLines = {cap};")]),
+            t => t.StartsWith("src/nst/Cap.cs restates NstMaxOutputLines", StringComparison.Ordinal));
+    }
+
+    /// <summary>Each place one of files sets a property of source or writes a value it holds a second time.</summary>
+    static List<string> Twice(XDocument source, IEnumerable<(string File, string Text)> files)
+    {
         var properties = source.Descendants("PropertyGroup").Elements().Select(e => e.Name.LocalName).ToList();
         // An nst setting is read at run time, so a second copy of it is its value written elsewhere.
         var settings = source.Descendants("NstSetting").Select(s => (
             Name: (string)s.Attribute("Include")!,
-            Values: ((string?)s.Attribute("Value") ?? s.Element("Value")?.Value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))).ToList();
+            Values: ((string?)s.Attribute("Value") ?? s.Element("Value")?.Value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+            // nst's own properties, such as the output caps, are values too: a constant holding one is a second copy.
+            .Concat(source.Descendants("PropertyGroup").Elements().Where(e => e.Name.LocalName.StartsWith("Nst", StringComparison.Ordinal))
+                .Select(e => (Name: e.Name.LocalName, Values: new[] { e.Value.Trim() })))
+            .ToList();
         var twice = new List<string>();
-        foreach (var file in Files().Where(f => f != Source))
+        foreach (var (file, text) in files)
         {
-            var text = File.ReadAllText(Path.Combine(Repo.Root, file));
             twice.AddRange(properties.Where(p => text.Contains($"<{p}>")).Select(p => $"{file} sets {p}"));
             foreach (var (name, values) in settings)
             {
@@ -41,11 +58,11 @@ public class SettingsTests
                 }
             }
         }
-        Assert.Empty(twice);
+        return twice;
     }
 
-    /// <summary>The words of a setting's name, such as Herdr and Timeout for HerdrTimeoutMs.</summary>
-    static IEnumerable<string> Words(string name) => Regex.Matches(name, "[A-Z][a-z]+|[a-z]+").Select(m => m.Value).Where(w => w.Length >= 3);
+    /// <summary>The words of a setting's name, such as Herdr and Timeout for HerdrTimeoutMs; Nst, which every name here may carry, is none.</summary>
+    static IEnumerable<string> Words(string name) => Regex.Matches(name, "[A-Z][a-z]+|[a-z]+").Select(m => m.Value).Where(w => w.Length >= 3 && w != "Nst");
 
     /// <summary>Whether line holds the values as a value of their own, in order, not as part of a longer word or number.</summary>
     static bool Restates(string line, string[] values) =>
