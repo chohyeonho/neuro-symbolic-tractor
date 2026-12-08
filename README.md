@@ -2,6 +2,8 @@
 
 `nst` is the tractor an AI session rides. This tree is the rebuild, started from an empty commit.
 
+nst runs on Windows. Linux and macOS are not supported yet.
+
 ## Rules for this repository
 
 - C# only. No Python anywhere, not even one-off scripts.
