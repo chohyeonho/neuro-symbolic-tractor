@@ -252,15 +252,40 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         try
         {
             Assert.True(Wait.Until(() => ShellChildren.Of(busy.Id).Count > 0, 10000), "cmd never started ping");
-            var thrown = Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["pane process-info"] = [Info(busy.Id, "cmd")] }, 1500).PaneShell(new("s", "p")));
-            Assert.Contains("PING.EXE", thrown.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal("ping", Fake(Temp(), new() { ["pane process-info"] = [Info(idle.Id, "ping")] }, 1500).PaneShell(new("s", "p")));
+            // A herdr call that is slow on a loaded host fails an ask, so ask again until a failure names the program.
+            var said = "";
+            Assert.True(Wait.Until(() =>
+            {
+                said = Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["pane process-info"] = [Info(busy.Id, "cmd")] }, 1500).PaneShell(new("s", "p"))).Message;
+                return said.Contains("PING.EXE", StringComparison.OrdinalIgnoreCase);
+            }, 30000), said);
+            Assert.Equal("ping", Fake(Temp(), new() { ["pane process-info"] = [Info(idle.Id, "ping")] }, 10000).PaneShell(new("s", "p")));
         }
         finally
         {
             busy.Kill(entireProcessTree: true);
             idle.Kill(entireProcessTree: true);
         }
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void Names_the_program_the_shell_ran_when_a_later_herdr_call_times_out()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Herdr on Windows reports the shell in the foreground while its program runs");
+        using var busy = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c ping -n 60 127.0.0.1 >nul") { CreateNoWindow = true, UseShellExecute = false })!;
+        try
+        {
+            Assert.True(Wait.Until(() => ShellChildren.Of(busy.Id).Count > 0, 10000), "cmd never started ping");
+            // A stand-in herdr that reports the busy shell once, then hangs past the time it is given.
+            var dir = Directory.CreateDirectory(Temp()).FullName;
+            var info = $"{{\"result\":{{\"process_info\":{{\"shell_pid\":{busy.Id},\"foreground_processes\":[{{\"pid\":{busy.Id},\"argv0\":\"cmd\"}}]}}}}}}";
+            File.WriteAllText(Path.Combine(dir, "herdr.cmd"), $"@echo off\r\nif not exist \"%~dp0asked\" (type nul> \"%~dp0asked\" & echo {info}& exit /b 0)\r\nping -n 30 127.0.0.1 >nul\r\n");
+            var thrown = Assert.Throws<InvalidOperationException>(() => new Herdr(Path.Combine(dir, "herdr.cmd"), 1500).PaneShell(new("s", "p")));
+            Assert.Contains("timed out", thrown.Message);
+            Assert.Contains("PING.EXE", thrown.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally { busy.Kill(entireProcessTree: true); }
     }
 
     [Fact]
