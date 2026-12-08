@@ -155,6 +155,18 @@ public sealed class GuardTests : IDisposable
     [InlineData("git commit -m fix | rm .git/hooks/commit-msg")]
     public void Refuses_a_commit_in_the_same_call_as_a_delete(string call) => Assert.NotNull(Reason(call));
 
+    /// <summary>dotnet runs the workspace's own build, test or program code, which can replace the hook as a delete can remove it.</summary>
+    [Theory]
+    [InlineData("dotnet build /flp:logfile=.git/hooks/commit-msg -c Release && git commit -m m")]
+    [InlineData("dotnet build src/nst -c Release && git commit -m m")]
+    [InlineData("git commit -m m; dotnet test --project tests/Nst.Tests")]
+    [InlineData("git commit -m m | dotnet run --project src/nst -c Release -- actions")]
+    public void Refuses_a_commit_in_the_same_call_as_a_command_that_can_write_the_hook(string call) => Assert.NotNull(Reason(call));
+
+    [Fact]
+    public void Names_why_a_commit_beside_a_build_is_refused() =>
+        Assert.Contains("dotnet runs the workspace's own code", Reason("dotnet build src/nst -c Release && git commit -m m"));
+
     [Fact]
     public void Refuses_every_delete_when_the_machine_file_lists_no_protected_repositories() =>
         Assert.NotNull(Reason("rm -rf bin", listed: false));

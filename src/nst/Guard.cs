@@ -19,22 +19,22 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     }
 
     /// <summary>Why the shell call, run in cwd, is refused, or null when it may run.</summary>
-    /// <remarks>The commit hook is checked before any command runs, so a delete in the same call, before the commit or beside it
-    /// in a pipe, could remove it first: a call that commits may delete nothing.</remarks>
+    /// <remarks>The commit hook is checked before any command runs, so a delete or a program other than git in the same call, before
+    /// the commit or beside it in a pipe, could remove or replace it first: a call that commits runs only git and deletes nothing.</remarks>
     public string? Reason(string call, string cwd)
     {
         var (commands, unread) = Shell.Read(call);
         if (unread is not null)
             return $"nst guard reads only plain commands of plain words joined by ;, &&, || or |, and this call holds {unread}, so it refuses it.";
-        var (deletes, commits) = (false, false);
+        var (writes, commits) = (false, false);
         foreach (var words in commands)
         {
             if (Judge(words, cwd, out var deleting) is { } refused) return refused;
-            deletes |= deleting;
+            writes |= deleting || words[0] != "git";
             commits |= words is ["git", "commit", ..];
         }
-        return deletes && commits
-            ? "nst runs git commit only in a call that deletes nothing, since a delete could remove the commit-msg hook nst checked before the call ran. Run the delete and the commit as separate calls."
+        return writes && commits
+            ? "nst runs git commit only in a call of git commands that delete nothing: a delete could remove the commit-msg hook nst checked before the call ran, and dotnet runs the workspace's own code, which could replace it. Run them and the commit as separate calls."
             : null;
     }
 
