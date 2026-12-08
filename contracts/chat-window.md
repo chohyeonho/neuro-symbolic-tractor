@@ -124,8 +124,9 @@ So a window that dies during or right after the call leaves the message as a sen
     message. The window tells sessions apart by the session id it keeps with each message's mark (C15).
 - **C15** The journal and recovery. The journal holds every accepted message, from before it is sent until it ends.
   Each change replaces the file whole, so a crash leaves the old file or the new one and never half of one. At start,
-  the window resumes every open message in id order before it reads input. A message's mark is a position in the
-  transcript of one producer session, so the journal keeps that session's id with the mark:
+  the window resumes every open message in id order before any message typed since. Lines typed meanwhile are still
+  read, and each message they make takes the next id and queues behind the resumed ones (C8). A message's mark is a
+  position in the transcript of one producer session, so the journal keeps that session's id with the mark:
   - a message not sent is sent;
   - a message whose send was tried is never sent again on its own, since the producer may hold it. Once the producer
     runs, the window looks for it in the transcript for up to `ChatDeliveryMs`. If it shows up, it is Delivered and its
