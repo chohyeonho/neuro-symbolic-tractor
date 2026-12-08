@@ -16,8 +16,9 @@ public sealed class CommitHookTests : IDisposable
         Directory.Delete(root, recursive: true);
     }
 
-    /// <summary>Runs git in root with no global or system config, so this machine's hooks folder, templates or signing never reach the test.</summary>
-    int Git(params string[] args)
+    /// <summary>Runs git in root with no global or system config, so this machine's hooks folder, templates or signing never reach the test;
+    /// returns its exit code and what it and its hooks printed.</summary>
+    (int Code, string Output) Git(params string[] args)
     {
         var global = Path.Combine(root, "global.gitconfig");
         if (!File.Exists(global)) File.WriteAllText(global, "");
@@ -26,37 +27,39 @@ public sealed class CommitHookTests : IDisposable
         start.Environment["GIT_CONFIG_GLOBAL"] = global;
         start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         using var git = Process.Start(start)!;
-        git.StandardOutput.ReadToEnd();
-        git.StandardError.ReadToEnd();
+        var output = git.StandardOutput.ReadToEndAsync();
+        var error = git.StandardError.ReadToEnd();
         git.WaitForExit();
-        return git.ExitCode;
+        return (git.ExitCode, output.Result + error);
     }
 
     [Fact]
     public void Stops_a_commit_whose_stored_message_carries_a_credit_line_and_keeps_a_clean_one()
     {
-        Assert.Equal(0, Git("init", "-q"));
+        Assert.Equal(0, Git("init", "-q").Code);
         // CommitHook.Installed runs git with this machine's config; the repository's own hooksPath outranks a global one.
         var hooks = Path.Combine(root, ".git", "hooks");
-        Assert.Equal(0, Git("config", "core.hooksPath", hooks.Replace('\\', '/')));
+        Assert.Equal(0, Git("config", "core.hooksPath", hooks.Replace('\\', '/')).Code);
         var machine = Path.Combine(root, "machine.json").Replace('\\', '/');
         File.WriteAllText(machine, """{ "AiCredit": ["^Co-Authored-By:.*ExampleBot"] }""");
         var nst = typeof(CommitHook).Assembly.Location.Replace('\\', '/');
         var host = DotnetHost.Path.Replace('\\', '/');
         Assert.Null(CommitHook.Write(hooks, $"exec \"{host}\" \"{nst}\" commit-msg \"$1\" \"{machine}\""));
         Assert.True(CommitHook.Installed(root));
-        // git adds the trailer itself, so only the message git stores shows it.
-        Assert.NotEqual(0, Git("commit", "--allow-empty", "-m", "fix", "--trailer", "Co-Authored-By: ExampleBot <bot@example.com>"));
-        Assert.Equal(0, Git("commit", "--allow-empty", "-m", "fix"));
+        // git adds the trailer itself, so only the message git stores shows it; the refusal shows it was the hook that stopped it.
+        var (code, output) = Git("commit", "--allow-empty", "-m", "fix", "--trailer", "Co-Authored-By: ExampleBot <bot@example.com>");
+        Assert.NotEqual(0, code);
+        Assert.Contains("A commit does not carry an AI co-author trailer or credit line.", output);
+        Assert.Equal(0, Git("commit", "--allow-empty", "-m", "fix").Code);
     }
 
     /// <summary>A foreign hook that quotes nst's marker below its second line is neither replaced nor counted as nst's.</summary>
     [Fact]
     public void Treats_a_hook_as_nst_s_only_when_its_second_line_is_the_marker()
     {
-        Assert.Equal(0, Git("init", "-q"));
+        Assert.Equal(0, Git("init", "-q").Code);
         var hooks = Path.Combine(root, ".git", "hooks");
-        Assert.Equal(0, Git("config", "core.hooksPath", hooks.Replace('\\', '/')));
+        Assert.Equal(0, Git("config", "core.hooksPath", hooks.Replace('\\', '/')).Code);
         Directory.CreateDirectory(hooks);
         const string foreign = "#!/bin/sh\n./check-message \"$1\"\n# nst commit-msg hook\n";
         File.WriteAllText(Path.Combine(hooks, "commit-msg"), foreign);
