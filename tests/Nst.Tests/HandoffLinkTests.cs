@@ -180,6 +180,35 @@ public sealed class HandoffLinkTests : IDisposable
         Assert.Throws<SessionGone>(() => new HerdrAgent(herdr, "s", "consumer-1", files).Running());
     }
 
+    /// <summary>A consumer's transcript, hand-written in the shape the agent program is expected to write: the task, a call the
+    /// guard denied with a wrapper before the reason, a second denial as text blocks, an error and a result that only mention
+    /// the guard, and the result.</summary>
+    const string Denials = """
+        {"type":"user","message":{"role":"user","content":"the task"}}
+        {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Shell","input":{"command":"git push -f"}}]}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"PreToolUse hook denied the call: nst guard: git push -f fits no shape in Allow.git, so nst refuses it.\n"}]}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":[{"type":"text","text":"nst guard: This deletes C:\\\uC548\uB155, a repository nst never deletes."}]}]}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","is_error":true,"content":"exit 1: the nst guard tests failed"}]}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t4","content":"nst guard: printed by a file the agent read"}]}}
+        {"type":"assistant","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}
+        {"type":"system","subtype":"stop_hook_summary"}
+
+        """;
+
+    [Fact]
+    public void A_transcript_gives_each_guard_denial_as_a_denied_entry_holding_the_reason_from_the_guards_lead_on()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "transcript-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff"))).FullName;
+        var file = Path.Combine(folder, "s-1.jsonl");
+        File.WriteAllText(file, Denials.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
+        Assert.Equal(
+            [(0L, "user", "the task", false), (1, "assistant", "", false),
+                (2, "denied", Nst.Guard.DenyLead + "git push -f fits no shape in Allow.git, so nst refuses it.", false),
+                (3, "denied", Nst.Guard.DenyLead + "This deletes C:\\" + Korean + ", a repository nst never deletes.", false),
+                (6, "assistant", "done", true)],
+            new Transcript(file).After(0).Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
+    }
+
     [Fact]
     public void Nst_order_names_a_machine_file_it_cannot_read_and_journals_nothing()
     {

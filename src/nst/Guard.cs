@@ -125,6 +125,9 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     /// <summary>The longest refusal the hook hands the agent, so its reply always fits the output caps.</summary>
     const int HookReasonMax = 2000;
 
+    /// <summary>The lead of every reason the hook denies a call with, so a consumer's transcript shows which errors are the guard's.</summary>
+    public const string DenyLead = "nst guard: ";
+
     /// <summary>A consumer agent's PreToolUse hook: prints a deny decision for a tool call whose command the guard refuses.</summary>
     /// <remarks>An agent runs a call whose hook failed, so this action fails closed itself: any error denies the call and names it.
     /// machineFile, when given, replaces the MachineFile setting, so a test can hand it a machine file of its own.</remarks>
@@ -145,7 +148,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
             {
                 ["hookEventName"] = "PreToolUse",
                 ["permissionDecision"] = "deny",
-                ["permissionDecisionReason"] = reason.Length > HookReasonMax ? reason[..HookReasonMax] + "..." : reason,
+                ["permissionDecisionReason"] = DenyLead + (reason.Length > HookReasonMax ? reason[..HookReasonMax] + "..." : reason),
             },
         });
         return 0;
