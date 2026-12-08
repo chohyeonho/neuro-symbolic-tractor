@@ -53,6 +53,18 @@ public sealed class NstInstallTests : IDisposable
     }
 
     [Fact]
+    public void Tells_a_posix_shell_profile_a_line_that_puts_the_folder_on_the_path()
+    {
+        var gitBash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe");
+        var sh = OperatingSystem.IsWindows() ? gitBash : "/bin/sh";
+        Assert.SkipUnless(File.Exists(sh), "this host has no POSIX shell");
+        const string bin = "/home/it's me/$HOME/.nst/bin";
+        var (code, shown, _) = Proc.Run(sh, ["-c", NstInstall.ExportLine(bin) + "; printf %s \"$PATH\""], null, 30000);
+        Assert.Equal(0, code);
+        Assert.StartsWith(bin + ":", shown);
+    }
+
+    [Fact]
     public void Finds_the_folder_on_the_path_when_the_entry_holds_a_variable()
     {
         Environment.SetEnvironmentVariable("NST_TEST_ROOT", root);

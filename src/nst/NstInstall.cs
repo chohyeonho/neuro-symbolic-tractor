@@ -13,10 +13,13 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
     {
         var bin = Settings.Full(Settings.Value("NstBin"));
         if (!OperatingSystem.IsWindows())
-            return new NstInstall(bin, () => Environment.GetEnvironmentVariable("PATH") ?? "", _ => output.WriteLine($"add {bin} to PATH in your shell profile"))
+            return new NstInstall(bin, () => Environment.GetEnvironmentVariable("PATH") ?? "", _ => output.WriteLine(ExportLine(bin)))
                 .Into(output, Settings.Value("NstProject"));
         return new NstInstall(bin, UserPath, SetUserPath).Into(output, Settings.Value("NstProject"));
     }
+
+    /// <summary>The POSIX shell line that puts bin first on PATH, for a shell profile, with bin single-quoted whatever it holds.</summary>
+    public static string ExportLine(string bin) => $"export PATH='{bin.Replace("'", "'\\''")}':\"$PATH\"";
 
     /// <summary>Publishes project as one exe into bin, puts bin on the PATH unless it is there, and prints the exe's path.</summary>
     public int Into(TextWriter output, string project)
