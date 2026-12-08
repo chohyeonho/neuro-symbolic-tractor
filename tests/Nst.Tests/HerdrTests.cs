@@ -138,6 +138,22 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     }
 
     [Fact]
+    public void Fails_a_herdr_call_that_exits_other_than_0_even_when_it_printed_an_answer()
+    {
+        // A stand-in herdr that prints a well-formed answer for every call and then exits 1.
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var win = OperatingSystem.IsWindows();
+        var exe = Path.Combine(dir, win ? "herdr.cmd" : "herdr");
+        File.WriteAllText(exe, win ? "@echo {\"result\":{}}\r\n@exit /b 1\r\n" : "#!/bin/sh\necho '{\"result\":{}}'\nexit 1\n");
+        if (!win) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var herdr = new Herdr(exe, 5000);
+        Herdr.Session session = new("s", "p");
+        Assert.Contains("exit 1", Assert.Throws<InvalidOperationException>(() => herdr.Run(session, "git --version")).Message);
+        Assert.Contains("exit 1", Assert.Throws<InvalidOperationException>(() => herdr.Read(session)).Message);
+        Assert.Contains("exit 1", Assert.Throws<InvalidOperationException>(() => herdr.CloseTab(session, "t")).Message);
+    }
+
+    [Fact]
     public void Deletes_a_session_that_did_not_stop_and_throws_the_first_failure()
     {
         var dir = Temp();
