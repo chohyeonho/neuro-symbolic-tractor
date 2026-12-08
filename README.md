@@ -10,6 +10,25 @@
 - One test per behavior that no other test guards.
 - One purpose per pull request, into `develop-v2`. Run the tests before opening it.
 
+## Herdr, the terminal layer
+
+nst is the operator; [Herdr](https://github.com/herdrdev/herdr) is the terminal layer it drives. nst calls the Herdr CLI
+directly and judges every call by its exit code and JSON result, never by what a terminal printed.
+
+The version, the release address, the install folder and the SHA-256 of every release asset are pinned in
+`Directory.Build.props`, with the date the pin was read. Herdr's own installer follows a release channel, so nst installs
+the pin itself. It refuses a machine whose asset has no pinned SHA-256: an architecture other than x86-64 and Arm64, or
+Windows on Arm64, for which the pinned release publishes no build.
+
+```sh
+dotnet run --project src/nst -c Release -- herdr-install
+```
+
+It downloads this machine's asset of the pinned release, refuses it unless its SHA-256 is the pinned one, and unpacks it
+into the install folder under the version. Beside the exe it stamps the pinned SHA-256 and the exe's own, so an exe that
+no longer matches, or a pin that changed, is downloaded and replaced on the next install. `herdr-session` then opens a
+Herdr session with its own server, prints what its pane shows, and closes it.
+
 ## Adding an action
 
 An action is one method, and nothing else is written by hand:

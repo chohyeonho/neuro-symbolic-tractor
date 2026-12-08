@@ -10,6 +10,12 @@ public static class Settings
 {
     public static string Value(string name) => Find(name) ?? throw new InvalidOperationException($"{name} is missing from Directory.Build.props");
 
+    /// <summary>A setting that must be a positive whole number, such as a time in milliseconds.</summary>
+    public static int Positive(string name) =>
+        int.TryParse(Value(name), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n > 0
+            ? n
+            : throw new InvalidOperationException($"{name} in Directory.Build.props is not a positive whole number");
+
     /// <summary>The setting of that name, or null when Directory.Build.props has none.</summary>
     public static string? Find(string name) =>
         typeof(Settings).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == name)?.Value;

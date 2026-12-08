@@ -1,0 +1,298 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Nst;
+
+/// <summary>Herdr, the terminal layer nst drives through its CLI, at exe.</summary>
+/// <remarks>A call succeeds only by herdr's exit code and its JSON result, never by what a terminal printed.
+/// Every failure, including a missing exe, surfaces as an InvalidOperationException with the reason.</remarks>
+public sealed class Herdr(string exe, int timeoutMs)
+{
+    static string Version => Settings.Value("HerdrVersion");
+    static string InstallRoot => Settings.Full(Settings.Value("HerdrHome"));
+    static string HomeIn(string root) => Path.Combine(root, Version);
+    static string ExeName => OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
+
+    /// <summary>The pinned release asset's SHA-256 and the exe's SHA-256 as installed, kept beside it, so that a damaged exe
+    /// or a changed pin is found and installed again.</summary>
+    const string Stamp = "herdr.sha256";
+
+    /// <summary>The release asset built for this machine, or null for an architecture Herdr builds nothing for; its pinned
+    /// SHA-256 is the setting of the same name.</summary>
+    static string? Asset => RuntimeInformation.OSArchitecture switch
+    {
+        Architecture.X64 => "x86_64",
+        Architecture.Arm64 => "aarch64",
+        _ => null,
+    } is { } arch
+        ? $"herdr-{(OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux")}-{arch}{(OperatingSystem.IsWindows() ? ".zip" : "")}"
+        : null;
+
+    /// <summary>This machine's release asset and its pinned SHA-256, or null when nothing is pinned for it.</summary>
+    static (string Asset, string Sha)? Release => Asset is { } asset && Settings.Find(asset) is { } pinned ? (asset, pinned) : null;
+
+    static string NoPin => $"Herdr v{Version} has no pinned build for this machine ({RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture})";
+
+    /// <summary>The pinned Herdr in the install folder the settings name.</summary>
+    public static Herdr Pinned() => PinnedIn(InstallRoot);
+
+    /// <summary>The pinned Herdr installed under root; a missing or changed install is refused, never run.</summary>
+    public static Herdr PinnedIn(string root) => PinnedIn(root, Release);
+
+    /// <summary>Herdr installed under root for the given release asset and pin; null is a machine nothing is pinned for.</summary>
+    public static Herdr PinnedIn(string root, (string Asset, string Sha)? release)
+    {
+        var home = HomeIn(root);
+        if (release is not { } pin) throw new InvalidOperationException(NoPin);
+        if (!Intact(home, pin.Sha)) throw new InvalidOperationException($"Herdr at {home} is missing or not the pinned build; run nst herdr-install");
+        return new(Path.Combine(home, ExeName), Settings.Positive("HerdrTimeoutMs"));
+    }
+
+    /// <summary>Installs the pinned release for this machine, unless the install there still matches its stamp.</summary>
+    [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
+    public static int Install(TextWriter output) => InstallIn(output, InstallRoot);
+
+    /// <summary>Installs the pinned release under root, in a folder named for its version, and prints the exe's path.</summary>
+    public static int InstallIn(TextWriter output, string root)
+    {
+        if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
+        var home = HomeIn(root);
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
+        if (refusal is not null) { output.WriteLine(refusal); return 1; }
+        output.WriteLine(Path.Combine(home, ExeName));
+        return 0;
+    }
+
+    /// <summary>The bytes at url, or an InvalidOperationException naming the url when the download fails.</summary>
+    public static byte[] Download(string url)
+    {
+        using var http = new HttpClient();
+        try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
+        { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
+    }
+
+    /// <summary>Leaves an install of the pinned asset that is still intact alone; otherwise downloads the asset and places it,
+    /// or returns why it refused.</summary>
+    public static string? Repair(string dir, string asset, string pinned, Func<byte[]> download) =>
+        Intact(dir, pinned) ? null : Place(download(), asset, pinned, dir);
+
+    /// <summary>Unpacks a downloaded asset into dir, or returns why it refused: bytes whose SHA-256 is not pinned, no herdr inside,
+    /// an install in use, or a disk that refuses the files. The asset is unpacked beside dir and swapped in whole, so dir is never left half replaced.</summary>
+    public static string? Place(byte[] bytes, string asset, string pinned, string dir)
+    {
+        var sha = Sha(bytes);
+        if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        var partial = $"{dir}.partial-{Guid.NewGuid():N}"; // one per run, so two installs never share it
+        try
+        {
+            Directory.CreateDirectory(partial);
+            if (asset.EndsWith(".zip", StringComparison.Ordinal)) ZipFile.ExtractToDirectory(new MemoryStream(bytes), partial);
+            else
+            {
+                var file = Path.Combine(partial, "herdr");
+                File.WriteAllBytes(file, bytes);
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            if (!File.Exists(Path.Combine(partial, ExeName))) return $"refused {asset}: it holds no {ExeName} at its root";
+            File.WriteAllText(Path.Combine(partial, Stamp), StampOf(pinned, Path.Combine(partial, ExeName)));
+            return Swap(partial, dir, asset);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return $"refused {asset}: it could not be placed in {dir} ({e.Message})";
+        }
+        finally { Remove(partial); }
+    }
+
+    /// <summary>Moves the old install aside, moves partial in, then removes the old one; an install in use is left as it was.</summary>
+    static string? Swap(string partial, string dir, string asset)
+    {
+        var old = $"{dir}.old-{Guid.NewGuid():N}";
+        if (Directory.Exists(dir))
+        {
+            try { Directory.Move(dir, old); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return $"refused {asset}: {dir} is in use ({e.Message}); stop the Herdr sessions running from it and install again";
+            }
+        }
+        try { Directory.Move(partial, dir); }
+        catch (IOException) when (Directory.Exists(dir))
+        {
+            Remove(old);
+            return $"refused {asset}: another install placed {dir} meanwhile; install again to check it";
+        }
+        catch when (Directory.Exists(old)) { Directory.Move(old, dir); throw; }
+        Remove(old);
+        return null;
+    }
+
+    /// <summary>Deletes a folder nst made aside, if it is there; one a process still holds is left for a later run.</summary>
+    static void Remove(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Whether dir holds the exe Place put there from the asset pinned now, byte for byte.</summary>
+    public static bool Intact(string dir, string pinned)
+    {
+        var (exe, stamp) = (Path.Combine(dir, ExeName), Path.Combine(dir, Stamp));
+        return File.Exists(exe) && File.Exists(stamp) && File.ReadAllText(stamp) == StampOf(pinned, exe);
+    }
+
+    static string StampOf(string pinned, string exe) => $"{pinned}\n{Sha(File.ReadAllBytes(exe))}\n";
+
+    static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    /// <summary>A herdr session nst opened: its own server, with one workspace whose root pane is Pane.</summary>
+    public sealed record Session(string Name, string Pane);
+
+    /// <summary>Starts a server for a fresh session and opens one workspace in cwd; on any failure the server is stopped.</summary>
+    public Session Open(string cwd)
+    {
+        var name = "nst-" + Guid.NewGuid().ToString("N")[..12];
+        using var server = Start(Server(name));
+        try
+        {
+            Wait.For(ms => Running(name, ms), timeoutMs, $"herdr session {name} did not start");
+            var created = Json(name, "workspace", "create", "--cwd", cwd, "--label", "nst", "--no-focus");
+            return new(name, Field<string>(created, "workspace create", "result", "root_pane", "pane_id"));
+        }
+        catch
+        {
+            Abandon(new(name, ""));
+            if (!server.HasExited) server.Kill(entireProcessTree: true);
+            throw;
+        }
+    }
+
+    /// <summary>How to start the session's server so that it outlives this call without holding this process's output open.</summary>
+    ProcessStartInfo Server(string name)
+    {
+        // On Windows a hidden shell-executed process gets no handles of ours. Elsewhere sh points the server's standard
+        // streams at /dev/null and then becomes the server, so nothing writes into a pipe nobody reads.
+        if (OperatingSystem.IsWindows())
+            return new(exe, ["--session", name, "server"]) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true };
+        return new("/bin/sh", ["-c", "exec \"$0\" \"$@\" </dev/null >/dev/null 2>&1", exe, "--session", name, "server"]);
+    }
+
+    /// <summary>The name of the shell running in the session's pane, lower case without .exe, such as powershell or bash.</summary>
+    /// <remarks>A fresh pane may still run its profile's programs in the foreground, so this waits up to the timeout for the
+    /// shell itself to be there.</remarks>
+    public string PaneShell(Session session)
+    {
+        JsonNode? shell = null;
+        Wait.For(ms => (shell = ForegroundShell(session, ms)) is not null, timeoutMs, $"herdr pane {session.Pane} reported no shell in the foreground");
+        // A login shell names itself with a leading dash, as -bash.
+        return Path.GetFileNameWithoutExtension(Field<string>(shell, "pane process-info", "argv0").Replace('\\', '/')).TrimStart('-').ToLowerInvariant();
+    }
+
+    /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
+    JsonNode? ForegroundShell(Session session, int ms)
+    {
+        var info = Field<JsonObject>(Json(ms, session.Name, "pane", "process-info", "--pane", session.Pane), "pane process-info", "result", "process_info");
+        static long? Id(JsonNode? n) => n is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
+        var shellPid = Id(info["shell_pid"]);
+        return (info["foreground_processes"] as JsonArray)?.FirstOrDefault(p => p is JsonObject && shellPid is not null && Id(p["pid"]) == shellPid);
+    }
+
+    /// <summary>Submits a command line to the session's pane, as typed and followed by Enter.</summary>
+    /// <remarks>Herdr answers once the line is queued; that the program then started is not known from this call.</remarks>
+    public void Run(Session session, string command) => Call(session.Name, "pane", "run", session.Pane, command);
+
+    /// <summary>What the session's pane shows now, its recent rows unwrapped.</summary>
+    public string Read(Session session) => Call(session.Name, "pane", "read", session.Pane, "--source", "recent-unwrapped").Out;
+
+    /// <summary>Stops the session's server and forgets the session.</summary>
+    /// <remarks>The session is deleted even when it did not stop; the first failure is the one thrown.</remarks>
+    public void Close(Session session)
+    {
+        InvalidOperationException? first = null;
+        try
+        {
+            if (!Field<bool>(Json(session.Name, "session", "stop", session.Name, "--json"), "session stop", "stopped"))
+                first = new($"herdr session {session.Name} did not stop");
+        }
+        catch (InvalidOperationException e) { first = e; }
+        try { Json(session.Name, "session", "delete", session.Name, "--json"); }
+        catch (InvalidOperationException) when (first is not null) { }
+        if (first is not null) throw first;
+    }
+
+    /// <summary>Closes a session after another failure, which stays the error: a failure to close is dropped.</summary>
+    public void Abandon(Session session)
+    {
+        try { Close(session); }
+        catch (InvalidOperationException) { }
+    }
+
+    /// <summary>Whether herdr lists the session name as running.</summary>
+    public bool Running(string name) => Running(name, timeoutMs);
+
+    /// <summary>Whether herdr lists the session name as running, asking for at most ms.</summary>
+    bool Running(string name, int ms) =>
+        Field<JsonArray>(Json(ms, name, "session", "list", "--json"), "session list", "sessions")
+            .Any(s => Field<string>(s, "session list", "name") == name && Field<bool>(s, "session list", "running"));
+
+    /// <summary>The value at path in a herdr answer, or an InvalidOperationException naming the call and the missing field.</summary>
+    static T Field<T>(JsonNode? node, string call, params string[] path)
+    {
+        foreach (var key in path) node = node is JsonObject o ? o[key] : null;
+        try
+        {
+            if (node is T t) return t;
+            if (node is JsonValue v && v.TryGetValue<T>(out var value)) return value;
+        }
+        catch (InvalidOperationException) { }
+        throw new InvalidOperationException($"herdr {call} answered without {typeof(T).Name} {string.Join('.', path)}");
+    }
+
+    /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
+    [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]
+    public static int Probe(TextWriter output)
+    {
+        var herdr = Pinned();
+        var session = herdr.Open(Environment.CurrentDirectory);
+        try { output.Write(herdr.Read(session)); }
+        catch { herdr.Abandon(session); throw; }
+        herdr.Close(session);
+        return 0;
+    }
+
+    /// <summary>A herdr call that answers JSON; an error object, an exit code other than 0 or no JSON fails it.</summary>
+    JsonNode Json(string session, params string[] args) => Json(timeoutMs, session, args);
+
+    /// <summary>A herdr call that answers JSON within ms.</summary>
+    JsonNode Json(int ms, string session, params string[] args)
+    {
+        var (o, e) = Call(ms, session, args);
+        JsonNode? json;
+        try { json = JsonNode.Parse(o); }
+        catch (JsonException) { json = null; }
+        return json is null || json["error"] is not null
+            ? throw new InvalidOperationException($"herdr {string.Join(' ', args)}: {o}{e}".Trim())
+            : json;
+    }
+
+    (string Out, string Err) Call(string session, params string[] args) => Call(timeoutMs, session, args);
+
+    (string Out, string Err) Call(int ms, string session, params string[] args)
+    {
+        var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, ms);
+        return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {e}{o}".Trim());
+    }
+
+    /// <summary>Starts the session's server, naming a missing or unrunnable herdr as the reason.</summary>
+    Process Start(ProcessStartInfo start)
+    {
+        try { return Process.Start(start) ?? throw new InvalidOperationException($"herdr at {exe} did not start"); }
+        catch (Win32Exception e) { throw new InvalidOperationException($"cannot run herdr at {exe} ({e.Message}); run nst herdr-install", e); }
+    }
+}
