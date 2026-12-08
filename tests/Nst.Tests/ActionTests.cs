@@ -133,6 +133,8 @@ public class ActionTests
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.WriteLine(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.Out.Write(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.SetError(o); return 0; }")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { Console.Error.WriteLine(1); return 0; }")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { TextWriter w = Console.Out; w.Write(1); return 0; }")]
     [InlineData("NST003", "public static int Bad(TextWriter o) { Console.OpenStandardOutput().WriteByte(1); return 0; }")]
     [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"say \\\"hi\\\"\", \"h\")] public static int B(TextWriter o) => 0;")]
     public void Refuses_an_action_written_wrong_and_bakes_code_that_still_compiles(string id, string member, string? lines = "5", string? chars = "500")
@@ -148,7 +150,7 @@ public class ActionTests
 
     [Fact]
     public void Lets_an_action_read_console_without_a_diagnostic() =>
-        Assert.DoesNotContain(Generate("public static int A(TextWriter o) => Console.IsInputRedirected || Console.IsOutputRedirected ? 1 : 0;", "5", "500"),
+        Assert.DoesNotContain(Generate("public static int A(TextWriter o) => Console.IsInputRedirected || Console.Out.Encoding.CodePage != 65001 || Console.Error.NewLine.Length > 2 ? 1 : 0;", "5", "500"),
             d => d.Id == "NST003" || d.Severity == DiagnosticSeverity.Error);
 
     [Fact]

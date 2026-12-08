@@ -162,15 +162,20 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     : "null",
             });
         // Only what prints counts; reading Console, such as whether its input is redirected, prints nothing.
-        foreach (var access in syntax.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Where(a => Writes(a.Name.Identifier.Text)))
+        foreach (var access in syntax.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Where(Writes))
             if (model.GetSymbolInfo(access.Expression).Symbol is INamedTypeSymbol { Name: "Console", ContainingNamespace.Name: "System" })
                 action.Problems.Add(Diagnostic.Create(ConsoleUse, access.GetLocation()));
         return action;
     }
 
-    /// <summary>Whether a Console member of this name prints or hands out what prints.</summary>
-    static bool Writes(string member) => member.StartsWith("Write", StringComparison.Ordinal)
-        || member is "Out" or "Error" or "SetOut" or "SetError" or "OpenStandardOutput" or "OpenStandardError";
+    /// <summary>Whether a member access on Console prints or hands out a writer: a Write call, SetOut or SetError, a standard output or error stream, or Out or Error used other than to read one of its properties.</summary>
+    static bool Writes(MemberAccessExpressionSyntax access)
+    {
+        var member = access.Name.Identifier.Text;
+        if (member is "Out" or "Error")
+            return !(access.Parent is MemberAccessExpressionSyntax read && read.Expression == access && read.Parent is not InvocationExpressionSyntax);
+        return member.StartsWith("Write", StringComparison.Ordinal) || member is "SetOut" or "SetError" or "OpenStandardOutput" or "OpenStandardError";
+    }
 
     /// <summary>Whether the method and every type around it are public or internal, and none of those types is generic.</summary>
     static bool Reachable(IMethodSymbol method)
