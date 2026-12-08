@@ -1,0 +1,120 @@
+using Xunit;
+
+namespace Nst.Tests;
+
+/// <summary>nst up opens the agents' session: a producer tab and a consumer tab, each running the agent program whole.</summary>
+public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, IClassFixture<InstalledHerdr>
+{
+    /// <summary>This test's own folder, deleted when the test ends.</summary>
+    readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
+
+    public void Dispose() => HerdrTests.Delete(root);
+
+    string Temp() => Path.Combine(root, Guid.NewGuid().ToString("N"));
+
+    [Theory]
+    [InlineData("powershell", "")]
+    [InlineData("powershell", "say \"hi\"")]
+    [InlineData("pwsh", "C:\\a b\\")]
+    [InlineData("cmd", "%PATH%")]
+    [InlineData("nu", "status")]
+    [InlineData("bash", "a\nexit")]
+    [InlineData("sh", "a\rb")]
+    [InlineData("pwsh", "a\tb")]
+    [InlineData("fish", "\u001b[2J")]
+    [InlineData("zsh", "a\u0007")]
+    [InlineData("cmd", "wow!")]
+    public void Refuses_an_agent_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument) =>
+        Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, ["git", argument]));
+
+    [Fact]
+    public void Quotes_an_agent_argument_for_fish_with_its_own_escapes() =>
+        Assert.Equal(@"'git' 'it\'s \\ here'", AgentPanes.Line("fish", ["git", @"it's \ here"]));
+
+    [Fact]
+    public void Doubles_every_single_quote_powershell_reads_including_the_typographic_ones() =>
+        Assert.Equal("& 'git' 'it’’s ‘‘a‚‚ ‛‛b'''", AgentPanes.Line("powershell", ["git", "it’s ‘a‚ ‛b'"]));
+
+    [Fact]
+    public void Tells_git_bash_and_msys2_to_leave_path_like_arguments_alone() =>
+        Assert.Equal(AgentPanes.NoPathConversion + "'git' '--prefix=/opt'", AgentPanes.Line("bash", ["git", "--prefix=/opt"]));
+
+    /// <summary>Elements each shell gets wrong when quoted wrong: quotes of every kind, backslash, $, backtick, ! and a POSIX path.</summary>
+    static readonly string[] Hard = ["it's", "a\\b", "$HOME", "`date`", "it’s ‘a‚ ‛b", "x!y", "/opt/x", "a b"];
+
+    /// <summary>How this host runs a script in shell, or null when it has no such shell.</summary>
+    static string[]? Runner(string shell, string script)
+    {
+        var gitBash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe");
+        return shell switch
+        {
+            "powershell" when OperatingSystem.IsWindows() => ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+            "cmd" when OperatingSystem.IsWindows() => ["cmd", "/d", "/c", script],
+            "bash" when OperatingSystem.IsWindows() => File.Exists(gitBash) ? [gitBash, script] : null,
+            "bash" => File.Exists("/bin/bash") ? ["/bin/bash", script] : null,
+            _ => null,
+        };
+    }
+
+    /// <summary>Whether a program of this name is in a folder on PATH.</summary>
+    static bool OnPath(string name) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(d => File.Exists(Path.Combine(d, name)) || File.Exists(Path.Combine(d, name + ".exe")));
+
+    /// <summary>A git config value as raw UTF-8, whatever the console's code page.</summary>
+    static string ConfigValue(string file, string key)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git", ["config", "--file", file, "--get", key])
+            { RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+        using var git = System.Diagnostics.Process.Start(start)!;
+        var value = git.StandardOutput.ReadToEnd();
+        git.WaitForExit();
+        return value.TrimEnd('\n', '\r');
+    }
+
+    [Theory]
+    [InlineData("powershell")]
+    [InlineData("cmd")]
+    [InlineData("bash")]
+    public void Passes_every_hard_argument_whole_through_each_shell_on_this_host(string shell)
+    {
+        Assert.SkipUnless(OnPath("git"), "this host has no git on PATH");
+        var dir = Temp();
+        Directory.CreateDirectory(dir);
+        var cfg = Path.Combine(dir, "probe.cfg");
+        // cmd refuses ! (delayed expansion may be on), so it gets every other element.
+        var values = Hard.Where(v => shell != "cmd" || !v.Contains('!')).ToList();
+        var lines = values.Select((v, i) => AgentPanes.Line(shell, ["git", "config", "--file", cfg, $"nst.v{i}", v])).ToList();
+        var script = Path.Combine(dir, shell switch { "powershell" => "probe.ps1", "cmd" => "probe.cmd", _ => "probe.sh" });
+        if (shell == "cmd") lines.Insert(0, "@chcp 65001 >nul");
+        File.WriteAllText(script, string.Join(shell == "bash" ? "\n" : "\r\n", lines) + "\n", new System.Text.UTF8Encoding(shell == "powershell"));
+        Assert.SkipWhen(Runner(shell, script) is null, $"this host has no {shell}");
+        var run = Runner(shell, script)!;
+        var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
+        Assert.True(code == 0, o + e);
+        for (var i = 0; i < values.Count; i++) Assert.Equal(values[i], ConfigValue(cfg, $"nst.v{i}"));
+    }
+
+    [Fact]
+    public void Opens_a_producer_tab_and_a_consumer_tab_each_running_the_program_with_every_argument_whole()
+    {
+        Assert.SkipUnless(OnPath("git"), "this host has no git on PATH");
+        var herdr = installed.Herdr;
+        // git prints "nst.probe a b" only when "nst.probe=a b" arrived as one argument; the typed line never holds those words.
+        string[] said = ["nst.probe a b", "nst.quote it’s ‘a‚ ‛b'", @"nst.shell $HOME `x` a\b"];
+        var up = new AgentPanes(herdr).Up(["git", "-c", "nst.probe=a b", "-c", "nst.quote=it’s ‘a‚ ‛b'",
+            "-c", @"nst.shell=$HOME `x` a\b", "config", "--get-regexp", "nst"], root);
+        try
+        {
+            Assert.NotEqual(up.Producer, up.Consumer);
+            foreach (var pane in new[] { up.Producer, up.Consumer })
+            {
+                Wait.Until(() => said.All(herdr.Read(up.Session, pane).Contains), Settings.Positive("HerdrTimeoutMs"), 200);
+                var shown = herdr.Read(up.Session, pane);
+                Assert.All(said, s => Assert.Contains(s, shown));
+            }
+            Assert.True(herdr.Running(up.Session.Name));
+        }
+        finally { herdr.Close(up.Session); }
+    }
+}
