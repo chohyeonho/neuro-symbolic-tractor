@@ -19,8 +19,16 @@
   </ItemGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>
-    <!-- What only this machine knows, such as the program each agent pane runs, lives in this file. -->
+    <!-- What only this machine knows lives in this file: the program each agent pane runs, its protected repositories,
+         and the AI credit patterns a commit may not carry. -->
     <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
+    <!-- The guard's allowlist: Allow.<program> lists, split by |, the shapes of that program's calls nst lets run; any other
+         call is refused. {name} is a branch or file name, {path} a path, {deleted} a path the call deletes, which may not hold
+         a protected repository, {text} a word that is not a flag, {any} any word; ... after one matches one or more words.
+         It holds what the harness and the consumer run today: building and testing nst, running its actions, committing. -->
+    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test --project {path} | test --project {path} -c Release | run --project {path} -c Release -- {any}..." />
+    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch" />
+    <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
     <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
     <NstSetting Include="NstProject" Value="$(MSBuildThisFileDirectory)src/nst/nst.csproj" />
     <NstSetting Include="NstBin" Value="~/.nst/bin" />
