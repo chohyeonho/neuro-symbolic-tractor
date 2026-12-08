@@ -54,6 +54,84 @@ public sealed class NstInstallTests : IDisposable
     }
 
     [Fact]
+    public void Keeps_the_old_nst_when_the_new_one_starts_before_the_path_cannot_be_written()
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var exe = Path.Combine(bin, OperatingSystem.IsWindows() ? "nst.exe" : "nst");
+        File.WriteAllText(exe, "old");
+        using var output = new StringWriter();
+        // The new nst starts, and sweeps its folder, between taking the old one's place and the PATH write.
+        var install = new NstInstall(bin, () => Path.Combine(root, "other"), _ =>
+        {
+            Proc.Run(exe, [], null, 30000);
+            throw new UnauthorizedAccessException("denied");
+        });
+        Assert.Equal(1, install.Into(output, Settings.Value("NstProject")));
+        Assert.Contains("denied", output.ToString());
+        Assert.Equal("old", File.ReadAllText(Assert.Single(Directory.GetFiles(bin))));
+    }
+
+    [Fact]
+    public void Keeps_the_old_nst_when_another_install_runs_before_the_path_cannot_be_written()
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var exe = Path.Combine(bin, OperatingSystem.IsWindows() ? "nst.exe" : "nst");
+        File.WriteAllText(exe, "old");
+        using var output = new StringWriter();
+        using var other = new StringWriter();
+        var path = Path.Combine(root, "other");
+        var second = -1;
+        // A second install into the same folder runs while the first holds the old nst aside.
+        var install = new NstInstall(bin, () => path, _ =>
+        {
+            second = new NstInstall(bin, () => path, p => path = p).Into(other, Settings.Value("NstProject"));
+            throw new UnauthorizedAccessException("denied");
+        });
+        Assert.Equal(1, install.Into(output, Settings.Value("NstProject")));
+        Assert.True(second == 1, other.ToString());
+        Assert.Contains("another nst install", other.ToString());
+        Assert.Equal("old", File.ReadAllText(Assert.Single(Directory.GetFiles(bin))));
+    }
+
+    [Fact]
+    public void Keeps_the_old_nst_when_the_new_one_still_runs_as_the_path_cannot_be_written()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows refuses to delete an exe that is running");
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var exe = Path.Combine(bin, "nst.exe");
+        File.WriteAllText(exe, "old");
+        using var output = new StringWriter();
+        var image = IntPtr.Zero;
+        try
+        {
+            // The new exe mapped as an image, as a running nst maps it: Windows lets it be renamed but not deleted.
+            var install = new NstInstall(bin, () => Path.Combine(root, "other"), _ =>
+            {
+                image = LoadLibraryExW(exe, IntPtr.Zero, LoadAsImageResource);
+                Assert.NotEqual(IntPtr.Zero, image);
+                throw new UnauthorizedAccessException("denied");
+            });
+            Assert.Equal(1, install.Into(output, Settings.Value("NstProject")));
+            Assert.Equal("old", File.ReadAllText(exe));
+        }
+        finally
+        {
+            if (image != IntPtr.Zero) FreeLibrary(image);
+        }
+        // Once the new nst has ended, the next start deletes it.
+        NstInstall.Sweep(exe);
+        Assert.Equal([exe], Directory.GetFiles(bin));
+    }
+
+    const uint LoadAsImageResource = 0x20;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibraryExW(string file, IntPtr reserved, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool FreeLibrary(IntPtr module);
+
+    [Fact]
     public void Leaves_only_the_old_nst_when_it_cannot_be_moved_aside()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows refuses to rename a file another process holds open");

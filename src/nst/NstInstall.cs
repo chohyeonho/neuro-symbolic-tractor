@@ -37,6 +37,14 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
                 return 1;
             }
             Directory.CreateDirectory(bin);
+            // A start's sweep or another install would delete this install's backup, so bin is held until the install ends.
+            FileStream? held = null;
+            if (!Wait.Until(() => (held = Hold(bin)) is not null, HoldWaitMs))
+            {
+                output.WriteLine($"another nst install or start holds {Path.Combine(bin, HoldName)}; nothing was changed");
+                return 1;
+            }
+            using var holding = held;
             // Windows will not overwrite an exe that is running, such as the nst doing this, but lets it be renamed.
             foreach (var stale in Directory.GetFiles(bin, ExeName + ".old-*").Concat(Directory.GetFiles(bin, ExeName + ".new-*"))) TryDelete(stale);
             // The new exe is moved into bin first, so a failed move leaves the old nst working.
@@ -68,8 +76,11 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
             {
-                File.Delete(exe);
+                // The new nst may be running, which Windows lets be renamed but not deleted; the next nst start deletes it.
+                var rejected = $"{exe}.old-{Guid.NewGuid():N}";
+                File.Move(exe, rejected);
                 if (aside is not null) File.Move(aside, exe);
+                TryDelete(rejected);
                 output.WriteLine($"the PATH could not be written ({x.Message}); {(aside is null ? "no nst was installed" : "the old nst stays")}");
                 return 1;
             }
@@ -97,8 +108,22 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
     public static void Sweep(string? exe)
     {
         if (exe is null || !Path.GetFileName(exe).Equals(ExeName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
+        // An install in progress holds the folder: until it ends, its backup is the only copy of the old nst.
+        using var held = Hold(Path.GetDirectoryName(exe)!);
+        if (held is null) return;
         try { foreach (var old in Directory.GetFiles(Path.GetDirectoryName(exe)!, Path.GetFileName(exe) + ".old-*")) TryDelete(old); }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+    }
+
+    const string HoldName = ".nst-install";
+    const int HoldWaitMs = 3000;
+
+    /// <summary>The file in bin whose exclusive handle holds bin for one install or one sweep, or null while another holds it.</summary>
+    /// <remarks>The file goes when its handle closes, so a folder no install or start is using holds only its exes.</remarks>
+    static FileStream? Hold(string bin)
+    {
+        try { return new FileStream(Path.Combine(bin, HoldName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
     }
 
     static void TryDelete(string file)
