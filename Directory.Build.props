@@ -66,6 +66,15 @@
     <NstSetting Include="herdr-linux-aarch64" Value="17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c" />
     <NstSetting Include="herdr-macos-x86_64" Value="5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369" />
     <NstSetting Include="herdr-macos-aarch64" Value="fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2" />
+    <!-- How long one download of a pinned file may take, such as the embedding model below. -->
+    <NstSetting Include="DownloadTimeoutMs" Value="600000" />
+    <!-- The embedding model for semantic search: multilingual-e5-small as quantized ONNX, and its sentencepiece tokenizer,
+         each pinned to a repository revision and its SHA-256 on 2026-12-04. nst model-install refuses any other bytes. -->
+    <NstSetting Include="EmbedHome" Value="~/.nst/models/multilingual-e5-small" />
+    <NstSetting Include="EmbedModel" Value="https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/onnx/model_quantized.onnx" />
+    <NstSetting Include="EmbedModelSha256" Value="f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193" />
+    <NstSetting Include="EmbedTokenizer" Value="https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/sentencepiece.bpe.model" />
+    <NstSetting Include="EmbedTokenizerSha256" Value="cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865" />
     <AssemblyMetadata Include="@(NstSetting)" />
   </ItemGroup>
 </Project>
