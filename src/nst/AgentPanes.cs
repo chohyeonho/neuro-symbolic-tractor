@@ -14,7 +14,7 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The producer's tab label, and the label a consumer tab takes when the producer names none.</summary>
     public const string ProducerTab = "producer", ConsumerTab = "consumer";
 
-    /// <summary>The chat tab's label: nst up opens it beside the producer's, running nst chat.</summary>
+    /// <summary>The chat tab's label: nst up opens it beside the session's first tab, running nst chat.</summary>
     public const string ChatTab = "chat";
 
     /// <summary>The longest tab label nst consumer takes.</summary>
