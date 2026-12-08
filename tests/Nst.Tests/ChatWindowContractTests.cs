@@ -601,7 +601,7 @@ public sealed class ChatWindowContractTests : IDisposable
     }
 
     [Fact]
-    public void C15_the_next_start_resumes_open_messages_in_id_order_before_reading_input()
+    public void C15_the_next_start_resumes_open_messages_in_id_order_before_any_message_typed_since()
     {
         var producer = new FakeProducer();
         producer.Record("b");
