@@ -27,9 +27,10 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
   the last `PromptQueryLines` open work orders (Queued, Handing or Handed) of the order journal, which is the
   producer's work state. A line holds only what the journals hold; nothing is guessed.
 - **R5** The cases are what `Recall` gives for that problem under the strategy the Verifier last approved (`Store`,
-  else `InitialStrategy`), at most `RecallLimit`. A case is called up when a cue of the query names it and its score
-  under the strategy is above zero, and the cases linked to it by a shared cause or by id come with it. None called up
-  is 0 cases, and the hook then prints nothing.
+  else `InitialStrategy`), at most `RecallLimit`. There is no threshold. A case is recalled when a cue of the query
+  names it (a word of the query is one of the case's keywords) and its score under the approved weights is above zero;
+  the cases linked to it by a shared cause or by id come with it. None called up is 0 cases, and the hook then prints
+  nothing.
 
 ## The context
 
@@ -56,9 +57,18 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
   what the strategy recalls for it (verification C3). The retrieval the Verifier uses for these problems is `Recall`
   itself, so the Verifier judges a candidate's weights by what the hook would have shown.
 
+## Registration
+
+- **R10** `nst up` registers the hook for the producer agent of the session it opens, and only there. It writes the
+  session's settings file `<session>.producer-settings.json`, beside the machine file, with one UserPromptSubmit
+  command hook that runs nst as `recall-hook` (exec form, no `onFailure`), and starts the producer with the machine
+  file's `GuardArguments`, `{hooks}` standing for that file's path, so Claude Code reads it beside his own settings.
+  Every other key and hook in that file stays as it is, and an earlier `recall-hook` entry is replaced, so running
+  `nst up` again, or after the producer tab closed, leaves exactly one. His own settings, such as
+  `~/.claude/settings.json`, are never written. Without `GuardArguments` naming `{hooks}`, the producer starts with
+  `AgentProgram` alone and no hook; `nst up` then says so, and prints `producerSettings` as null.
+
 ## Not covered
 
-- **R10** `nst up` does not register the hook for the producer agent yet. The producer's Claude Code settings need a
-  UserPromptSubmit command hook that runs `nst recall-hook`. No nst action runs the Verifier over the problem set yet;
-  `RecallJournal.Problems` hands it to whoever does. The said-vs-answer path does not add misfit rows yet;
-  `RecallJournal.Misfit` takes who marks the case, for when it does.
+No nst action runs the Verifier over the problem set yet; `RecallJournal.Problems` hands it to whoever does. The
+said-vs-answer path does not add misfit rows yet; `RecallJournal.Misfit` takes who marks the case, for when it does.

@@ -192,12 +192,13 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
 
     /// <summary>The program a consumer tab runs: program, then the machine file's GuardArguments with {hooks} as the hooks file's path.</summary>
     /// <remarks>Without GuardArguments, or with none naming {hooks}, the consumer would run unguarded, so nst refuses.</remarks>
-    public static IReadOnlyList<string> Consumer(IReadOnlyList<string> program, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks)
-    {
-        if (!machine.TryGetValue("GuardArguments", out var args) || !args.Any(a => a.Contains("{hooks}")))
-            throw new InvalidOperationException($"nst opens no consumer tab without its guard: add GuardArguments to this machine's file ({Settings.Value("MachineFile")}), the arguments that make AgentProgram read a hooks file, with {{hooks}} where its path goes.");
-        return [.. program, .. args.Select(a => a.Replace("{hooks}", hooks))];
-    }
+    public static IReadOnlyList<string> Consumer(IReadOnlyList<string> program, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks) =>
+        Arguments(machine, hooks) is { } args ? [.. program, .. args]
+            : throw new InvalidOperationException($"nst opens no consumer tab without its guard: add GuardArguments to this machine's file ({Settings.Value("MachineFile")}), the arguments that make AgentProgram read a hooks file, with {{hooks}} where its path goes.");
+
+    /// <summary>The machine file's GuardArguments with {hooks} as the path of the settings file the agent reads, or null without any naming {hooks}.</summary>
+    public static IReadOnlyList<string>? Arguments(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks) =>
+        machine.TryGetValue("GuardArguments", out var args) && args.Any(a => a.Contains("{hooks}")) ? [.. args.Select(a => a.Replace("{hooks}", hooks))] : null;
 
     /// <summary>Writes the hooks file at path unless it already holds text; another nst may be reading it, so it is replaced whole.</summary>
     public static void Write(string path, string text)

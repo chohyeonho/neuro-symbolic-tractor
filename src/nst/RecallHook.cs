@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Nst;
@@ -141,6 +142,48 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
     public const string Close = "[/NST CASE MEMORY]";
 
     ITextEmbedder? made;
+
+    /// <summary>The action name the producer's settings run nst with.</summary>
+    const string Action = "recall-hook";
+
+    /// <summary>Writes into the producer's settings file at path one UserPromptSubmit command hook that runs nst, program then its
+    /// arguments, as recall-hook, keeping every other key and hook and replacing an earlier recall-hook entry (R10).</summary>
+    /// <remarks>Exec form, so no shell parses a path; no onFailure, so a failed hook leaves the prompt as typed (R1).</remarks>
+    public static void Register(string path, IReadOnlyList<string> program)
+    {
+        JsonObject settings;
+        try { settings = File.Exists(path) ? Settings.Json(File.ReadAllText(path)) as JsonObject ?? throw new JsonException("not an object") : []; }
+        catch (JsonException e) { throw new InvalidOperationException($"the producer's settings file {path} is not a JSON object, so nst does not add its recall hook to it: {e.Message}", e); }
+        if (settings["hooks"] is not JsonObject hooks)
+        {
+            if (settings["hooks"] is not null) throw new InvalidOperationException($"the hooks of the producer's settings file {path} are not a JSON object, so nst does not add its recall hook to them");
+            settings["hooks"] = hooks = [];
+        }
+        if (hooks["UserPromptSubmit"] is not JsonArray prompts)
+        {
+            if (hooks["UserPromptSubmit"] is not null) throw new InvalidOperationException($"the UserPromptSubmit hooks of the producer's settings file {path} are not a JSON array, so nst does not add its recall hook to them");
+            hooks["UserPromptSubmit"] = prompts = [];
+        }
+        // An entry of nst's is one whose last argument is this action, whichever nst it names; a group left empty by its removal goes too.
+        static bool Ours(JsonNode? hook) => hook is JsonObject o && o["args"] is JsonArray { Count: > 0 } args
+            && args[^1] is JsonValue last && last.TryGetValue<string>(out var name) && name == Action;
+        foreach (var group in prompts.OfType<JsonObject>().ToList())
+            if (group["hooks"] is JsonArray list && list.Where(Ours).ToList() is { Count: > 0 } ours)
+            {
+                foreach (var hook in ours) list.Remove(hook);
+                if (list.Count == 0) prompts.Remove(group);
+            }
+        prompts.Add(new JsonObject
+        {
+            ["hooks"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "command",
+                ["command"] = program[0],
+                ["args"] = new JsonArray([.. program.Skip(1).Append(Action).Select(a => JsonValue.Create(a))]),
+            }),
+        });
+        Guard.Write(path, Nst.Reply.Text(settings));
+    }
 
     [NstAction("recall-hook", "the producer agent's UserPromptSubmit hook: read the prompt as JSON on standard input and add the past cases it recalls as context, never changing the prompt")]
     public static int Hook(TextWriter output)
