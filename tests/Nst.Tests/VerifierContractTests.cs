@@ -722,11 +722,15 @@ public class VerifierContractTests
     [Fact]
     public void C27_approve_answers_every_case_lean_checks_the_same_way()
     {
-        var cases = Regex.Matches(File.ReadAllText(LeanFile),
-            @"^example : verify \.weights \[(.*)\] \[(.*)\] (true|false) = (true|false) := by decide$", RegexOptions.Multiline);
-        Assert.NotEmpty(cases);
+        // Every line that starts with example is a case, so a case the pattern misses fails here instead of dropping out.
+        var lines = File.ReadAllText(LeanFile).Split('\n').Where(l => l.StartsWith("example", StringComparison.Ordinal)).ToList();
+        Assert.Equal(7, lines.Count);
         static bool[] Flags(string list) => [.. list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(bool.Parse)];
-        Assert.All(cases, c => Assert.Equal(bool.Parse(c.Groups[4].Value),
-            Verifier.Approve(Flags(c.Groups[1].Value), Flags(c.Groups[2].Value), bool.Parse(c.Groups[3].Value))));
+        Assert.All(lines, line =>
+        {
+            var c = Regex.Match(line, @"^example : verify \.weights \[(.*)\] \[(.*)\] (true|false) = (true|false) := by decide\s*$");
+            Assert.True(c.Success, $"not a case line in its form: {line}");
+            Assert.Equal(bool.Parse(c.Groups[4].Value), Verifier.Approve(Flags(c.Groups[1].Value), Flags(c.Groups[2].Value), bool.Parse(c.Groups[3].Value)));
+        });
     }
 }
