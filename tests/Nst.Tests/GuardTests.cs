@@ -61,6 +61,16 @@ public sealed class GuardTests : IDisposable
         Assert.NotNull(Reason($"rm -rf {{repo}}/{path}"));
     }
 
+    /// <summary>PowerShell's Remove-Item reads a provider path or a device path as the folder it names, which the guard would
+    /// resolve under cwd instead, so it refuses a delete of any path it cannot resolve the way every shell does.</summary>
+    [Theory]
+    [InlineData("rm -r FileSystem::{repo}")]
+    [InlineData("rm -rf //./{repo}")]
+    [InlineData("rm -rf '\\\\?\\{repo}'")]
+    [InlineData("rm -r C:repo")]
+    [InlineData("rm -r Temp:/repo")]
+    public void Refuses_deleting_a_provider_device_or_drive_relative_path(string call) => Assert.NotNull(Reason(call, cwd: Path.GetDirectoryName(Repo)));
+
     [Fact]
     public void Lets_a_delete_inside_a_protected_repository_outside_its_git_folder_run() =>
         Assert.Null(Reason("rm -rf .github bin", cwd: Repo));

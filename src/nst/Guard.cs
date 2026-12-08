@@ -89,6 +89,8 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     /// <remarks>Deleting .git alone deletes the repository's whole history, so the .git of a protected repository is as protected as the repository.</remarks>
     string? Protected(string word, string cwd)
     {
+        if (!Resolvable(word))
+            return $"nst cannot tell which folder {word} names: PowerShell reads a provider path (::), a drive name, a device or network path (//) or a drive-relative path (C:name) its own way, so nst refuses deleting it.";
         if (!machine.TryGetValue("ProtectedRepos", out var repos))
             return $"This machine's file ({machineFile}) has no ProtectedRepos list, so nst refuses every delete.";
         var under = Folder(Locate(word, cwd));
@@ -96,6 +98,12 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
             Folder(repo).StartsWith(under, StringComparison.OrdinalIgnoreCase) || under.StartsWith(Folder(Path.Combine(repo, ".git")), StringComparison.OrdinalIgnoreCase));
         return hit is null ? null : $"This deletes {hit}, a folder holding it, or its .git or something in it, a repository nst never deletes.";
     }
+
+    /// <summary>Whether Locate resolves word to the folder every shell deletes: it holds no : but the one of a drive root (C:/),
+    /// and does not start with //, which PowerShell reads as a device or network path.</summary>
+    static bool Resolvable(string word) =>
+        !word.StartsWith("//", StringComparison.Ordinal) && word.LastIndexOf(':') is var colon
+        && (colon < 0 || colon == 1 && char.IsAsciiLetter(word[0]) && word.Length > 2 && word[2] == '/');
 
     /// <summary>The full path a plain word names from cwd; on Windows, Git Bash's /c/ is the C: drive.</summary>
     static string Locate(string word, string cwd)
