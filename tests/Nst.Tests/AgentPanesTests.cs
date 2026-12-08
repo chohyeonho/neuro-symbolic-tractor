@@ -564,7 +564,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
             Assert.Equal(name, (string?)consumer["session"]);
             Assert.Equal("worker", (string?)consumer["tab"]);
             Assert.Equal(work, (string?)consumer["folder"], ignoreCase: OperatingSystem.IsWindows());
-            Assert.Equal([AgentPanes.ProducerTab, "worker"], pinned.Tabs(name).Select(t => t.Label));
+            Assert.Equal([AgentPanes.ProducerTab, AgentPanes.ChatTab, "worker"], pinned.Tabs(name).Select(t => t.Label));
         }
         finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
     }
