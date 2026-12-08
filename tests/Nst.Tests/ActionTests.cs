@@ -1,0 +1,169 @@
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Nst.Generators;
+using Xunit;
+
+namespace Nst.Tests;
+
+/// <summary>Sample actions, written the one way an action is written: a failure is thrown, never caught.</summary>
+static class SampleActions
+{
+    [NstAction("say", "print a word some times")]
+    public static int Say(TextWriter output, string word, int times = 2)
+    {
+        if (times < 0) throw new InvalidOperationException("times is negative");
+        for (var i = 0; i < times; i++) output.WriteLine(word);
+        return 0;
+    }
+
+    [NstAction("shout", "print a word some times through a helper that writes to Console")]
+    public static int Shout(TextWriter output, string word, int times) => Loud(word, times);
+
+    static int Loud(string word, int times)
+    {
+        for (var i = 0; i < times; i++) Console.WriteLine(word);
+        return 0;
+    }
+
+    [NstAction("spill", "print lines, then fail with a reason some lines long")]
+    public static int Spill(TextWriter output, int lines, string reason = "spilled", int reasonLines = 1)
+    {
+        for (var i = 0; i < lines; i++) output.WriteLine("x");
+        throw new InvalidOperationException(string.Join("\n", Enumerable.Repeat(reason, reasonLines)));
+    }
+}
+
+public class ActionTests
+{
+    static string Run(params string[] args)
+    {
+        var output = new StringWriter();
+        var code = Actions.Run(args, output);
+        return $"{code}:{output.ToString().Replace("\r\n", "\n")}";
+    }
+
+    [Fact]
+    public void Runs_an_action_with_its_arguments_parsed_and_defaults_filled() =>
+        Assert.Equal(["0:a\na\na\n", "0:b\nb\n"], [Run("say", "a", "3"), Run("say", "b")]);
+
+    static int Cap(string name) => int.Parse(XDocument.Load(Path.Combine(Repo.Root, "Directory.Build.props")).Descendants(name).Single().Value);
+
+    [Fact]
+    public void Prints_at_most_the_trusted_line_cap_set_in_the_settings_source()
+    {
+        var cap = Cap("NstMaxOutputLines");
+        Assert.Equal(cap - Actions.ReasonLines, Run("say", "x", (cap * 2).ToString()).Count(c => c == '\n'));
+    }
+
+    [Fact]
+    public void Prints_at_most_the_trusted_character_cap_however_long_the_line() =>
+        Assert.Equal("0:".Length + Cap("NstMaxOutputChars") - Actions.ReasonChars, Run("say", new string('x', Cap("NstMaxOutputChars") * 2), "1").Length);
+
+    [Fact]
+    public void Caps_what_a_helper_prints_to_console_and_hands_it_to_the_callers_writer()
+    {
+        var cap = Cap("NstMaxOutputLines");
+        Assert.Equal(cap - Actions.ReasonLines, Run("shout", "x", (cap * 2).ToString()).Count(c => c == '\n'));
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("nope")]
+    [InlineData("say")]
+    [InlineData("say", "a", "many")]
+    [InlineData("say", "a", "1", "extra")]
+    public void Prints_usage_and_fails_on_a_call_no_action_takes(params string[] args) =>
+        Assert.StartsWith("1:usage:\n  nst say <word> [times]  print a word some times", Run(args));
+
+    [Fact]
+    public void Prints_usage_and_passes_when_asked_for_help() => Assert.StartsWith("0:usage:\n", Run("--help"));
+
+    [Fact]
+    public void Prints_the_message_and_fails_when_an_action_throws() => Assert.Equal("1:times is negative\n", Run("say", "a", "-1"));
+
+    [Fact]
+    public void Prints_the_failure_reason_even_after_the_output_cap_is_spent() =>
+        Assert.EndsWith("x\nspilled\n", Run("spill", (Cap("NstMaxOutputLines") * 2).ToString()));
+
+    [Fact]
+    public void Keeps_a_long_failure_reason_after_spent_output_within_both_caps()
+    {
+        var (lines, chars) = (Cap("NstMaxOutputLines"), Cap("NstMaxOutputChars"));
+        var printed = Run("spill", (lines * 2).ToString(), new string('r', chars), "500")["1:".Length..];
+        Assert.Equal(lines, printed.Count(c => c == '\n'));
+        Assert.True(printed.Length <= chars, $"{printed.Length} chars");
+        Assert.EndsWith("x\n" + new string('r', Actions.ReasonChars - Environment.NewLine.Length) + "\n", printed);
+    }
+
+    [Fact]
+    public void Cuts_a_failure_reason_without_splitting_a_surrogate_pair()
+    {
+        var chars = Cap("NstMaxOutputChars");
+        var printed = Run("spill", "0", string.Concat(Enumerable.Repeat("\U0001F600", chars)))["1:".Length..].TrimEnd('\n');
+        Assert.Equal(Actions.ReasonChars - 2, printed.Length);
+        Assert.True(char.IsLowSurrogate(printed[^1]), "the reason ends inside a pair");
+    }
+
+    [Fact]
+    public void Lists_every_action_as_json_from_the_model_that_runs_it() =>
+        Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]},"
+            + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
+            + "{\"name\":\"spill\",\"help\":\"print lines, then fail with a reason some lines long\",\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false},{\"name\":\"reason\",\"type\":\"string\",\"optional\":true},{\"name\":\"reasonLines\",\"type\":\"int\",\"optional\":true}]}]\n",
+            Run("actions", "--json"));
+
+    [Theory]
+    [InlineData("NST004", "public static int A(TextWriter o) => 0;", null)]
+    [InlineData("NST004", "public static int A(TextWriter o) => 0;", "5", null)]
+    [InlineData("NST001", "public static void Bad(TextWriter o) { }")]
+    [InlineData("NST001", "public static int Bad(TextWriter o, double x) => 0;")]
+    [InlineData("NST001", "public static int Bad(TextWriter o, ref int x) => 0;")]
+    [InlineData("NST001", "public static int Bad(TextWriter o, out string s) { s = \"\"; return 0; }")]
+    [InlineData("NST001", "public static int Bad(TextWriter o, in int x) => 0;")]
+    [InlineData("NST001", "static int Bad(TextWriter o) => 0;")]
+    [InlineData("NST001", "public static int Bad<T>(TextWriter o) => 0;")]
+    [InlineData("NST001", "public static int A(TextWriter o) => 0; private static class D { [NstAction(\"b\", \"h\")] public static int B(TextWriter o) => 0; }")]
+    [InlineData("NST001", "public static int A(TextWriter o) => 0; internal static class G<T> { [NstAction(\"b\", \"h\")] public static int B(TextWriter o) => 0; }")]
+    [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"a\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST002", "public static int A(TextWriter o) => 0; [NstAction(\"actions\", \"h\")] public static int B(TextWriter o) => 0;")]
+    [InlineData("NST003", "public static int Bad(TextWriter o) { Console.WriteLine(1); return 0; }")]
+    [InlineData("NST005", "public static int A(TextWriter o) => 0; [NstAction(\"say \\\"hi\\\"\", \"h\")] public static int B(TextWriter o) => 0;")]
+    public void Refuses_an_action_written_wrong_and_bakes_code_that_still_compiles(string id, string member, string? lines = "5", string? chars = "500")
+    {
+        var diagnostics = Generate(member, lines, chars).ToList();
+        Assert.Contains(id, diagnostics.Select(d => d.Id));
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("CS", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void Calls_an_action_whose_method_is_named_by_a_keyword() =>
+        Assert.DoesNotContain(Generate("public static int @event(TextWriter o) => 0;", "5", "500"), d => d.Severity == DiagnosticSeverity.Error);
+
+    /// <summary>Runs the generator over a class holding member as action "a", and returns every diagnostic of the result.</summary>
+    static IEnumerable<Diagnostic> Generate(string member, string? lines, string? chars)
+    {
+        var source = $"using System; using System.IO; using Nst; static class C {{ [NstAction(\"a\", \"h\")] {member} }}";
+        var compilation = CSharpCompilation.Create("probe", [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
+            AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic && a.Location.Length > 0).Select(a => MetadataReference.CreateFromFile(a.Location)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var properties = new Dictionary<string, string>();
+        if (lines is not null) properties["build_property.NstMaxOutputLines"] = lines;
+        if (chars is not null) properties["build_property.NstMaxOutputChars"] = chars;
+        var options = new Options(properties);
+        CSharpGeneratorDriver.Create([new ActionGenerator().AsSourceGenerator()], optionsProvider: options)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        return diagnostics.Concat(output.GetDiagnostics(TestContext.Current.CancellationToken));
+    }
+
+    sealed class Options(Dictionary<string, string> global) : Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider
+    {
+        public override Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptions GlobalOptions { get; } = new Values(global);
+        public override Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptions GetOptions(SyntaxTree tree) => new Values([]);
+        public override Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptions GetOptions(AdditionalText text) => new Values([]);
+    }
+
+    sealed class Values(Dictionary<string, string> values) : Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptions
+    {
+        public override bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value) => values.TryGetValue(key, out value);
+    }
+}

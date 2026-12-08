@@ -1,0 +1,26 @@
+<Project>
+  <!-- The one settings source: every project and every nst action reads its settings from here. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- The compiler loads source generators as .NET Standard 2.0 assemblies. -->
+    <TargetFramework Condition="'$(MSBuildProjectName)' == 'Nst.Generators'">netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- Trusted limits: baked into the generated action runtime, out of reach of the code of any one action. -->
+  <PropertyGroup>
+    <NstMaxOutputLines>120</NstMaxOutputLines>
+    <NstMaxOutputChars>20000</NstMaxOutputChars>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="NstMaxOutputLines" />
+    <CompilerVisibleProperty Include="NstMaxOutputChars" />
+  </ItemGroup>
+  <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
+  <ItemGroup>
+    <!-- What only this machine knows, such as the program each agent pane runs, lives in this file. -->
+    <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
+    <AssemblyMetadata Include="@(NstSetting)" />
+  </ItemGroup>
+</Project>
