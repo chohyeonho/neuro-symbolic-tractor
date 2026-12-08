@@ -101,6 +101,10 @@ public class ActionTests
         Assert.Equal("1:Error: cannot connect | Caused by: | os error 2\n", Run("spill", "0", "Error: cannot connect\n\nCaused by:\n  os error 2"));
 
     [Fact]
+    public void Keeps_the_cause_after_a_bare_carriage_return_in_a_reason_once_the_output_is_spent() =>
+        Assert.EndsWith("x\nlaunch failed | permission denied\n", Run("spill", (Cap("NstMaxOutputLines") * 2).ToString(), "launch failed\rpermission denied"));
+
+    [Fact]
     public void Keeps_a_long_failure_reason_after_spent_output_within_both_caps()
     {
         var (lines, chars) = (Cap("NstMaxOutputLines"), Cap("NstMaxOutputChars"));
