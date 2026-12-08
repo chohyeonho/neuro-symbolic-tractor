@@ -28,8 +28,9 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         var exe = Path.Combine(bin, ExeName);
         try
         {
+            // The SDK is picked by the global.json above the working folder, so publish runs from the project's folder, never the caller's.
             var (code, o, e) = Proc.Run("dotnet", ["publish", project, "-c", "Release", "-r", RuntimeInformation.RuntimeIdentifier,
-                "--self-contained", "false", "-p:PublishSingleFile=true", "-o", built], null);
+                "--self-contained", "false", "-p:PublishSingleFile=true", "-o", built], Path.GetDirectoryName(Path.GetFullPath(project)));
             if (code != 0)
             {
                 output.WriteLine($"dotnet publish {project} failed with exit {code}: {string.Join('\n', (o + e).Trim().Split('\n').TakeLast(5))}");
