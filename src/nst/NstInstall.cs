@@ -1,0 +1,85 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace Nst;
+
+/// <summary>nst published as one exe into bin, with bin on the user PATH read by readPath and written by writePath.</summary>
+public sealed class NstInstall(string bin, Func<string> readPath, Action<string> writePath)
+{
+    static string ExeName => OperatingSystem.IsWindows() ? "nst.exe" : "nst";
+
+    [NstAction("install", "publish nst as one exe into the folder the settings name and put that folder on the user PATH")]
+    public static int Run(TextWriter output)
+    {
+        var bin = Settings.Full(Settings.Value("NstBin"));
+        if (!OperatingSystem.IsWindows())
+            return new NstInstall(bin, () => Environment.GetEnvironmentVariable("PATH") ?? "", _ => output.WriteLine($"add {bin} to PATH in your shell profile"))
+                .Into(output, Settings.Value("NstProject"));
+        return new NstInstall(bin, UserPath, SetUserPath).Into(output, Settings.Value("NstProject"));
+    }
+
+    /// <summary>Publishes project as one exe into bin, puts bin on the PATH unless it is there, and prints the exe's path.</summary>
+    public int Into(TextWriter output, string project)
+    {
+        var built = $"{bin}.partial-{Guid.NewGuid():N}";
+        var exe = Path.Combine(bin, ExeName);
+        try
+        {
+            var (code, o, e) = Proc.Run("dotnet", ["publish", project, "-c", "Release", "-r", RuntimeInformation.RuntimeIdentifier,
+                "--self-contained", "false", "-p:PublishSingleFile=true", "-o", built], null);
+            if (code != 0)
+            {
+                output.WriteLine($"dotnet publish {project} failed with exit {code}: {string.Join('\n', (o + e).Trim().Split('\n').TakeLast(5))}");
+                return 1;
+            }
+            Directory.CreateDirectory(bin);
+            // Windows will not overwrite an exe that is running, such as the nst doing this, but lets it be renamed.
+            foreach (var stale in Directory.GetFiles(bin, ExeName + ".old-*")) TryDelete(stale);
+            if (File.Exists(exe)) { var aside = $"{exe}.old-{Guid.NewGuid():N}"; File.Move(exe, aside); TryDelete(aside); }
+            File.Move(Path.Combine(built, ExeName), exe);
+        }
+        finally
+        {
+            try { if (Directory.Exists(built)) Directory.Delete(built, recursive: true); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+        var path = readPath();
+        if (!OnPath(path, bin)) writePath(path.Length == 0 ? bin : path.TrimEnd(Path.PathSeparator) + Path.PathSeparator + bin);
+        output.WriteLine(exe);
+        return 0;
+    }
+
+    /// <summary>Whether folder is one of path's entries, matched as Windows matches paths there.</summary>
+    public static bool OnPath(string path, string folder)
+    {
+        static string Norm(string p) => Path.TrimEndingDirectorySeparator(p.Trim().Trim('"'));
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path.Split(Path.PathSeparator).Any(p => p.Trim().Length > 0 && string.Equals(Norm(p), Norm(folder), cmp));
+    }
+
+    static void TryDelete(string file)
+    {
+        try { File.Delete(file); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>The user PATH as the registry holds it, with any %VARIABLE% left unexpanded.</summary>
+    static string UserPath()
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using var key = Registry.CurrentUser.OpenSubKey("Environment");
+        return key?.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
+    }
+
+    /// <summary>Writes the user PATH as an expandable string, as Windows keeps it, and tells running programs it changed.</summary>
+    static void SetUserPath(string path)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using (var key = Registry.CurrentUser.CreateSubKey("Environment")) key.SetValue("Path", path, RegistryValueKind.ExpandString);
+        // Explorer and terminals started from it read the new PATH only after this broadcast.
+        SendMessageTimeout(new IntPtr(0xffff), 0x001A, IntPtr.Zero, "Environment", 0x0002, 5000, out _);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, string lParam, uint flags, uint timeoutMs, out IntPtr result);
+}

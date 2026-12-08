@@ -36,18 +36,26 @@ the producer agent and the second tab, `consumer`, runs the consumer agent. Both
 `AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
 cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
 (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
-as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it.
+as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
+its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine.
+
+Install nst once, so that `nst` works in any new terminal:
 
 ```sh
-dotnet run --project src/nst -c Release -- up
+dotnet run --project src/nst -c Release -- install
 ```
 
-It prints the session, the pane of each agent, and the command that attaches to the session. The session stays open:
-attach to it with Herdr and open either tab to watch that agent or talk to it. Herdr answers once each line is queued, so
-whether an agent started shows in its tab.
+It publishes nst as one exe into the folder `NstBin` in `Directory.Build.props` names and puts that folder on the user PATH.
+The exe needs the .NET 10 runtime. Run it again after pulling to install the new nst.
 
-What to check in Herdr: run `nst up`, then the printed attach command. The nst session shows two tabs, `producer` and
-`consumer`, and each shows its agent started in this folder.
+A folder has one session, named from the folder's path, so `nst up` finds it again. If it is running, `nst up` attaches
+to it; if not, it opens it and attaches. Detach in Herdr and the session keeps running; type `nst up` in the same folder to
+come back. Run without a terminal, as from a script, `nst up` prints the session, whether it opened it, and the attach
+command as JSON instead. Herdr answers once each line is queued, so whether an agent started shows in its tab.
+
+What to check in Herdr: open PowerShell in this folder and type `nst up`. The nst session shows two tabs, `producer` and
+`consumer`, and each shows its agent started in this folder. Detach, type `nst up` again, and the same two agents are
+there.
 
 ## Adding an action
 
