@@ -6,7 +6,8 @@ namespace Nst.Tests;
 /// <summary>
 /// The pre-codex workflow runs .github/scripts/check-suppressions.sh before Semgrep; these run it with Git for Windows' sh
 /// on a throwaway repository holding one C# line. This file is C# the check reads too, so the samples spell the skip keyword
-/// as SKIP (lower case), LOUD (upper case) and SHORT (the short upper-case form), and Check writes the real word.
+/// as SKIP (lower case), LOUD (upper case) and SHORT (the short upper-case form), and the CodeQL one as CQL; Check writes the
+/// real words.
 /// </summary>
 public class SuppressionCheckTests
 {
@@ -29,6 +30,28 @@ public class SuppressionCheckTests
     [InlineData("Foo(); // LOUD: x.y, z -- because")]
     [InlineData("Foo(); // SKIP: a -- b // SKIP: c -- d")]
     public void Passes_a_line_whose_every_semgrep_skip_names_a_rule_and_a_reason(string line)
+    {
+        var (code, output) = Check(line);
+        Assert.True(code == 0, output);
+    }
+
+    [Theory]
+    // A reason after a second marker must not vouch for a bare first one, nor a reason before it for a bare last one.
+    [InlineData("Foo(); // CQL[cs/x] // CQL[cs/y] because")]
+    [InlineData("Foo(); // CQL[cs/x] because // CQL[cs/y]")]
+    [InlineData("Foo(); // CQL[cs/x]")]
+    [InlineData("Foo(); // CQL[] because")]
+    public void Refuses_a_line_with_any_codeql_marker_that_lacks_its_own_reason(string line)
+    {
+        var (code, output) = Check(line);
+        Assert.NotEqual(0, code);
+        Assert.Contains(Spell(line), output);
+    }
+
+    [Theory]
+    [InlineData("Foo(); // CQL[cs/x] because")]
+    [InlineData("Foo(); // CQL[cs/x] because // CQL[cs/y] also")]
+    public void Passes_a_line_whose_every_codeql_marker_has_its_own_reason(string line)
     {
         var (code, output) = Check(line);
         Assert.True(code == 0, output);
@@ -57,7 +80,7 @@ public class SuppressionCheckTests
     static string Spell(string line)
     {
         const string Word = "nose" + "mgrep";
-        return line.Replace("SKIP", Word).Replace("LOUD", Word.ToUpperInvariant()).Replace("SHORT", Word[..5].ToUpperInvariant());
+        return line.Replace("CQL", "c" + "odeql").Replace("SKIP", Word).Replace("LOUD", Word.ToUpperInvariant()).Replace("SHORT", Word[..5].ToUpperInvariant());
     }
 
     static void Git(string dir, params string[] args)

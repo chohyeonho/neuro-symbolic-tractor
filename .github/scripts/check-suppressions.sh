@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run at the root of a checkout. In C# files, the code both scanners read, a suppression names its rule and a reason: the legacy
 # comment that silences every CodeQL query on a line fails, each Semgrep skip on a line (nosemgrep or nosem, any case) passes
-# only as 'nosemgrep: rule-id -- reason', and codeql[rule-id] (any case) needs text after it. Prints each line that breaks this
-# and exits non-zero if there is one; a grep that errors also fails.
+# only as 'nosemgrep: rule-id -- reason', and each codeql[rule-id] (any case) needs its own reason. Prints each line
+# that breaks this and exits non-zero if there is one; a grep that errors also fails.
 set -e
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -20,7 +20,15 @@ found 'c[o]deql\[' > "$tmp/codeql.txt"
       s = substr(s, 1, RSTART - 1) "#" substr(s, RSTART + RLENGTH - 1)
     if (s ~ /(^|[^[:alnum:]_])nos[e]m(grep)?([^[:alnum:]_]|$)/) print
   }' "$tmp/nosem.txt"
-  grep -viE 'c[o]deql\[[^]]+\][[:space:]]*[^[:space:]]' "$tmp/codeql.txt"
+  # Each codeql[rule-id] needs its own reason: words after it and before the next marker on the line.
+  awk '{
+    s = tolower($0)
+    gsub(/c[o]deql\[[^]]+\]/, "\001", s)
+    bad = s ~ /c[o]deql\[/
+    n = split(s, part, "\001")
+    for (i = 2; i <= n; i++) if (part[i] !~ /[[:alnum:]]/) bad = 1
+    if (bad) print
+  }' "$tmp/codeql.txt"
 } > "$tmp/suppressions.txt" || true
 cat "$tmp/suppressions.txt"
 test ! -s "$tmp/suppressions.txt"
