@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -173,14 +176,21 @@ public sealed class GuardTests : IDisposable
         Assert.NotNull(Reason("rm -rf bin", listed: false));
 
     /// <summary>Runs nst's guard-hook as a separate process, as an agent would, with payload on standard input; returns what it printed.</summary>
-    /// <remarks>The hook reads a machine file of this test's own, which protects Repo, and never this machine's real one.</remarks>
-    (int Code, string Out) Hook(string payload)
+    /// <remarks>The hook reads a machine file of this test's own, which protects repo (Repo when null), and never this machine's real one.
+    /// The payload goes in as UTF-8, as an agent writes it. codePage, when not 0, starts the hook through cmd in a console of its own
+    /// whose code page cmd sets first, as a terminal an agent runs in may have.</remarks>
+    (int Code, string Out) Hook(string payload, string? repo = null, int codePage = 0)
     {
         var nst = typeof(Nst.Guard).Assembly.Location;
         var machine = Path.Combine(root, "machine.json");
-        File.WriteAllText(machine, new JsonObject { ["ProtectedRepos"] = new JsonArray(Repo) }.ToJsonString());
-        using var hook = Process.Start(new ProcessStartInfo(DotnetHost.Path, [nst, "guard-hook", machine])
-            { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        File.WriteAllText(machine, new JsonObject { ["ProtectedRepos"] = new JsonArray(repo ?? Repo) }.ToJsonString());
+        var start = codePage == 0
+            ? new ProcessStartInfo(DotnetHost.Path, [nst, "guard-hook", machine])
+            // cmd /s drops only the outer quotes, so each quoted path may hold spaces.
+            : new ProcessStartInfo("cmd.exe", $"/d /s /c \"chcp {codePage}>nul & \"{DotnetHost.Path}\" \"{nst}\" guard-hook \"{machine}\"\"") { CreateNoWindow = true };
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.StandardInputEncoding = new UTF8Encoding(false);
+        using var hook = Process.Start(start)!;
         hook.StandardInput.Write(payload);
         hook.StandardInput.Close();
         var output = hook.StandardOutput.ReadToEndAsync();
@@ -211,6 +221,23 @@ public sealed class GuardTests : IDisposable
         var decision = JsonNode.Parse(Hook(Payload($"rm -rf {Repo}")).Out)!["hookSpecificOutput"]!;
         Assert.Equal("deny", (string)decision["permissionDecision"]!);
         Assert.Contains(Path.GetFullPath(Repo), (string)decision["permissionDecisionReason"]!);
+    }
+
+    /// <summary>The hook reads its payload as UTF-8 whatever the console's code page, so a cwd outside ASCII stays the folder it names.</summary>
+    /// <remarks>Read with code page 437, the cwd's letter turned into two others, a relative delete then resolved outside the protected
+    /// repository, and the hook let it run. The reason text is not checked, because the console's code page may rewrite it.</remarks>
+    [Fact]
+    public void The_hook_reads_a_cwd_outside_ascii_as_utf8_whatever_the_console_code_page()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only a Windows console reads standard input by its code page");
+        var repo = Path.Combine(root, "caf\u00e9", "repo").Replace('\\', '/');
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        // An agent writes the letter as UTF-8 bytes, not as a \u escape, which would hide the code page from the hook.
+        var payload = new JsonObject { ["tool_name"] = "Bash", ["cwd"] = repo, ["tool_input"] = new JsonObject { ["command"] = "rm -rf .git" } }
+            .ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        var (code, output) = Hook(payload, repo, codePage: 437);
+        Assert.Equal(0, code);
+        Assert.Equal("deny", (string?)JsonNode.Parse(output.Length > 0 ? output : "{}")!["hookSpecificOutput"]?["permissionDecision"]);
     }
 
     [Theory]

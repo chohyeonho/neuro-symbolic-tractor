@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Nst;
@@ -135,7 +136,10 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
         try
         {
             var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
-            reason = new Guard(Settings.Machine(Settings.Full(path)), path, CommitHook.Installed).HookReason(Console.In.ReadToEnd());
+            // An agent writes the call as UTF-8; Console.In would decode it by the console's code page, and a cwd outside ASCII would
+            // then name another folder. Strict, so a byte that is not UTF-8 throws and the call is refused.
+            using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+            reason = new Guard(Settings.Machine(Settings.Full(path)), path, CommitHook.Installed).HookReason(input.ReadToEnd());
         }
         catch (Exception e) { reason = $"nst guard failed while judging the call ({e.GetType().Name}: {e.Message}), so it refuses it."; }
         if (reason is null) return 0;
