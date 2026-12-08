@@ -2,10 +2,9 @@ using System.Runtime.InteropServices;
 
 namespace Nst;
 
-/// <summary>Scores every row under every strategy in one parallel pass: on the GPU through the CUDA kernel in src/native when
-/// this machine can run it, on the CPU otherwise.</summary>
-/// <remarks>The build compiles the kernel only where nvcc is installed, and CUDA runs it only where it finds a GPU; anywhere
-/// else the same scores come from the CPU, and Fallback says why. Once the kernel runs, a failed CUDA call fails the score.</remarks>
+/// <summary>Scores every row under every strategy in one parallel pass: through the CUDA kernel in src/native where nvcc built it
+/// and CUDA finds a GPU, on the CPU otherwise, with Fallback saying why.</summary>
+/// <remarks>Once the kernel runs, a failed CUDA call fails the score.</remarks>
 public sealed class Gpu
 {
     /// <summary>The native library the build compiles src/native/score.cu into, next to nst.</summary>
