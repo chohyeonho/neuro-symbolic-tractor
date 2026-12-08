@@ -157,7 +157,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <remarks>Files added later, such as a server's log beside the exe, are not the asset's and do not count.</remarks>
     static bool Matches(string dir, string pinned)
     {
-        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir is the install folder nst chose, never outside input
+        // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- dir comes from the local HerdrHome setting or a caller-made temp folder, never from network or request input
         var stamp = Path.Combine(dir, Stamp);
         if (!File.Exists(stamp)) return false;
         var lines = File.ReadAllText(stamp).Split('\n');
