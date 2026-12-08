@@ -512,40 +512,61 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     }
 
     [Fact]
-    public void Up_without_a_terminal_prints_the_session_and_the_line_that_attaches_to_it_as_json()
+    public void Up_without_a_terminal_opens_or_finds_the_session_and_prints_it_and_the_line_that_attaches_to_it_as_json()
     {
-        // nst up reads the machine file and Herdr under the user's home; outside Windows HOME names that folder, so a home of the test's own keeps the real one untouched.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows takes the user's profile folder from the registry, not from an environment variable, so nst up cannot be given a home of the test's own");
-        var arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture switch
-        {
-            System.Runtime.InteropServices.Architecture.X64 => "x86_64",
-            System.Runtime.InteropServices.Architecture.Arm64 => "aarch64",
-            _ => null,
-        };
-        var asset = $"herdr-{(OperatingSystem.IsMacOS() ? "macos" : "linux")}-{arch}";
-        Assert.SkipWhen(arch is null || Settings.Find(asset) is null, "nothing is pinned for this host");
+        var pinned = installed.Herdr;
+        // nst reads the machine file and Herdr under the user's home, which USERPROFILE names on Windows and HOME elsewhere,
+        // so a home of the test's own keeps the real one untouched.
         var (home, work) = (Directory.CreateDirectory(Temp()).FullName, Directory.CreateDirectory(Temp()).FullName);
         string Home(string setting) => Path.Combine(home, Settings.Value(setting).TrimStart('~', '/', '\\'));
         var name = AgentPanes.SessionName(work);
-        // A stand-in herdr that reports the folder's session as running, stamped as the pinned install so nst runs it.
-        var herdrHome = Path.Combine(Home("HerdrHome"), Settings.Value("HerdrVersion"));
-        var exe = HerdrTests.Fake(herdrHome, new() { ["session list"] = [$"{{\"sessions\":[{{\"name\":\"{name}\",\"running\":true}}]}}"] }).Exe;
-        Herdr.WriteStamp(herdrHome, Settings.Find(asset)!);
+        // The pinned install, its stamp beside it, copied under that home, so nst runs it.
+        var herdrHome = Directory.CreateDirectory(Path.Combine(Home("HerdrHome"), Settings.Value("HerdrVersion"))).FullName;
+        var source = Path.GetDirectoryName(pinned.Exe)!;
+        foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var to = Path.Combine(herdrHome, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to);
+        }
+        var exe = Path.Combine(herdrHome, Path.GetFileName(pinned.Exe));
         var machine = Home("MachineFile");
         Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
         File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work) }.ToJsonString());
 
-        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), ["up"])
-            { WorkingDirectory = root, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.Environment["HOME"] = home;
-        using var nst = System.Diagnostics.Process.Start(start)!;
-        var (o, e) = (nst.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken), nst.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
-        Assert.True(nst.WaitForExit(60000), "nst up did not exit");
-        Assert.True(nst.ExitCode == 0, o.Result + e.Result);
-        var reply = System.Text.Json.Nodes.JsonNode.Parse(o.Result)!;
-        Assert.Equal(name, (string?)reply["session"]);
-        Assert.False((bool)reply["opened"]!);
-        Assert.Equal([exe, "session", "attach", name], Assert.IsType<System.Text.Json.Nodes.JsonArray>(reply["attach"]).Select(a => (string?)a));
+        System.Text.Json.Nodes.JsonNode Nst(params string[] args)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), args)
+                { WorkingDirectory = root, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.Environment["HOME"] = start.Environment["USERPROFILE"] = home;
+            using var nst = System.Diagnostics.Process.Start(start)!;
+            var (o, e) = (nst.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken), nst.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
+            Assert.True(nst.WaitForExit(60000), $"nst {string.Join(' ', args)} did not exit");
+            Assert.True(nst.ExitCode == 0, o.Result + e.Result);
+            return System.Text.Json.Nodes.JsonNode.Parse(o.Result)!;
+        }
+        IEnumerable<string?> Attach(System.Text.Json.Nodes.JsonNode reply) => Assert.IsType<System.Text.Json.Nodes.JsonArray>(reply["attach"]).Select(a => (string?)a);
+        try
+        {
+            // The folder's session is not running, so nst up opens it.
+            var opened = Nst("up");
+            Assert.Equal(name, (string?)opened["session"]);
+            Assert.True((bool)opened["opened"]!);
+            Assert.Equal([exe, "session", "attach", name], Attach(opened));
+            Assert.True(pinned.Running(name));
+            // Now it runs, so a second nst up finds it.
+            var found = Nst("up");
+            Assert.Equal(name, (string?)found["session"]);
+            Assert.False((bool)found["opened"]!);
+            Assert.Equal([exe, "session", "attach", name], Attach(found));
+            // nst consumer, which reads the same machine file, opens its tab in that session.
+            var consumer = Nst("consumer", work, "worker");
+            Assert.Equal(name, (string?)consumer["session"]);
+            Assert.Equal("worker", (string?)consumer["tab"]);
+            Assert.Equal(work, (string?)consumer["folder"], ignoreCase: OperatingSystem.IsWindows());
+            Assert.Equal([AgentPanes.ProducerTab, "worker"], pinned.Tabs(name).Select(t => t.Label));
+        }
+        finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
     }
 
     [Fact]

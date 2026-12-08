@@ -46,7 +46,11 @@ public static class Settings
     }
 
     /// <summary>A full path, with a leading '~' as the user's home folder.</summary>
-    public static string Full(string path) => Path.GetFullPath(path.StartsWith('~')
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path.TrimStart('~', '/', '\\'))
-        : path);
+    public static string Full(string path) => Path.GetFullPath(path.StartsWith('~') ? Path.Combine(Home, path.TrimStart('~', '/', '\\')) : path);
+
+    /// <summary>The user's home folder: on Windows USERPROFILE when set, as HOME is elsewhere, since .NET takes the Windows one
+    /// from the registry; so whoever starts nst, a test among them, can give it a home of its own.</summary>
+    static string Home => OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("USERPROFILE") is { Length: > 0 } profile
+        ? profile
+        : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 }
