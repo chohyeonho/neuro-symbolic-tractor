@@ -53,7 +53,7 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
     {
         var file = Path.Combine(hooks, "commit-msg");
         // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
-        if (File.Exists(file) && !File.ReadAllText(file).Contains(Marker)) return $"{file} is another commit-msg hook; nst does not replace it.";
+        if (File.Exists(file) && !Ours(File.ReadAllText(file))) return $"{file} is another commit-msg hook; nst does not replace it.";
         Directory.CreateDirectory(hooks);
         // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- hooks is the folder git rev-parse names for a local repository, or a test's temp folder, never network or request input
         File.WriteAllText(file, $"#!/bin/sh\n{Marker}\n{line}\n");
@@ -63,7 +63,10 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
 
     /// <summary>Whether the git repository of folder has nst's commit-msg hook.</summary>
     public static bool Installed(string folder) =>
-        Hooks(folder) is { } hooks && File.Exists(Path.Combine(hooks, "commit-msg")) && File.ReadAllText(Path.Combine(hooks, "commit-msg")).Contains(Marker);
+        Hooks(folder) is { } hooks && File.Exists(Path.Combine(hooks, "commit-msg")) && Ours(File.ReadAllText(Path.Combine(hooks, "commit-msg")));
+
+    /// <summary>Whether a hook's text is nst's: its second line is exactly the marker, wherever else a foreign hook may quote it.</summary>
+    static bool Ours(string text) => text.Split('\n') is [_, Marker, ..];
 
     /// <summary>The hooks folder git uses for the repository of folder, or null when folder is in none.</summary>
     static string? Hooks(string folder)
