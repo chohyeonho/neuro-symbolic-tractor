@@ -483,7 +483,7 @@ public class VerifierContractTests
     /// more while keeping the connection open.</summary>
     static async Task<Exception?> SendToStalledServer(string reply, int timeoutMs)
     {
-        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
         using var release = new CancellationTokenSource();
         var server = Task.Run(async () =>
@@ -512,7 +512,6 @@ public class VerifierContractTests
             release.Cancel();
             try { await server; }
             catch (OperationCanceledException) { }
-            listener.Stop();
         }
     }
 
