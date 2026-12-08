@@ -27,6 +27,19 @@ public sealed class NstInstallTests : IDisposable
     }
 
     [Fact]
+    public void Keeps_the_old_nst_when_the_path_cannot_be_written()
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var exe = Path.Combine(bin, OperatingSystem.IsWindows() ? "nst.exe" : "nst");
+        File.WriteAllText(exe, "old");
+        using var output = new StringWriter();
+        var install = new NstInstall(bin, () => Path.Combine(root, "other"), _ => throw new UnauthorizedAccessException("denied"));
+        Assert.Equal(1, install.Into(output, Settings.Value("NstProject")));
+        Assert.Contains("denied", output.ToString());
+        Assert.Equal("old", File.ReadAllText(Assert.Single(Directory.GetFiles(bin))));
+    }
+
+    [Fact]
     public void Finds_the_folder_on_the_path_when_the_entry_holds_a_variable()
     {
         Environment.SetEnvironmentVariable("NST_TEST_ROOT", root);

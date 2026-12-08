@@ -24,6 +24,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     [InlineData("fish", "\u001b[2J")]
     [InlineData("zsh", "a\u0007")]
     [InlineData("cmd", "wow!")]
+    [InlineData("powershell", "--%")]
     public void Refuses_an_agent_argument_the_pane_shell_would_not_pass_unchanged(string shell, string argument) =>
         Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, ["git", argument]));
 
@@ -157,7 +158,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         var herdr = HerdrTests.Fake(dir, new()
         {
             ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"],
-            ["tab list"] = ["{\"result\":{\"tabs\":[{\"label\":\"producer\",\"workspace_id\":\"w1\"}]}}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t1\",\"label\":\"producer\",\"workspace_id\":\"w1\"}]}}"],
             ["tab create"] = ["{\"result\":{\"root_pane\":{\"tab_id\":\"w1:t2\",\"pane_id\":\"w1:p2\"}}}"],
             ["pane process-info"] = [$"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"bash\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(root)}}}]}}}}}}"],
         });
@@ -171,12 +172,101 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.DoesNotContain("pane run", Calls());
     }
 
+    [Theory]
+    [InlineData("a\u0007b")]
+    [InlineData("-x")]
+    [InlineData("")]
+    public void Refuses_a_consumer_label_with_a_control_character_a_leading_dash_or_nothing_before_any_tab_opens(string label)
+    {
+        var dir = Temp();
+        var herdr = HerdrTests.Fake(dir, new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"] });
+        Assert.Contains("tab label", Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Consumer(["git"], "s", root, label)).Message);
+        Assert.False(File.Exists(Path.Combine(dir, "calls.txt")));
+    }
+
+    [Fact]
+    public void Herdr_refuses_a_tab_label_it_would_read_as_an_option() =>
+        Assert.Contains("dash", Assert.Throws<InvalidOperationException>(() => HerdrTests.Fake(Temp(), new()).NewTab(new("s", "", "", "w1"), "--help", root)).Message);
+
+    [Fact]
+    public void Names_why_no_consumer_tab_opens_in_a_session_that_lists_no_tab()
+    {
+        var herdr = HerdrTests.Fake(Temp(), new()
+        {
+            ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[]}}"],
+        });
+        Assert.Contains("no tab to open one beside", Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Consumer(["git"], "s", root, "consumer")).Message);
+    }
+
+    [Fact]
+    public void A_tab_create_that_fails_after_herdr_made_the_tab_closes_it_by_its_label()
+    {
+        var dir = Temp();
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t1\",\"label\":\"producer\",\"workspace_id\":\"w1\"}]}}",
+                "{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t1\",\"label\":\"producer\",\"workspace_id\":\"w1\"},{\"tab_id\":\"w1:t2\",\"label\":\"consumer\",\"workspace_id\":\"w1\"}]}}"],
+            ["tab create"] = ["{\"error\":\"timed out\"}"],
+        });
+        Assert.Contains("timed out", Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Consumer(["git"], "s", root, "consumer")).Message);
+        Assert.Contains("tab close", File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()));
+    }
+
+    [Fact]
+    public void Up_closes_the_session_when_the_producers_shell_stands_elsewhere()
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[]}", $"{{\"sessions\":[{{\"name\":\"{AgentPanes.SessionName(work)}\",\"running\":true}}]}}"],
+            ["workspace create"] = ["{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\"}}}"],
+            ["tab rename"] = ["{\"result\":{\"tab\":{}}}"],
+            ["pane process-info"] = [$"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"bash\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(root)}}}]}}}}}}"],
+        });
+        Assert.Contains($"not {work}", Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Up(["git"], work)).Message);
+        var calls = File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()).ToArray();
+        Assert.Contains("session stop", calls);
+        Assert.DoesNotContain("pane run", calls);
+    }
+
+    [Fact]
+    public void Two_consumer_calls_under_one_label_open_one_tab()
+    {
+        var herdr = installed.Herdr;
+        var up = new AgentPanes(herdr).Up(["git", "--version"], root);
+        try
+        {
+            var calls = Enumerable.Range(0, 2).Select(_ => Task.Run(() => new AgentPanes(herdr).Consumer(["git", "--version"], up.Session.Name, root, "twin"))).ToArray();
+            Assert.Single(calls, c => { try { c.Wait(TestContext.Current.CancellationToken); return true; } catch (AggregateException) { return false; } });
+            Assert.Equal([AgentPanes.ProducerTab, "twin"], herdr.Tabs(up.Session.Name).Select(t => t.Label));
+        }
+        finally { herdr.Close(up.Session); }
+    }
+
+    [Fact]
+    public void A_consumer_tab_keeps_a_folder_and_label_outside_ascii()
+    {
+        var herdr = installed.Herdr;
+        var work = Directory.CreateDirectory(Path.Combine(root, "café-ü")).FullName;
+        var up = new AgentPanes(herdr).Up(["git", "--version"], root);
+        try
+        {
+            var (_, folder) = new AgentPanes(herdr).Consumer(["git", "--version"], up.Session.Name, work, "café-ü");
+            Assert.Equal(Path.TrimEndingDirectorySeparator(work), folder, ignoreCase: OperatingSystem.IsWindows());
+            Assert.Equal([AgentPanes.ProducerTab, "café-ü"], herdr.Tabs(up.Session.Name).Select(t => t.Label));
+        }
+        finally { herdr.Close(up.Session); }
+    }
+
     [Fact]
     public void The_machine_files_work_folder_wins_over_the_folder_nst_runs_in()
     {
         var work = Directory.CreateDirectory(Temp()).FullName;
         Assert.Equal(work, AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>> { ["WorkFolder"] = [work] }, root));
         Assert.Equal(root, AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>>(), root));
+        Assert.Contains("relative", Assert.Throws<InvalidOperationException>(() => AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>> { ["WorkFolder"] = ["work"] }, root)).Message);
     }
 
     [Fact]

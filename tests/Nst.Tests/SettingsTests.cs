@@ -30,15 +30,14 @@ public class SettingsTests
             twice.AddRange(properties.Where(p => text.Contains($"<{p}>")).Select(p => $"{file} sets {p}"));
             foreach (var (name, values) in settings)
             {
-                // A value counts only as a value of its own on a line that also names the setting by a word of its name, even
-                // inside a longer name such as HerdrTimeoutMs, so a number or version that only looks the same elsewhere is not a
-                // copy. A list of short values counts only whole.
+                // A value of four characters or more counts on any line, as a value of its own. A list of shorter values counts
+                // only whole, and only on a line that also names the setting by a word of its name, even inside a longer name.
                 var named = new Regex(string.Join('|', Words(name).Select(Regex.Escape)), RegexOptions.IgnoreCase);
                 var small = values.Where(v => v.Length < 4).ToArray();
-                foreach (var line in text.Split('\n').Where(l => named.IsMatch(l)))
+                foreach (var line in text.Split('\n'))
                 {
                     twice.AddRange(values.Where(v => v.Length >= 4 && Restates(line, [v])).Select(v => $"{file} restates {name} {v}: {line.Trim()}"));
-                    if (small.Length > 0 && Restates(line, small)) twice.Add($"{file} restates {name}: {line.Trim()}");
+                    if (small.Length > 0 && named.IsMatch(line) && Restates(line, small)) twice.Add($"{file} restates {name}: {line.Trim()}");
                 }
             }
         }

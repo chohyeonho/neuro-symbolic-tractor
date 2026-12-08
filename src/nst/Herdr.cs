@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -217,10 +218,10 @@ public sealed class Herdr(string exe, int timeoutMs)
         return Path.TrimEndingDirectorySeparator(Field<string>(shell, "pane process-info", "cwd"));
     }
 
-    /// <summary>The label and workspace of each tab of the running session name, in the order they stand.</summary>
-    public IReadOnlyList<(string Label, string Workspace)> Tabs(string name) =>
+    /// <summary>The id, label and workspace of each tab of the running session name, in the order they stand.</summary>
+    public IReadOnlyList<(string Tab, string Label, string Workspace)> Tabs(string name) =>
         Field<JsonArray>(Json(name, "tab", "list"), "tab list", "result", "tabs")
-            .Select(t => (Field<string>(t, "tab list", "label"), Field<string>(t, "tab list", "workspace_id"))).ToList();
+            .Select(t => (Field<string>(t, "tab list", "tab_id"), Field<string>(t, "tab list", "label"), Field<string>(t, "tab list", "workspace_id"))).ToList();
 
     /// <summary>The pane's shell among its foreground processes, or null while it is not there.</summary>
     JsonNode? ForegroundShell(Session session, string pane, int ms)
@@ -236,8 +237,10 @@ public sealed class Herdr(string exe, int timeoutMs)
         Field<JsonObject>(Json(session.Name, "tab", "rename", session.Tab, label), "tab rename", "result", "tab");
 
     /// <summary>Opens a tab labeled label in cwd, in the session's workspace without taking focus, and returns it and its root pane.</summary>
+    /// <remarks>A label starting with a dash is refused, since Herdr would read it as an option.</remarks>
     public (string Tab, string Pane) NewTab(Session session, string label, string cwd)
     {
+        if (label.StartsWith('-')) throw new InvalidOperationException($"herdr tab create refuses the label {label}: a label starting with a dash reads as an option");
         var created = Json(session.Name, "tab", "create", "--workspace", session.Workspace, "--cwd", cwd, "--label", label, "--no-focus");
         return (Field<string>(created, "tab create", "result", "root_pane", "tab_id"), Field<string>(created, "tab create", "result", "root_pane", "pane_id"));
     }
@@ -343,11 +346,14 @@ public sealed class Herdr(string exe, int timeoutMs)
     /// <summary>The non-empty outputs of a call, apart.</summary>
     static string Joined(params string[] outputs) => string.Join("; ", outputs.Select(t => t.Trim()).Where(t => t.Length > 0));
 
+    static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
     (string Out, string Err) Call(string session, params string[] args) => Call(timeoutMs, session, args);
 
     (string Out, string Err) Call(int ms, string session, params string[] args)
     {
-        var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, ms);
+        // Herdr writes UTF-8 whatever the console's code page, so a folder or label outside ASCII reads back as it was.
+        var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, ms, Utf8);
         return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {Joined(e, o)}".Trim());
     }
 

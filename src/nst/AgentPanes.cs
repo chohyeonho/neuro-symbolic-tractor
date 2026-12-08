@@ -22,6 +22,9 @@ public sealed class AgentPanes(Herdr herdr)
         try
         {
             herdr.NameTab(session, ProducerTab);
+            var opened = herdr.PaneFolder(session, session.Pane);
+            if (!SameFolder(opened, cwd))
+                throw new InvalidOperationException($"agents' session closed: the producer's shell stands in {opened}, not {cwd}; the shell's profile changes the folder");
             herdr.Run(session, session.Pane, Line(herdr.PaneShell(session, session.Pane), program));
             return new(session, session.Pane);
         }
@@ -34,11 +37,18 @@ public sealed class AgentPanes(Herdr herdr)
     {
         if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
         NoControlCharacter(program);
-        if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");
-        var tabs = herdr.Tabs(name);
-        if (tabs.Any(t => t.Label == label)) throw new InvalidOperationException($"no consumer tab opened: the session already has a tab labeled {label}; give another name");
-        var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
-        var (tab, pane) = herdr.NewTab(session, label, folder);
+        if (label.Length == 0 || label.Any(char.IsControl) || label.StartsWith('-'))
+            throw new InvalidOperationException("no consumer tab opened: a tab label is not empty, holds no control character and does not start with a dash");
+        var (session, tab, pane) = Held(name, () =>
+        {
+            if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");
+            var tabs = herdr.Tabs(name);
+            if (tabs.Count == 0) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} has no tab to open one beside; close it and run nst up");
+            if (tabs.Any(t => t.Label == label)) throw new InvalidOperationException($"no consumer tab opened: the session already has a tab labeled {label}; give another name");
+            var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
+            try { var (tab, pane) = herdr.NewTab(session, label, folder); return (session, tab, pane); }
+            catch (Exception e) { throw Closed(session, label, null, e); }
+        });
         try
         {
             var opened = herdr.PaneFolder(session, pane);
@@ -47,13 +57,33 @@ public sealed class AgentPanes(Herdr herdr)
             herdr.Run(session, pane, Line(herdr.PaneShell(session, pane), program));
             return (pane, opened);
         }
-        catch
+        catch (Exception e) { throw Closed(session, label, tab, e); }
+    }
+
+    /// <summary>Closes the tab of a consumer call that failed with failure, found by its id or else by its label, and returns failure, naming how to close the tab when it did not close.</summary>
+    Exception Closed(Herdr.Session session, string label, string? tab, Exception failure)
+    {
+        try
         {
-            // The failure that brought us here stays the error; a tab that will not close is left to the owner.
-            try { herdr.CloseTab(session, tab); }
-            catch (InvalidOperationException) { }
-            throw;
+            foreach (var id in tab is not null ? [tab] : herdr.Tabs(session.Name).Where(t => t.Label == label).Select(t => t.Tab).ToList())
+                herdr.CloseTab(session, id);
+            return failure;
         }
+        catch (InvalidOperationException e)
+        {
+            return new InvalidOperationException($"{failure.Message}; the tab labeled {label} may still be open ({e.Message}): close it with {herdr.Exe} --session {session.Name} tab close <tab id> before trying again", failure);
+        }
+    }
+
+    /// <summary>Runs act while holding the machine-wide mutex of the session name, so two nst calls for one session never interleave.</summary>
+    static T Held<T>(string name, Func<T> act)
+    {
+        using var one = new Mutex(false, name);
+        // A holder that died leaves the mutex abandoned, and the wait then owns it.
+        try { one.WaitOne(); }
+        catch (AbandonedMutexException) { }
+        try { return act(); }
+        finally { one.ReleaseMutex(); }
     }
 
     /// <summary>Whether two paths name the same folder, ignoring case where Windows does.</summary>
@@ -74,12 +104,7 @@ public sealed class AgentPanes(Herdr herdr)
     public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd)
     {
         var name = SessionName(cwd);
-        using var one = new Mutex(false, name);
-        // A holder that died leaves the mutex abandoned, and the wait then owns it.
-        try { one.WaitOne(); }
-        catch (AbandonedMutexException) { }
-        try { return herdr.Running(name) ? (name, null) : (name, Up(program, cwd)); }
-        finally { one.ReleaseMutex(); }
+        return Held(name, () => herdr.Running(name) ? (name, (Opened?)null) : (name, Up(program, cwd)));
     }
 
     /// <summary>Refuses a program with a control character, which a terminal acts on instead of passing, whatever the shell.</summary>
@@ -100,12 +125,12 @@ public sealed class AgentPanes(Herdr herdr)
             // cmd expands ! too when delayed expansion is on, and nst cannot see whether it is.
             var changed = shell switch
             {
-                "powershell" or "pwsh" => a.Length == 0 || a.Contains('"') || a.EndsWith('\\'),
+                "powershell" or "pwsh" => a.Length == 0 || a.Contains('"') || a.EndsWith('\\') || a == "--%",
                 "cmd" => a.Contains('"') || a.Contains('%') || a.Contains('!') || a.EndsWith('\\'),
                 _ => false,
             };
             if (changed)
-                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash or, in cmd, a % or !.");
+                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash, in PowerShell the stop-parsing token --% even quoted, or, in cmd, a % or !.");
         }
         return shell switch
         {
@@ -138,6 +163,8 @@ public sealed class AgentPanes(Herdr herdr)
     {
         if (!machine.TryGetValue("WorkFolder", out var folder)) return cwd;
         if (folder.Count != 1) throw new InvalidOperationException($"WorkFolder in this machine's file holds {folder.Count} paths; it takes one, the folder the agents work in.");
+        if (!folder[0].StartsWith('~') && !Path.IsPathFullyQualified(folder[0]))
+            throw new InvalidOperationException($"WorkFolder {folder[0]} in this machine's file is relative; give the full path, since nst runs from any folder.");
         var full = Settings.Full(folder[0]);
         return Directory.Exists(full) ? full : throw new InvalidOperationException($"WorkFolder {full} in this machine's file is not a folder.");
     }
