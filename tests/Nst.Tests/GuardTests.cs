@@ -18,8 +18,8 @@ public sealed class GuardTests : IDisposable
         listed ? new Dictionary<string, IReadOnlyList<string>> { ["ProtectedRepos"] = [Repo] } : [],
         "machine.json", _ => hooked);
 
-    string? Reason(string call, bool hooked = true, bool listed = true) =>
-        Guard(hooked, listed).Reason(call.Replace("{repo}", Repo).Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/')), root);
+    string? Reason(string call, bool hooked = true, bool listed = true, string? cwd = null) =>
+        Guard(hooked, listed).Reason(call.Replace("{repo}", Repo).Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/')), cwd ?? root);
 
     [Theory]
     [InlineData("git status")]
@@ -49,6 +49,21 @@ public sealed class GuardTests : IDisposable
     [InlineData("rm -rf {parent}")]
     [InlineData("rm -r parent")]
     public void Refuses_a_call_that_fits_no_shape_or_is_not_plain(string call) => Assert.NotNull(Reason(call));
+
+    [Theory]
+    [InlineData(".git")]
+    [InlineData(".git/objects")]
+    [InlineData(".git/hooks/commit-msg")]
+    [InlineData("./.GIT/")]
+    public void Refuses_deleting_a_protected_repository_s_git_folder_or_anything_in_it(string path)
+    {
+        Assert.NotNull(Reason($"rm -rf {path}", cwd: Repo));
+        Assert.NotNull(Reason($"rm -rf {{repo}}/{path}"));
+    }
+
+    [Fact]
+    public void Lets_a_delete_inside_a_protected_repository_outside_its_git_folder_run() =>
+        Assert.Null(Reason("rm -rf .github bin", cwd: Repo));
 
     [Theory]
     [InlineData("curl https://example.com", "Allow.curl")]
