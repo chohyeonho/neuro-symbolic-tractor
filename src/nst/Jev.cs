@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -66,7 +67,8 @@ public sealed class Jev
                 || !value.TryGetValue<JsonElement>(out var number) || !number.TryGetDouble(out var p) || !double.IsFinite(p))
                 return new(null, $"Jev's answer for c{i} is not a probability from 0 to 1");
             // A double rounds a literal it cannot hold, 0.4999999999999999999 up to one half, so such a number is refused.
-            if (Canonical(number.GetRawText()) is not { } sent || sent != Canonical(p.ToString(CultureInfo.InvariantCulture)))
+            // A literal is kept when it is the shortest text that reads back as p, or p's exact value written out in full.
+            if (Parts(number.GetRawText()) is not { } sent || !(sent == Parts(p.ToString(CultureInfo.InvariantCulture)) || ExactlyEquals(sent, p)))
                 return new(null, $"Jev's answer for c{i} is a number a double cannot hold without rounding");
             if (p is < 0 or > 1) return new(null, $"Jev's answer for c{i} is not a probability from 0 to 1");
             fit[i] = p;
@@ -74,9 +76,9 @@ public sealed class Jev
         return new(fit, null);
     }
 
-    /// <summary>The value of a decimal number literal as its significant digits and a power of ten, so 0.50, 5e-1 and 0.5
+    /// <summary>The value of a decimal number literal as its sign, its significant digits and a power of ten, so 0.50, 5e-1 and 0.5
     /// read the same; null when the exponent is past a long.</summary>
-    static string? Canonical(string literal)
+    static (bool Negative, string Digits, long Exponent)? Parts(string literal)
     {
         var negative = literal.StartsWith('-');
         var body = literal.TrimStart('-');
@@ -87,9 +89,25 @@ public sealed class Jev
         if (mantissa.IndexOf('.') is var dot and >= 0) (mantissa, exponent) = (mantissa.Remove(dot, 1), exponent - (mantissa.Length - dot - 1));
         var digits = mantissa.TrimStart('0');
         var significant = digits.TrimEnd('0');
-        return significant.Length == 0 ? "0" : $"{(negative ? "-" : "")}{significant}e{exponent + digits.Length - significant.Length}";
+        return significant.Length == 0 ? (false, "0", 0) : (negative, significant, exponent + digits.Length - significant.Length);
     }
 
+    /// <summary>Whether the literal's exact decimal value is the exact value of p: digits times a power of ten against the
+    /// double's mantissa times a power of two, both scaled to whole numbers and compared, so nothing is rounded.</summary>
+    static bool ExactlyEquals((bool Negative, string Digits, long Exponent) literal, double p)
+    {
+        if (literal.Digits == "0") return p == 0;
+        if (p == 0 || literal.Negative != double.IsNegative(p)) return false;
+        // A finite double is between about 1e-324 and 1.8e308, so a literal far outside is not one.
+        if (literal.Exponent + literal.Digits.Length is < -330 or > 310) return false;
+        var bits = BitConverter.DoubleToInt64Bits(p);
+        var field = (int)((bits >> 52) & 0x7FF);
+        var mantissa = new BigInteger(bits & 0xFFFFFFFFFFFFFL) + (field == 0 ? BigInteger.Zero : BigInteger.One << 52);
+        var power = (field == 0 ? 1 : field) - 1075;
+        var left = BigInteger.Parse(literal.Digits, CultureInfo.InvariantCulture) * BigInteger.Pow(10, (int)Math.Max(literal.Exponent, 0)) * BigInteger.Pow(2, Math.Max(-power, 0));
+        var right = mantissa * BigInteger.Pow(10, (int)Math.Max(-literal.Exponent, 0)) * BigInteger.Pow(2, Math.Max(power, 0));
+        return left == right;
+    }
     /// <summary>The request: the model, every case in one state text, and one question per case keyed c0, c1 and so on.</summary>
     JsonObject Request(IReadOnlyList<JevCase> cases)
     {
