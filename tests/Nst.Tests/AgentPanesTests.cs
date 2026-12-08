@@ -31,6 +31,13 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.Throws<InvalidOperationException>(() => AgentPanes.Line(shell, [launcher, argument]));
 
     [Fact]
+    public void Refuses_a_cmd_line_longer_than_cmd_runs()
+    {
+        Assert.Contains("8191", Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("cmd", ["git", new string('a', 8500)])).Message);
+        Assert.Equal(8191, AgentPanes.Line("cmd", ["git", new string('a', 8191 - "\"git\" \"\"".Length)]).Length);
+    }
+
+    [Fact]
     public void Passes_a_percent_sign_to_a_launcher_that_is_no_batch_file() =>
         Assert.Equal("& 'agent.exe' '50%'", AgentPanes.Line("powershell", ["agent.exe", "50%"]));
 

@@ -136,7 +136,7 @@ public sealed class AgentPanes(Herdr herdr)
             if (shell is "powershell" or "pwsh" && a.Contains('%') && Batch(program[0]))
                 throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd expands % in its arguments.");
         }
-        return shell switch
+        var line = shell switch
         {
             "powershell" or "pwsh" => "& " + string.Join(' ', program.Select(a => "'" + PowerShellQuoted(a) + "'")),
             "cmd" => string.Join(' ', program.Select(a => "\"" + a + "\"")),
@@ -147,6 +147,9 @@ public sealed class AgentPanes(Herdr herdr)
                 NoPathConversion + string.Join(' ', program.Select(a => "'" + a.Replace("'", "'\\''") + "'")),
             _ => throw new InvalidOperationException($"nst does not know how {shell}, the pane's shell, quotes arguments, so it sends no AgentProgram."),
         };
+        if (shell == "cmd" && line.Length > CmdLineMax)
+            throw new InvalidOperationException($"cmd runs no line longer than {CmdLineMax} characters, and AgentProgram makes one of {line.Length}.");
+        return line;
     }
 
     /// <summary>Whether program runs as a Windows batch file: named .cmd or .bat, or a bare name whose first match on PATH, by PATHEXT, is one.</summary>
@@ -161,6 +164,9 @@ public sealed class AgentPanes(Herdr herdr)
                 if (File.Exists(Path.Join(dir.Trim('"'), program + ext))) return IsBatch(ext);
         return false;
     }
+
+    /// <summary>The longest line cmd runs.</summary>
+    const int CmdLineMax = 8191;
 
     /// <summary>The settings that stop Git Bash and MSYS2 rewriting arguments, as a POSIX prefix to one command.</summary>
     public const string NoPathConversion = "MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' ";
