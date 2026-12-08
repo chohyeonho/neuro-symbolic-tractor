@@ -65,6 +65,7 @@ public sealed class AgentPanes(Herdr herdr)
     }
 
     /// <summary>Closes the tab of a consumer call that failed with failure, found by its id or else by its label, and returns failure, naming how to close the tab when it did not close.</summary>
+    /// <remarks>The tab and the close command come before the failure, which may quote a long argument, so a cap on an error's length never cuts them.</remarks>
     Exception Closed(Herdr.Session session, string label, string? tab, Exception failure)
     {
         try
@@ -75,7 +76,7 @@ public sealed class AgentPanes(Herdr herdr)
         }
         catch (InvalidOperationException e)
         {
-            return new InvalidOperationException($"{failure.Message}; the tab labeled {label} may still be open ({e.Message}): close it with {herdr.Exe} --session {session.Name} tab close <tab id> before trying again", failure);
+            return new InvalidOperationException($"the tab labeled {label} may still be open: close it with {herdr.Exe} --session {session.Name} tab close <tab id> before trying again; it failed with: {failure.Message}; and did not close: {e.Message}", failure);
         }
     }
 
@@ -126,7 +127,7 @@ public sealed class AgentPanes(Herdr herdr)
     {
         NoControlCharacter(program);
         if (folder is not null && (folder.Any(char.IsControl) || shell == "cmd" && (folder.Contains('"') || folder.Contains('%') || folder.Contains('!'))))
-            throw new InvalidOperationException($"{shell} would not move to {folder} unchanged: a control character or, in cmd, a double quote, % or !.");
+            throw new InvalidOperationException($"{shell} would not move to the folder unchanged: it holds a control character or, in cmd, a double quote, % or !: {folder}");
         for (var i = 0; i < program.Count; i++)
         {
             var a = program[i];
@@ -138,10 +139,10 @@ public sealed class AgentPanes(Herdr herdr)
                 _ => false,
             };
             if (changed)
-                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: an empty element, a double quote, a trailing backslash, in PowerShell the stop-parsing token --% even quoted, or, in cmd, a % or !.");
+                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} unchanged: an empty element, a double quote, a trailing backslash, in PowerShell the stop-parsing token --% even quoted, or, in cmd, a % or !: ({a})");
             // A batch launcher, such as an npm shim, gets its arguments through cmd, which reads % ^ & | < > ! in them even when the shell quoted them.
             if (shell != "cmd" && a.IndexOfAny(BatchMangled) is var at and >= 0 && Batch(program[0], folder))
-                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} ({a}) unchanged: {program[0]} is a batch file, and cmd reads {a[at]} in its arguments.");
+                throw new InvalidOperationException($"{shell} would not pass AgentProgram element {i} unchanged: cmd reads {a[at]} in the arguments of a batch file, and {program[0]} is one: ({a})");
         }
         // fish reads \\ and \' inside single quotes; the POSIX shells read nothing there but the closing quote.
         string Fish(string a) => "'" + a.Replace("\\", "\\\\").Replace("'", "\\'") + "'";

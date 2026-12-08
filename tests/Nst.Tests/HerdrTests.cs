@@ -192,6 +192,39 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Contains("session delete", File.ReadAllText(Path.Combine(dir, "calls.txt")));
     }
 
+    /// <summary>What nst prints of a failure's reason: as much of it as the room kept for a reason holds.</summary>
+    internal static string Shown(string reason) => reason[..Math.Min(reason.Length, Actions.ReasonChars - Environment.NewLine.Length)];
+
+    [Fact]
+    public void Names_the_session_left_running_and_its_stop_command_within_the_reason_cap_after_a_long_failure()
+    {
+        var herdr = Fake(Temp(), new() { ["session stop"] = ["{\"error\":\"timed out\"}"] });
+        var left = herdr.Abandon(new("s", "p"), new InvalidOperationException("refused " + new string('x', 600) + "\""));
+        var shown = Shown(Assert.IsType<InvalidOperationException>(left).Message);
+        Assert.Contains("herdr session s may still be running", shown);
+        Assert.Contains($"{herdr.Exe} --session s session stop s", shown);
+        Assert.Contains("refused", shown);
+    }
+
+    [Fact]
+    public void Names_what_herdr_said_within_the_reason_cap_when_a_failed_call_had_a_long_argument()
+    {
+        // A herdr that exits 1 saying why, for a command line longer than the room kept for a reason.
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var win = OperatingSystem.IsWindows();
+        var exe = Path.Combine(dir, win ? "herdr.cmd" : "herdr");
+        File.WriteAllText(exe, win ? "@echo pane not found 1>&2\r\n@exit /b 1\r\n" : "#!/bin/sh\necho 'pane not found' >&2\nexit 1\n");
+        if (!win) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var shown = Shown(Assert.Throws<InvalidOperationException>(() => new Herdr(exe, 5000).Run(new("s", "p"), "git " + new string('x', 600))).Message);
+        Assert.Contains("herdr pane run: exit 1 pane not found", shown);
+        // A call that answers an error is named the same way, ahead of a long folder.
+        var folder = Path.Combine(root, new string('f', 600));
+        shown = Shown(Assert.Throws<InvalidOperationException>(() => Fake(Temp(), new() { ["tab create"] = ["{\"error\":\"no such workspace\"}"] })
+            .NewTab(new("s", "", "", "w1"), "consumer", folder)).Message);
+        Assert.Contains("herdr tab create:", shown);
+        Assert.Contains("no such workspace", shown);
+    }
+
     [Fact]
     public void Waits_for_the_pane_shell_while_a_profile_program_holds_the_foreground()
     {

@@ -410,6 +410,56 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         Assert.Contains($"{name} may still be running", thrown);
     }
 
+    /// <summary>A pane process-info answer for a shell argv0 standing in folder.</summary>
+    static string ShellIn(string argv0, string folder) =>
+        $"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"{argv0}\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(folder)}}}]}}}}}}";
+
+    [Fact]
+    public void Up_names_the_session_it_could_not_stop_within_the_reason_cap_when_a_long_argument_was_refused()
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        var name = AgentPanes.SessionName(work);
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[]}", $"{{\"sessions\":[{{\"name\":\"{name}\",\"running\":true}}]}}"],
+            ["workspace create"] = ["{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\"}}}"],
+            ["tab rename"] = ["{\"result\":{\"tab\":{}}}"],
+            ["pane process-info"] = [ShellIn("powershell", work)],
+            ["session stop"] = ["{\"error\":\"timed out\"}"],
+        });
+        var shown = HerdrTests.Shown(Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Up(["agent", new string('x', 600) + "\""], work)).Message);
+        Assert.Contains($"{name} may still be running", shown);
+        Assert.Contains($"{herdr.Exe} --session {name} session stop {name}", shown);
+        Assert.Contains("would not pass AgentProgram element 1 unchanged", shown);
+    }
+
+    [Fact]
+    public void A_consumer_tab_left_open_is_named_within_the_reason_cap_when_a_long_argument_was_refused()
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":true}]}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t1\",\"label\":\"producer\",\"workspace_id\":\"w1\"}]}}"],
+            ["tab create"] = ["{\"result\":{\"root_pane\":{\"tab_id\":\"w1:t2\",\"pane_id\":\"w1:p2\"}}}"],
+            ["pane process-info"] = [ShellIn("powershell", work)],
+            ["tab close"] = ["{\"error\":\"timed out\"}"],
+        });
+        var shown = HerdrTests.Shown(Assert.Throws<InvalidOperationException>(() => new AgentPanes(herdr).Consumer(["agent", new string('x', 600) + "\""], "s", work, "consumer")).Message);
+        Assert.Contains("tab labeled consumer may still be open", shown);
+        Assert.Contains($"{herdr.Exe} --session s tab close", shown);
+        Assert.Contains("would not pass AgentProgram element 1 unchanged", shown);
+    }
+
+    [Fact]
+    public void Names_why_a_long_argument_or_folder_is_refused_within_the_reason_cap()
+    {
+        var x = new string('x', 600);
+        Assert.Contains("a double quote", HerdrTests.Shown(Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("powershell", ["agent", x + "\""])).Message));
+        Assert.Contains("batch file", HerdrTests.Shown(Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("powershell", ["agent.cmd", x + "%"])).Message));
+        Assert.Contains("in cmd, a double quote", HerdrTests.Shown(Assert.Throws<InvalidOperationException>(() => AgentPanes.Line("cmd", ["agent"], @"C:\" + x + "\"")).Message));
+    }
+
     [Fact]
     public void A_consumer_tab_keeps_a_folder_and_label_outside_ascii()
     {

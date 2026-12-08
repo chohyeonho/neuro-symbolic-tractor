@@ -338,13 +338,14 @@ public sealed class Herdr(string exe, int timeoutMs)
     }
 
     /// <summary>Closes a session after failure; returns null when it closed, else failure naming the session left running and how to stop it.</summary>
-    /// <remarks>A session left running would be found by the next nst up, which then attaches to it instead of starting a producer.</remarks>
+    /// <remarks>A session left running would be found by the next nst up, which then attaches to it instead of starting a producer.
+    /// The session and the stop command come before the failure, which may quote a long argument, so a cap on an error's length never cuts them.</remarks>
     public Exception? Abandon(Session session, Exception failure)
     {
         try { Close(session); return null; }
         catch (InvalidOperationException e)
         {
-            return new InvalidOperationException($"{failure.Message}; the herdr session {session.Name} may still be running ({e.Message}): stop it with {exe} --session {session.Name} session stop {session.Name} before trying again", failure);
+            return new InvalidOperationException($"the herdr session {session.Name} may still be running: stop it with {exe} --session {session.Name} session stop {session.Name} before trying again; it failed with: {failure.Message}; and did not close: {e.Message}", failure);
         }
     }
 
@@ -402,10 +403,13 @@ public sealed class Herdr(string exe, int timeoutMs)
         JsonNode? json;
         try { json = JsonNode.Parse(o); }
         catch (JsonException) { json = null; }
-        return json is not JsonObject answer || answer["error"] is not null
-            ? throw new InvalidOperationException($"herdr {string.Join(' ', args)}: {Joined(o, e)}".Trim())
-            : json;
+        return json is not JsonObject answer || answer["error"] is not null ? throw Failed(args, Joined(o, e)) : json;
     }
+
+    /// <summary>A failed herdr call: its two command words and what herdr said, then every argument, so a long argument such as a
+    /// folder or a command line never pushes herdr's reason past a cap on an error's length.</summary>
+    static InvalidOperationException Failed(string[] args, string said) =>
+        new($"herdr {string.Join(' ', args.Take(2))}: {(said.Length > 0 ? said : "no answer")}; called as herdr {string.Join(' ', args)}");
 
     /// <summary>The non-empty outputs of a call, apart.</summary>
     static string Joined(params string[] outputs) => string.Join("; ", outputs.Select(t => t.Trim()).Where(t => t.Length > 0));
@@ -418,7 +422,7 @@ public sealed class Herdr(string exe, int timeoutMs)
     {
         // Herdr writes UTF-8 whatever the console's code page, so a folder or label outside ASCII reads back as it was.
         var (code, o, e) = Proc.Run(exe, ["--session", session, .. args], null, ms, Utf8);
-        return code == 0 ? (o, e) : throw new InvalidOperationException($"herdr {string.Join(' ', args)}: exit {code} {Joined(e, o)}".Trim());
+        return code == 0 ? (o, e) : throw Failed(args, $"exit {code} {Joined(e, o)}".Trim());
     }
 
     /// <summary>Starts the session's server, naming a missing or unrunnable herdr as the reason.</summary>
