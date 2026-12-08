@@ -49,6 +49,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
             {
                 readonly int maxLines, maxChars, reasonLines, reasonChars;
                 int lines, chars;
+                bool lastCr;
                 public NstBudget(int maxLines, int maxChars, int reasonLines, int reasonChars)
                 {
                     this.maxLines = maxLines; this.maxChars = maxChars; this.reasonLines = reasonLines; this.reasonChars = reasonChars;
@@ -59,13 +60,16 @@ public sealed class ActionGenerator : IIncrementalGenerator
                 public bool TakeReason(char c) => TakeWithin(c, maxLines, maxChars);
                 /// <summary>Characters kept for a failure's reason that are still free, or -1 when no line is left for it.</summary>
                 public int ReasonRoom() { lock (this) return lines >= maxLines ? -1 : global::System.Math.Min(reasonChars, maxChars - chars); }
+                /// <summary>A CR, LF or CRLF ends a line, as readers such as TextReader.ReadLine take it; the LF of a CRLF ends the line its CR already counted.</summary>
                 bool TakeWithin(char c, int lineCap, int charCap)
                 {
                     lock (this)
                     {
-                        if (lines >= lineCap || chars >= charCap) return false;
+                        var pair = c == '\n' && lastCr;
+                        if ((!pair && lines >= lineCap) || chars >= charCap) return false;
                         chars++;
-                        if (c == '\n') lines++;
+                        if (c == '\r' || (c == '\n' && !pair)) lines++;
+                        lastCr = c == '\r';
                         return true;
                     }
                 }
