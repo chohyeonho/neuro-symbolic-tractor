@@ -170,6 +170,7 @@ public class VerifierContractTests
         var v = rig.Verify(current: new Strategy(weights));
         Assert.False(v.Approved);
         Assert.Contains("input", Failed(v));
+        Assert.Equal(0, rig.Retrieval.Calls);
         Assert.Empty(rig.Transport.Sent);
     }
 
