@@ -125,7 +125,7 @@ public sealed class AgentPanes(Herdr herdr)
 
     /// <summary>Closes the tab of a consumer call that failed with failure, found by its id or else by its label, and returns failure, naming how to close the tab when it did not close.</summary>
     /// <remarks>The tab and the close command come before the failure, which may quote a long argument, so a cap on an error's length never cuts them.</remarks>
-    Exception Closed(Herdr.Session session, string label, string? tab, Exception failure)
+    internal Exception Closed(Herdr.Session session, string label, string? tab, Exception failure)
     {
         try
         {
@@ -299,8 +299,24 @@ public sealed class AgentPanes(Herdr herdr)
     static IReadOnlyList<string>? AgentProgram(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, TextWriter output)
     {
         if (machine.TryGetValue("AgentProgram", out var program) && program.Count > 0) return program;
-        output.WriteLine($"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).");
+        output.WriteLine(NoAgentProgram);
         return null;
+    }
+
+    static string NoAgentProgram => $"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).";
+
+    /// <summary>The program a consumer tab runs: AgentProgram behind the guard, after writing the hooks file at hooks that it reads.</summary>
+    /// <remarks>Without AgentProgram or GuardArguments, or with a hooks file that cannot be written, it refuses with an InvalidOperationException.</remarks>
+    public static IReadOnlyList<string> GuardedProgram(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks)
+    {
+        if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0) throw new InvalidOperationException(NoAgentProgram);
+        var program = Guard.Consumer(agent, machine, hooks);
+        try { Guard.Write(hooks, Guard.Hooks(CommitHook.NstCommand())); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"nst opens no consumer tab without its guard, and the guard's hooks file {hooks} cannot be written: {e.Message}", e);
+        }
+        return program;
     }
 
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
@@ -328,10 +344,8 @@ public sealed class AgentPanes(Herdr herdr)
     public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab)
     {
         var machine = Settings.Machine();
-        if (AgentProgram(machine, output) is not { } agent) return 1;
-        var hooks = Settings.Full(Settings.Value("GuardHooks"));
-        var program = Guard.Consumer(agent, machine, hooks);
-        Guard.Write(hooks, Guard.Hooks(CommitHook.NstCommand()));
+        if (AgentProgram(machine, output) is null) return 1;
+        var program = GuardedProgram(machine, Settings.Full(Settings.Value("GuardHooks")));
         var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });
