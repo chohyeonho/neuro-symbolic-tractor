@@ -79,7 +79,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
     [Fact]
     public void Leaves_a_switch_unquoted_so_a_powershell_script_binds_it()
     {
-        Assert.Equal("& 'agent.ps1' -Probe -Verbose '-x:1'", AgentPanes.Line("powershell", ["agent.ps1", "-Probe", "-Verbose", "-x:1"]));
+        Assert.Equal("& 'agent.ps1' -Probe -Verbose -x:'1'",AgentPanes.Line("powershell", ["agent.ps1", "-Probe", "-Verbose", "-x:1"]));
         Assert.SkipUnless(OperatingSystem.IsWindows(), "this host has no Windows PowerShell");
         var dir = Directory.CreateDirectory(Temp()).FullName;
         var (agent, said) = (Path.Combine(dir, "agent.ps1"), Path.Combine(dir, "said.txt"));
@@ -90,6 +90,33 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable, ICl
         var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
         Assert.True(code == 0, o + e);
         Assert.Equal("probe=True verbose=True", File.ReadAllText(said).Trim());
+    }
+
+    [Fact]
+    public void Leaves_a_parameter_name_unquoted_before_its_quoted_value_so_a_powershell_script_binds_it()
+    {
+        // PowerShell reads an en, em or horizontal-bar dash as a dash and a letter outside ASCII as part of a name;
+        // -x.y and -1:2 are no parameter, so they stay one quoted string.
+        Assert.Equal("& 'agent.ps1' -Mode:'fast' --long:'a b' -Empty:'' –Dash:'x' -Modé:'it''s' '-x.y' '-1:2'",
+            AgentPanes.Line("powershell", ["agent.ps1", "-Mode:fast", "--long:a b", "-Empty:", "–Dash:x", "-Modé:it's", "-x.y", "-1:2"]));
+        Assert.SkipUnless(OperatingSystem.IsWindows() && OnPath("git"), "this host has no Windows PowerShell or git");
+        var dir = Directory.CreateDirectory(Temp()).FullName;
+        var (agent, said, native) = (Path.Combine(dir, "agent.ps1"), Path.Combine(dir, "said.txt"), Path.Combine(dir, "native.txt"));
+        File.WriteAllText(agent, "param([string]$Mode, [string]$Dash, [string]$Modé, [string]$Empty = 'unset', [switch]$Probe)\r\n"
+            + $"Set-Content -Encoding UTF8 -LiteralPath '{said}' -Value \"mode=[$Mode] dash=[$Dash] modé=[$Modé] empty=[$Empty] probe=$Probe rest=[$($args -join '|')]\"\r\n",
+            new System.Text.UTF8Encoding(true));
+        string[] passed = ["-Mode:fast mode", "–Dash:x", "-Modé:it's ‘q’", "-Empty:", "–Probe", "-x.y"];
+        var script = Path.Combine(dir, "probe.ps1");
+        // A program that is no PowerShell command gets every element as written; git prints them back quoted.
+        File.WriteAllText(script, AgentPanes.Line("powershell", [agent, .. passed]) + "\r\n"
+            + "[Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n"
+            + AgentPanes.Line("powershell", ["git", "rev-parse", "--sq-quote", .. passed]) + $" | Set-Content -Encoding UTF8 -LiteralPath '{native}'\r\n",
+            new System.Text.UTF8Encoding(true));
+        var run = Runner("powershell", script)!;
+        var (code, o, e) = Proc.Run(run[0], run[1..], dir, 60000);
+        Assert.True(code == 0, o + e);
+        Assert.Equal("mode=[fast mode] dash=[x] modé=[it's ‘q’] empty=[] probe=True rest=[-x.y]", File.ReadAllText(said).Trim());
+        Assert.Equal(" '-Mode:fast mode' '–Dash:x' '-Modé:it'\\''s ‘q’' '-Empty:' '–Probe' '-x.y'", File.ReadAllText(native).TrimEnd('\r', '\n'));
     }
 
     [Fact]

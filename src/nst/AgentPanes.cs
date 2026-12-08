@@ -150,7 +150,7 @@ public sealed class AgentPanes(Herdr herdr)
         var line = shell switch
         {
             "powershell" or "pwsh" => (folder is null ? "" : $"Set-Location -LiteralPath '{PowerShellQuoted(folder)}' -ErrorAction Stop; ")
-                + "& " + string.Join(' ', program.Select((a, i) => i > 0 && Switch.IsMatch(a) ? a : "'" + PowerShellQuoted(a) + "'")),
+                + "& " + string.Join(' ', program.Select((a, i) => i > 0 ? PowerShellArgument(a) : "'" + PowerShellQuoted(a) + "'")),
             "cmd" => (folder is null ? "" : $"cd /d \"{folder}\" && ") + string.Join(' ', program.Select(a => "\"" + a + "\"")),
             "fish" => (folder is null ? "" : $"cd {Fish(folder)} && ") + string.Join(' ', program.Select(Fish)),
             // Git Bash and MSYS2 rewrite path-like arguments such as --prefix=/opt for Windows programs unless told not to.
@@ -194,8 +194,20 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The single quotes PowerShell reads: the ASCII one and U+2018 to U+201B.</summary>
     static readonly char[] PowerShellQuotes = ['\'', '‘', '’', '‚', '‛'];
 
-    /// <summary>A switch such as -Verbose or --help: PowerShell binds it to a script's parameter only when it stands unquoted.</summary>
-    static readonly System.Text.RegularExpressions.Regex Switch = new(@"^--?[A-Za-z][A-Za-z0-9_-]*$");
+    /// <summary>A parameter such as -Verbose, --help or -Mode:fast: PowerShell binds it to a script's parameter only when its
+    /// name stands unquoted. PowerShell reads an en, em or horizontal-bar dash as a dash and any letter as part of a name.</summary>
+    static readonly System.Text.RegularExpressions.Regex Parameter =
+        new(@"^(?<name>[-–—―]{1,2}\p{L}[\p{L}\p{Nd}_-]*)(?::(?<value>.*))?$", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    /// <summary>One argument of a PowerShell line: a parameter's name unquoted, with its value after the colon quoted, and anything else quoted whole.</summary>
+    /// <remarks>A program that is no PowerShell command gets -Mode:'fast mode' as the one argument -Mode:fast mode, as it gets '-Mode:fast mode'.</remarks>
+    static string PowerShellArgument(string a)
+    {
+        var m = Parameter.Match(a);
+        if (!m.Success) return "'" + PowerShellQuoted(a) + "'";
+        var name = m.Groups["name"].Value;
+        return m.Groups["value"].Success ? $"{name}:'{PowerShellQuoted(m.Groups["value"].Value)}'" : name;
+    }
 
     /// <summary>A program name a POSIX shell reads as itself unquoted: no character it expands, splits on or reads as an option.</summary>
     static readonly System.Text.RegularExpressions.Regex PlainName = new(@"^[A-Za-z0-9_./+][A-Za-z0-9_./+-]*$");
