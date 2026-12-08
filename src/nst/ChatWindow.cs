@@ -13,12 +13,12 @@ public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, in
         new(Settings.Positive("ChatMessageMax"), Settings.Positive("ChatDeliveryMs"), Settings.Positive("ChatAnswerMs"), Settings.Positive("ChatSendTries"));
 }
 
-/// <summary>Where a journaled message got to; Printed, Unanswered and Unsent end it.</summary>
-public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent }
+/// <summary>Where a journaled message got to; Printed, Unanswered, Unsent and Unknown end it.</summary>
+public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unknown }
 
 /// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, why it
 /// ended badly, and the producer's session whose transcript that position is in.</summary>
-/// <remarks>A Mark below zero means no send was tried yet. A Session of null is a mark taken before the journal kept sessions.</remarks>
+/// <remarks>A Mark is journaled before each agent prompt call, so one below zero means no send was tried yet; a null Session is a mark from before the journal kept sessions.</remarks>
 public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null);
 
 /// <summary>One entry of the producer's transcript: who wrote it, its text, whether it ends the producer's turn, and the
@@ -306,12 +306,24 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     bool Process(ChatRecord m)
     {
         // A mark indexes one session's transcript, so a message resumed from another session is not looked for at it.
-        if (m.Mark >= 0 && m.Session is not null && producer.Running() && Moved(m))
+        if (m.State == ChatState.Delivered && m.Mark >= 0 && m.Session is not null && producer.Running() && Moved(m)) { SessionChanged(m); return true; }
+        if (m.State is ChatState.Typed or ChatState.Sent && m.Mark >= 0)
         {
-            if (m.State == ChatState.Delivered) { SessionChanged(m); return true; }
-            m = Put(m with { Mark = producer.End(), Session = producer.Session });
+            // A send tried before the window stopped may have reached the producer, so it is looked for and never tried again.
+            if (!WaitRunning(m, "the producer is not running; the message is looked for in its transcript once it runs, and is not sent again")) return false;
+            if (Moved(m))
+            {
+                Unknown(m, "its send was tried before the chat window stopped and the producer's session changed since, so whether the producer took it is unknown; it is not sent again");
+                return true;
+            }
+            if (!Wait(() => Seen(m), limits.DeliveryMs))
+            {
+                late.Add(Unknown(m, "its send was tried before the chat window stopped and the producer's transcript does not show it, so whether the producer took it is unknown; it is not sent again, and its answer prints here if it comes"));
+                return true;
+            }
+            m = Put(m with { State = ChatState.Delivered });
         }
-        var deliver = m.State is ChatState.Typed or ChatState.Sent;
+        var deliver = m.State == ChatState.Typed;
         while (true)
         {
             if (deliver)
@@ -401,13 +413,13 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
     }
 
     /// <summary>Waits for the producer to run, saying once that m waits; false when input ended and the wait ran past the answer limit.</summary>
-    bool WaitRunning(ChatRecord m)
+    bool WaitRunning(ChatRecord m, string waits = "the producer is not running; the message waits and is sent once it runs")
     {
         var since = Now;
         var said = false;
         while (!producer.Running())
         {
-            if (!said) { Say(m.Id, "the producer is not running; the message waits and is sent once it runs"); said = true; }
+            if (!said) { Say(m.Id, waits); said = true; }
             Pump();
             if (endedAt is { } ended && Now - Math.Max(ended, since) >= limits.AnswerMs) return false;
             Late();
@@ -451,6 +463,14 @@ public sealed class ChatWindow(IChatPane pane, IProducerLink producer, ChatJourn
         const string reason = "the producer's session changed after the message reached it; it is not sent again";
         Say(m.Id, reason);
         return Put(m with { State = ChatState.Unanswered, Reason = reason });
+    }
+
+    /// <summary>Ends m, whose send was tried and which the transcript does not show, as Unknown, with one line saying so.</summary>
+    ChatRecord Unknown(ChatRecord m, string why)
+    {
+        var reason = "unknown: " + why;
+        Say(m.Id, reason);
+        return Put(m with { State = ChatState.Unknown, Reason = reason });
     }
 
     /// <summary>Whether the transcript holds m after its mark, and its whole answer once the producer's turn ended.</summary>
