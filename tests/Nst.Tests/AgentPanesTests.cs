@@ -171,7 +171,13 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
     }
 
     [Fact]
-    public void Up_starts_the_producer_on_its_sessions_settings_which_register_the_recall_hook_once_however_often_it_runs()
+    public void Up_starts_the_producer_on_its_sessions_settings_which_register_the_recall_hook_once_however_often_it_runs() => UpRegistersTheRecallHookOnce(guardArguments: true);
+
+    [Fact]
+    public void Up_without_GuardArguments_in_the_machine_file_still_starts_the_producer_with_settings_holding_one_recall_hook() => UpRegistersTheRecallHookOnce(guardArguments: false);
+
+    /// <summary>Real nst up with a stand-in producer, its machine file with GuardArguments ["--settings","{hooks}"] or, as on his machine, none.</summary>
+    void UpRegistersTheRecallHookOnce(bool guardArguments)
     {
         var pinned = installed.Herdr;
         var (home, work) = (Directory.CreateDirectory(Temp()).FullName, Directory.CreateDirectory(Temp()).FullName);
@@ -182,12 +188,13 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         // A stand-in for the producer agent: it writes the arguments nst added to AgentProgram, one per line, whole, and exits.
         var (script, got) = (Path.Combine(root, "producer.ps1"), Path.Combine(root, "got.txt"));
         File.WriteAllText(script, "param($got)\nSet-Content -LiteralPath \"$got.part\" -Value ($args -join \"`n\") -Encoding ascii\nMove-Item -LiteralPath \"$got.part\" -Destination $got -Force\n");
-        File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject
+        var machineJson = new System.Text.Json.Nodes.JsonObject
         {
             ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, got),
             ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work),
-            ["GuardArguments"] = new System.Text.Json.Nodes.JsonArray("--settings", "{hooks}"),
-        }.ToJsonString());
+        };
+        if (guardArguments) machineJson["GuardArguments"] = new System.Text.Json.Nodes.JsonArray("--settings", "{hooks}");
+        File.WriteAllText(machine, machineJson.ToJsonString());
         // His own settings, outside the session, which nst up never writes.
         var own = Path.Combine(home, ".claude", "settings.json");
         Directory.CreateDirectory(Path.GetDirectoryName(own)!);

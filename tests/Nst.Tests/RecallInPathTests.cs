@@ -139,10 +139,15 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         RecallHook.Register(fresh, ["C:/tools/nst.exe"]);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"C:/tools/nst.exe","args":["recall-hook"]}]}]}}"""),
             Settings.Json(File.ReadAllText(fresh))));
-        // The producer starts with the machine file's GuardArguments naming that file; without them it starts as before, with no hook.
+        // The producer starts with the machine file's GuardArguments naming that file, which keep their own form.
         var machine = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--settings", "{hooks}"] };
         Assert.Equal(["claude", "--x", "--settings", settings], AgentPanes.ProducerProgram(["claude", "--x"], machine, settings)!);
-        Assert.Null(AgentPanes.ProducerProgram(["claude"], new Dictionary<string, IReadOnlyList<string>>(), settings));
+        var own = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--config={hooks}"] };
+        Assert.Equal(["claude", "--config=" + settings], AgentPanes.ProducerProgram(["claude"], own, settings)!);
+        // A machine file without GuardArguments, as on his machine, still hands the producer that file, as ["--settings","{hooks}"] would.
+        Assert.Equal(["claude", "--settings", settings], AgentPanes.ProducerProgram(["claude"], new Dictionary<string, IReadOnlyList<string>>(), settings)!);
+        // GuardArguments naming no {hooks} give the producer no settings file of nst's.
+        Assert.Null(AgentPanes.ProducerProgram(["claude"], new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--plain"] }, settings));
     }
 
     [Fact]
