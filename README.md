@@ -46,6 +46,15 @@ file holds it as a list of one path, as every key there is a list:
 the folder where the agent program writes one record per running agent, and the folder whose subfolders hold each
 session's transcript. Without them it prints which key it lacks and exits.
 
+`nst install` and `nst up` first write into the machine file each key nst knows for the agent program it drives, Claude Code,
+that the file lacks: `AgentSessionFolder`, `AgentTranscriptFolder` and `GuardArguments`. A key the file has is kept as it is.
+For each key only the owner knows (`AgentProgram`, `ProtectedRepos`, `AiCredit`) that it lacks, they print the line to add
+and stop. With another `AgentProgram`, the three known keys are lines to add too.
+
+Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
+the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
+the session (in its JSON reply, as `restart`).
+
 No consumer agent starts with it. The producer opens one where that work is, when it needs one:
 
 ```sh
