@@ -4,6 +4,9 @@ using System.Runtime.Versioning;
 
 namespace Nst;
 
+/// <summary>One process in a snapshot of every process: its id, its parent's id and its exe name.</summary>
+public sealed record ProcessEntry(long Id, long Parent, string Exe);
+
 /// <summary>The programs a Windows process started that still run, found in a snapshot of every process.</summary>
 [SupportedOSPlatform("windows")]
 public static class ShellChildren
@@ -30,6 +33,53 @@ public static class ShellChildren
         }
         finally { CloseHandle(snapshot); }
         return found;
+    }
+
+    /// <summary>Every process on this machine, as one snapshot of ids, parent ids and exe names.</summary>
+    public static IReadOnlyList<ProcessEntry> Snapshot()
+    {
+        var found = new List<ProcessEntry>();
+        var snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
+        if (snapshot == InvalidHandle) throw new InvalidOperationException($"cannot list this machine's processes (error {Marshal.GetLastPInvokeError()})");
+        try
+        {
+            var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
+            for (var more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry))
+                found.Add(new(entry.ProcessId, entry.ParentId, entry.ExeFile));
+        }
+        finally { CloseHandle(snapshot); }
+        return found;
+    }
+
+    /// <summary>The ids of the processes in snapshot below pid, other than console hosts: its children first, then theirs.</summary>
+    /// <remarks>A child that started before its parent holds a reused parent id, and a loop of parent ids is walked once.</remarks>
+    public static IReadOnlyList<long> Below(IReadOnlyList<ProcessEntry> snapshot, long pid, Func<long, (bool Runs, DateTime? Started)> born)
+    {
+        var (runs, started) = born(pid);
+        if (!runs) return [];
+        var children = snapshot.ToLookup(e => e.Parent);
+        var visited = new HashSet<long> { pid };
+        var found = new List<long>();
+        var parents = new Queue<(long Id, DateTime? Started)>([(pid, started)]);
+        while (parents.TryDequeue(out var parent))
+            foreach (var child in children[parent.Id])
+            {
+                if (ConsoleHosts.Contains(child.Exe, StringComparer.OrdinalIgnoreCase) || !visited.Add(child.Id)) continue;
+                var (alive, at) = born(child.Id);
+                // A start time this user may not read counts, unguarded.
+                if (!alive || parent.Started is { } p && at is { } c && c < p) continue;
+                found.Add(child.Id);
+                parents.Enqueue((child.Id, at));
+            }
+        return found;
+    }
+
+    /// <summary>Whether process id runs, and when it started, or null when this user may not read that.</summary>
+    public static (bool Runs, DateTime? Started) Born(long id)
+    {
+        try { using var process = Process.GetProcessById((int)id); return (true, process.StartTime); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return (false, null); }
+        catch (System.ComponentModel.Win32Exception) { return (true, null); }
     }
 
     /// <summary>Whether process id still runs and started no earlier than born.</summary>

@@ -14,6 +14,9 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The producer's tab label, and the label a consumer tab takes when the producer names none.</summary>
     public const string ProducerTab = "producer", ConsumerTab = "consumer";
 
+    /// <summary>The chat tab's label: nst up opens it beside the session's first tab, running nst chat.</summary>
+    public const string ChatTab = "chat";
+
     /// <summary>The longest tab label nst consumer takes.</summary>
     public const int LabelMax = 64;
 
@@ -46,6 +49,8 @@ public sealed class AgentPanes(Herdr herdr)
         // nst up takes the tab under this label for the producer's, even after the producer's own tab closed.
         if (label == ProducerTab)
             throw new InvalidOperationException($"no consumer tab opened: {ProducerTab} is the producer tab's label; give another name");
+        if (label == ChatTab)
+            throw new InvalidOperationException($"no consumer tab opened: {ChatTab} is the chat tab's label; give another name");
         var (session, tab, pane) = Held(name, () =>
         {
             if (!herdr.Running(name)) throw new InvalidOperationException($"no consumer tab opened: the agents' session {name} is not running; run nst up first");
@@ -94,6 +99,28 @@ public sealed class AgentPanes(Herdr herdr)
         }
         Start(session, ProducerTab, session.Tab, session.Pane, program, cwd);
         return new(session, session.Pane);
+    }
+
+    /// <summary>Opens the chat tab in the running session name, beside its first tab, in cwd, and starts program there, unless a tab
+    /// already has its label; returns whether it opened one.</summary>
+    /// <remarks>A failure closes the tab, so the next nst up opens it again.</remarks>
+    public bool Chat(IReadOnlyList<string> program, string name, string cwd) => Held(name, () =>
+    {
+        var tabs = herdr.Tabs(name);
+        if (tabs.Count == 0 || tabs.Any(t => t.Label == ChatTab)) return false;
+        var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
+        string tab, pane;
+        try { (tab, pane) = herdr.NewTab(session, ChatTab, cwd); }
+        catch (Exception e) { throw Closed(session, ChatTab, null, e); }
+        Start(session, ChatTab, tab, pane, program, cwd);
+        return true;
+    });
+
+    /// <summary>The program that runs this nst with args: run as dotnet nst.dll, dotnet with that dll; otherwise this nst executable.</summary>
+    public static IReadOnlyList<string> NstProgram(params string[] args)
+    {
+        var exe = Environment.ProcessPath!;
+        return Path.GetFileNameWithoutExtension(exe) == "dotnet" ? [exe, typeof(AgentPanes).Assembly.Location, .. args] : [exe, .. args];
     }
 
     /// <summary>Closes the tab of a consumer call that failed with failure, found by its id or else by its label, and returns failure, naming how to close the tab when it did not close.</summary>
@@ -276,13 +303,16 @@ public sealed class AgentPanes(Herdr herdr)
         return null;
     }
 
-    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
+    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
     public static int Launch(TextWriter output)
     {
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is not { } program) return 1;
         var herdr = Herdr.Pinned();
-        var (name, opened) = new AgentPanes(herdr).Reuse(program, WorkFolder(machine, Environment.CurrentDirectory));
+        var folder = WorkFolder(machine, Environment.CurrentDirectory);
+        var panes = new AgentPanes(herdr);
+        var (name, opened) = panes.Reuse(program, folder);
+        panes.Chat(NstProgram("chat"), name, folder);
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal) return herdr.Attach(name);
         Reply.Write(output, new JsonObject

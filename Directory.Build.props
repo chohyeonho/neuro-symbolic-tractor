@@ -40,6 +40,14 @@
     <NstSetting Include="HerdrReleases" Value="https://github.com/herdrdev/herdr/releases/download" />
     <NstSetting Include="HerdrHome" Value="~/.nst/herdr" />
     <NstSetting Include="HerdrTimeoutMs" Value="15000" />
+    <!-- The chat window, nst chat. The longest message, in UTF-16 code units, keeps the herdr call that carries it under the
+         32767 characters of a Windows command line even when quoting doubles it. A failed send is looked for in the transcript
+         for ChatDeliveryMs before it is sent again, and after ChatSendTries failed sends the message is Unsent; an answer is waited
+         for ChatAnswerMs. -->
+    <NstSetting Include="ChatMessageMax" Value="14000" />
+    <NstSetting Include="ChatDeliveryMs" Value="12000" />
+    <NstSetting Include="ChatAnswerMs" Value="600000" />
+    <NstSetting Include="ChatSendTries" Value="5" />
     <NstSetting Include="herdr-windows-x86_64.zip" Value="d2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf" />
     <NstSetting Include="herdr-linux-x86_64" Value="14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d" />
     <NstSetting Include="herdr-linux-aarch64" Value="17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c" />
