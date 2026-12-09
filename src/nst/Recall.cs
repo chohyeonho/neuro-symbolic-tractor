@@ -66,8 +66,9 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         return 0;
     }
 
-    /// <summary>The embedder a session's recalls share, loaded at its first recall.</summary>
-    static readonly Lazy<Embedder> Shared = new(() => new Embedder());
+    /// <summary>The embedder a session's recalls share, loaded at its first recall; a load that fails is tried again at the next
+    /// recall, so a session started before nst model-install recalls once the model is there.</summary>
+    static readonly Lazy<Embedder> Shared = new(() => new Embedder(), LazyThreadSafetyMode.PublicationOnly);
 
     /// <summary>What nst hands the engine with his line: each episode his line, my last act and my feeling recall, with what I
     /// wrote, his line, the principle line it broke, the cause and what I should have done; empty when the hippocampus recalls none.</summary>
