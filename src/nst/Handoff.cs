@@ -278,8 +278,8 @@ public interface IConsumerLink : IProducerLink;
 /// <summary>The agents' session as the handoff sees it; any call throws SessionGone once the session is gone.</summary>
 public interface IConsumerTabs
 {
-    /// <summary>Opens a tab labeled label in folder whose consumer agent runs behind the guard, on SonnetProgram when research says
-    /// it only researches, else on AgentProgram.</summary>
+    /// <summary>Opens a tab labeled label in folder whose consumer agent runs with nst's actions as its only tools, on SonnetProgram
+    /// when research says it only researches, else on AgentProgram.</summary>
     /// <remarks>An InvalidOperationException means no tab opened, and none is left open.</remarks>
     IConsumerLink Open(string folder, string label, bool research);
 
@@ -315,15 +315,14 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task, written as " + OrderShape.Form + "; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id as JSON", 3)]
-    public static int Order(TextWriter output, string folder, string task, string research = "")
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id as JSON", 3)]
+    public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         try
         {
-            if (OrderShape.Refusal(task) is { } shape) throw new InvalidOperationException(shape);
-            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax, AgentPanes.Researches(research));
+            var order = WorkOrder.Parse(folder, OrderShape.Task(purpose, fixes, done), HandoffLimits.Configured().TaskMax, AgentPanes.Researches(research));
             var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
             id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
         }
