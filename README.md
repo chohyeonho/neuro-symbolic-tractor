@@ -100,7 +100,8 @@ allowlist names.
   part of a word.
 - The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
   named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
-  today: building and testing nst, running its actions, everyday git without force, and `rm`.
+  today: building and testing nst, running its actions, everyday git without force, `rm`, and `gh pr create`, `gh pr edit`,
+  `gh pr view` and `gh pr comment`, with no other `gh` call, so a consumer opens and updates a pull request but never merges or closes one.
 - A path a shape marks as deleted may not be a path in the machine file's `ProtectedRepos` list, a folder holding one, or
   that repository's `.git` or anything in it. Without that list every delete is refused. Nor may it be a path PowerShell
   reads its own way: a provider path (`FileSystem::`), a drive name, a device or network path (`//./`) or a
