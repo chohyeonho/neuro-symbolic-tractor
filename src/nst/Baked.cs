@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Nst;
 
@@ -11,6 +13,28 @@ public sealed record Problem(string Text, string[] Relevant);
 /// <summary>What I felt: one of the four feelings the owner has named for me, or none when I named none at the time.</summary>
 /// <remarks>A feeling is filled only from what I said then or what he named, never guessed afterwards.</remarks>
 public enum Feeling { None, Shame, Gratitude, Sadness, Anger }
+
+/// <summary>How a feeling is read from text.</summary>
+public static class Feelings
+{
+    /// <summary>The one feeling whose name is name, ignoring case, or null. A list of names or a number is not a name, though an
+    /// enum parse reads either as the names' sum.</summary>
+    public static Feeling? Named(string? name) =>
+        Enum.GetValues<Feeling>().Where(f => string.Equals(f.ToString(), name, StringComparison.OrdinalIgnoreCase)).Cast<Feeling?>().FirstOrDefault();
+}
+
+/// <summary>Reads a feeling only as one of the five names and writes it as its name.</summary>
+public sealed class FeelingConverter : JsonConverter<Feeling>
+{
+    public override Feeling Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+        return Feelings.Named(text)
+            ?? throw new JsonException($"feeling {text ?? Encoding.UTF8.GetString(reader.ValueSpan)} is not one of {string.Join(", ", Enum.GetNames<Feeling>())}");
+    }
+
+    public override void Write(Utf8JsonWriter writer, Feeling value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
+}
 
 /// <summary>His line that started an episode: the words that give it its form, such as a presumption or a why, and the line as he wrote it.</summary>
 public sealed record Situation(string[] Form, string Words);

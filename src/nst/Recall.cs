@@ -43,8 +43,7 @@ public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, 
     /// and what I should have done.</summary>
     public static int PrintWith(TextWriter output, string line, string act, string feeling, EpisodeStore store, Store strategies, ITextEmbedder embedder)
     {
-        // One name exactly: Enum.TryParse also takes a number and a comma list, which it reads as the names' sum.
-        var felt = Enum.GetValues<Feeling>().Where(f => string.Equals(f.ToString(), feeling, StringComparison.OrdinalIgnoreCase)).Cast<Feeling?>().FirstOrDefault();
+        var felt = Feelings.Named(feeling);
         if (felt is null)
         {
             output.WriteLine($"feeling {feeling} is not one of {string.Join(", ", Enum.GetNames<Feeling>())}");

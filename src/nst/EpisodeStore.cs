@@ -14,12 +14,13 @@ public sealed partial class EpisodeStore(string dir)
     public string Dir => dir;
 
     /// <summary>How an episode is written and read; a part left out, such as its time or feeling, fails the read rather than
-    /// reading as year 1 or as None.</summary>
+    /// reading as year 1 or as None. A feeling is read only as one of its five names: FeelingConverter comes first because the first
+    /// converter that can convert a type wins.</summary>
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         RespectRequiredConstructorParameters = true,
-        Converters = { new JsonStringEnumConverter() },
+        Converters = { new FeelingConverter(), new JsonStringEnumConverter() },
     };
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
