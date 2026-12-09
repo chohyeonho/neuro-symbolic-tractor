@@ -23,12 +23,13 @@ public static class MachineSetup
     ];
 
     /// <summary>The keys only the owner knows, each with the line that adds it: the agent program and the arguments the agents run
-    /// with, the repositories no consumer may delete, and the AI credit lines a commit may not carry.</summary>
+    /// with, the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
     static readonly IReadOnlyList<(string Key, string Line)> Owned =
     [
         ("AgentProgram", "\"AgentProgram\": [\"claude\", \"<each argument the agents run with>\"]"),
         ("ProtectedRepos", "\"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]"),
         ("AiCredit", "\"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]"),
+        (WorkRoots.Key, $"\"{WorkRoots.Key}\": [\"<folder>\", \"<another folder>\"]"),
     ];
 
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
