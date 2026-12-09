@@ -23,14 +23,15 @@ public sealed partial class Recall
     /// then a file whose path names more of it, as it is about it; then the shorter file; then meaning, which orders lines but
     /// calls none up. A line that several files hold word for word is one piece of knowledge and comes once, from the newest file.</summary>
     /// <remarks>Meaning alone cannot call a line up: multilingual-e5-small puts any two short Korean lines at a cosine of about 0.75
-    /// or more. So the index picks the files that name the query best, each file gives its best line, and meaning breaks ties.</remarks>
-    public static IReadOnlyList<RecalledLine> Lines(CorpusIndex index, string query, ITextEmbedder? embedder, int limit)
+    /// or more. So the index picks the files that name the query best, each file gives its best line, and meaning breaks ties.
+    /// within, when given, keeps only the files whose path it holds true for.</remarks>
+    public static IReadOnlyList<RecalledLine> Lines(CorpusIndex index, string query, ITextEmbedder? embedder, int limit, Func<string, bool>? within = null)
     {
         var words = QueryWords(query);
         if (words.Count == 0) return [];
         var phrase = query.Trim();
         var best = new List<RecalledLine>();
-        foreach (var (path, _) in index.Candidates(words, Candidates))
+        foreach (var (path, _) in index.Candidates(words, Candidates, within))
             if (BestLine(path, words, phrase) is { } line) best.Add(line);
         static IOrderedEnumerable<RecalledLine> Rank(IEnumerable<RecalledLine> lines) =>
             lines.OrderByDescending(b => b.Named).ThenBy(b => b.Mention).ThenByDescending(b => b.Phrase)

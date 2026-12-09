@@ -156,8 +156,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness with check as its turn check in place of its own.</summary>
     public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching };
 
-    /// <summary>This harness, with its turn check, handing the engine what recalled gives before each line.</summary>
-    public Harness Remembering(Func<string, string, string> recalled) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Researching = Researching };
+    /// <summary>This harness, with its turn check, handing the engine before each line what recalled gives, then what grounds gives.</summary>
+    public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null) =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Researching = Researching };
 
     /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
     public EngineStarter? Researching { get; init; }
@@ -169,6 +170,13 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>What nst hands the engine before a line that begins a turn, given that line and the session's last act, such as
     /// the episodes the line recalls; empty hands nothing. The engine gets it with the line, so no model chooses to look.</summary>
     public Func<string, string, string>? Recalled { get; init; }
+
+    /// <summary>What nst hands the engine under the recalled text, given the line that begins a turn: the ground the line is weighed
+    /// by, such as the theory it touches; empty hands nothing. When it gives text, Weighing follows it.</summary>
+    public Func<string, string>? Grounds { get; init; }
+
+    /// <summary>The line that goes under the ground handed with a line, saying how the line is weighed against it.</summary>
+    public const string Weighing = "A judgment that stands on the ground above changes only when the line below names an option or brings a checked new fact; weigh the line by that ground before you act on it.\n";
 
     /// <summary>The last answer this harness's session gave, the act a recall reads beside the next line.</summary>
     string lastAct = "";
@@ -189,7 +197,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null, DateTime? at = null, Func<IReadOnlyList<OwnerLine>>? arrived = null)
     {
         var line = at is { } written ? Stamped(text, written) : text;
-        var handed = Recalled?.Invoke(text, lastAct) is { Length: > 0 } recalled ? $"{recalled}\nThe line:\n{line}" : line;
+        var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing : "";
+        var before = (Recalled?.Invoke(text, lastAct) ?? "") + ground;
+        var handed = before.Length > 0 ? $"{before}\nThe line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
         var refused = 0;
