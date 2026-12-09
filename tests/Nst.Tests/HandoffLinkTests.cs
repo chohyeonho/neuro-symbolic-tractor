@@ -93,26 +93,27 @@ public sealed class HandoffLinkTests : IDisposable
 
     const string ConsumerAgent = "{\"result\":{\"agents\":[{\"pane_id\":\"w1:p2\",\"tab_id\":\"w1:t2\"}]}}";
 
-    /// <summary>A machine file's keys for a guarded consumer, and agent files whose process 7 runs the agent session s-1.</summary>
-    (Dictionary<string, IReadOnlyList<string>> Machine, AgentFiles Files, string Transcripts) Agent(bool guarded = true)
+    /// <summary>The program a consumer tab runs: nst agent, as AgentPanes.AgentLaunch gives it.</summary>
+    static readonly IReadOnlyList<string> NstAgent = ["nst", "agent"];
+
+    /// <summary>A machine file's keys for a consumer, and agent files whose process 7 runs the agent session s-1.</summary>
+    (Dictionary<string, IReadOnlyList<string>> Machine, AgentFiles Files, string Transcripts) Agent()
     {
         var (sessions, transcripts) = (Fresh("sessions"), Fresh("transcripts"));
         File.WriteAllText(Path.Combine(sessions, "7.json"), """{"pid":7,"sessionId":"s-1"}""");
         var machine = new Dictionary<string, IReadOnlyList<string>> { ["AgentProgram"] = ["agent"], ["AgentSessionFolder"] = [sessions], ["AgentTranscriptFolder"] = [transcripts] };
-        if (guarded) machine["GuardArguments"] = ["--settings", "{hooks}"];
         return (machine, AgentFiles.Of(machine), transcripts);
     }
 
     static string[] Calls(string dir) => File.Exists(Path.Combine(dir, "calls.txt")) ? File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()).ToArray() : [];
 
     [Fact]
-    public void A_consumer_tab_opens_behind_the_guard_and_its_link_sends_and_reads_the_agents_transcript()
+    public void A_consumer_tab_opens_running_nst_agent_and_its_link_sends_and_reads_the_agents_transcript()
     {
-        var (dir, work, hooks) = (Fresh("herdr"), Fresh("work"), Path.Combine(root, "hooks.json"));
+        var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, transcripts) = Agent();
-        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", machine, hooks, files, 5000);
+        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", NstAgent, files, 5000);
         var link = tabs.Open(work, "consumer-1");
-        Assert.Contains("guard-hook", File.ReadAllText(hooks));
         Assert.Contains("pane run", Calls(dir));
         Assert.DoesNotContain("tab close", Calls(dir));
         Assert.Same(link, tabs.Find("consumer-1"));
@@ -124,21 +125,11 @@ public sealed class HandoffLinkTests : IDisposable
     }
 
     [Fact]
-    public void A_consumer_tab_without_the_guard_is_refused_before_any_herdr_call()
-    {
-        var dir = Fresh("herdr");
-        var (machine, files, _) = Agent(guarded: false);
-        var tabs = new HerdrConsumerTabs(Session(dir, root, ConsumerAgent), "s", machine, Path.Combine(root, "hooks.json"), files, 5000);
-        Assert.Contains("GuardArguments", Assert.Throws<InvalidOperationException>(() => tabs.Open(root, "consumer-1")).Message);
-        Assert.Empty(Calls(dir));
-    }
-
-    [Fact]
     public void A_consumer_tab_whose_agent_never_starts_is_closed()
     {
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, _) = Agent();
-        var tabs = new HerdrConsumerTabs(Session(dir, work, "{\"result\":{\"agents\":[]}}"), "s", machine, Path.Combine(root, "hooks.json"), files, 300);
+        var tabs = new HerdrConsumerTabs(Session(dir, work, "{\"result\":{\"agents\":[]}}"), "s", NstAgent, files, 300);
         var e = Assert.Throws<InvalidOperationException>(() => tabs.Open(work, "consumer-1"));
         Assert.IsNotType<SessionGone>(e);
         Assert.Contains("did not start", e.Message);
@@ -150,7 +141,7 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var dir = Fresh("herdr");
         var (_, files, _) = Agent();
-        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [ProducerOnly] }), "s", new Dictionary<string, IReadOnlyList<string>>(), "hooks.json", files, 300);
+        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [ProducerOnly] }), "s", NstAgent, files, 300);
         Assert.Null(tabs.Find("consumer-1"));
         tabs.Close("consumer-1");
         Assert.DoesNotContain("tab close", Calls(dir));
@@ -161,7 +152,7 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var dir = Fresh("herdr");
         var (_, files, _) = Agent();
-        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [WithConsumer] }), "s", new Dictionary<string, IReadOnlyList<string>>(), "hooks.json", files, 300);
+        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [WithConsumer] }), "s", NstAgent, files, 300);
         Assert.NotNull(tabs.Find("consumer-1"));
         tabs.Close("consumer-1");
         Assert.Contains("tab close", Calls(dir));
@@ -173,7 +164,7 @@ public sealed class HandoffLinkTests : IDisposable
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, _) = Agent();
         var herdr = HerdrTests.Fake(dir, new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":false}]}"], ["tab list"] = ["{\"error\":\"no server\"}"] });
-        var tabs = new HerdrConsumerTabs(herdr, "s", machine, Path.Combine(root, "hooks.json"), files, 300);
+        var tabs = new HerdrConsumerTabs(herdr, "s", NstAgent, files, 300);
         Assert.Throws<SessionGone>(() => tabs.Open(work, "consumer-1"));
         Assert.Throws<SessionGone>(() => tabs.Find("consumer-1"));
         Assert.Throws<SessionGone>(() => tabs.Close("consumer-1"));
@@ -302,7 +293,7 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, transcripts) = Agent();
-        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", machine, Path.Combine(root, "hooks.json"), files, 5000);
+        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", NstAgent, files, 5000);
         var journal = Path.Combine(Fresh("orders"), "s.orders.json");
         new OrderJournal(journal).Add(WorkOrder.Parse(work, "the task", Small.TaskMax));
         bool Prompted()

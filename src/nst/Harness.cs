@@ -1,0 +1,184 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Nst;
+
+/// <summary>One tool call the model asked for: an nst action, run, which runs one allowed shape of git, gh or dotnet, or worker,
+/// which hands a task to a worker; its arguments; and, for write, the text that goes on standard input.</summary>
+public sealed record ToolCall(string Action, IReadOnlyList<string> Args, string? Input);
+
+/// <summary>What one turn of the loop did: each tool call and its result, then the model's answer.</summary>
+public sealed record Step(ToolCall? Call, string Text);
+
+/// <summary>nst as the harness: it owns the loop and the only tools. The model asks for a tool by a line of the form
+/// TOOL {"action":..., "args":[...]}; nst runs it and sends back RESULT lines; a reply with no TOOL line is the answer.</summary>
+/// <remarks>The engine has no tool of its own, so grep, cat, sed or a shell do not exist for the model: it finds, reads and changes
+/// files through nst's actions, and a worker is another engine nst starts with these same tools and no others.</remarks>
+public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Code, string Text)> runAction, Guard guard, int maxRounds, int workerDepth = 1)
+{
+    /// <summary>The line a tool call starts with.</summary>
+    public const string ToolLead = "TOOL ";
+
+    /// <summary>The programs the run tool reaches, each only in the shapes the guard's allowlist names.</summary>
+    public static readonly string[] Programs = ["git", "gh", "dotnet"];
+
+    /// <summary>The actions that run or set up the harness itself, so no model calls them: the session, its panes and its installs.</summary>
+    public static readonly string[] HarnessOnly = ["up", "chat", "consumer", "agent", "agent-ask", "install", "herdr-install", "herdr-session", "model-install", "commit-hook"];
+
+    /// <summary>Names a model may reach for out of habit, each with the nst tool that does the job.</summary>
+    static readonly Dictionary<string, string> Instead = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["grep"] = "search", ["rg"] = "search", ["findstr"] = "search", ["Select-String"] = "search", ["Grep"] = "search", ["Glob"] = "search", ["find"] = "search",
+        ["cat"] = "read", ["type"] = "read", ["head"] = "read", ["tail"] = "read", ["Get-Content"] = "read", ["Read"] = "read", ["less"] = "read",
+        ["sed"] = "edit", ["awk"] = "edit", ["Edit"] = "edit", ["Write"] = "write", ["Set-Content"] = "write", ["mv"] = "move",
+        ["Bash"] = "run", ["PowerShell"] = "run", ["sh"] = "run", ["cmd"] = "run", ["Agent"] = "worker", ["Task"] = "worker",
+    };
+
+    /// <summary>The names of the nst actions a model may call: every action but those that run the harness itself.</summary>
+    public static IReadOnlyList<string> ActionNames() => [.. Tools().Select(t => t.Name)];
+
+    /// <summary>Each action a model may call, with its parameters as usage writes them and its help, from the action model.</summary>
+    static IEnumerable<(string Name, string Usage)> Tools() =>
+        JsonNode.Parse(Actions.Model)!.AsArray().Select(a => (Name: (string)a!["name"]!, Action: a!))
+            .Where(t => !HarnessOnly.Contains(t.Name))
+            .Select(t => (t.Name, string.Join(' ', t.Action["parameters"]!.AsArray().Select(p => (bool)p!["optional"]! ? $"[{(string)p["name"]!}]" : $"<{(string)p["name"]!}>").Prepend(t.Name)) + "  " + (string)t.Action["help"]!));
+
+    /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers.</summary>
+    public static string SystemPrompt()
+    {
+        var text = new StringBuilder();
+        text.AppendLine("You are an agent inside nst, a harness. You have no built-in tools: no shell, no grep, no file reading or writing of your own.");
+        text.AppendLine("You act only through nst's tools. To call one, write a line of the form");
+        text.AppendLine("TOOL {\"action\":\"<name>\",\"args\":[\"<arg>\", ...]}");
+        text.AppendLine("You may write several TOOL lines in one reply; nst runs them in order and answers with one RESULT block per call.");
+        text.AppendLine("A reply with no TOOL line is your answer to the person and ends the turn.");
+        text.AppendLine("For write, put the file's whole text in \"input\": TOOL {\"action\":\"write\",\"args\":[\"<file>\"],\"input\":\"<text>\"}.");
+        text.AppendLine();
+        text.AppendLine("Tools (nst actions; args in this order, optional ones may be left out):");
+        foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
+        text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows; no shell, no other program");
+        text.AppendLine("- worker <folder> <task>  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel.");
+        text.AppendLine();
+        text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
+        return text.ToString();
+    }
+
+    /// <summary>Asks the model in engine text, running every tool it calls in folder until it answers; each step goes to show.</summary>
+    /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.</remarks>
+    public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null)
+    {
+        var reply = engine.Turn(text);
+        for (var round = 0; round < maxRounds; round++)
+        {
+            var (calls, unread) = Calls(reply);
+            if (calls.Count == 0 && unread.Count == 0) { show?.Invoke(new(null, reply)); return reply; }
+            var results = new string[calls.Count];
+            // Workers in one reply run side by side; every other call runs in order, since an edit may need the read before it.
+            var workers = Enumerable.Range(0, calls.Count).Where(i => calls[i].Action == "worker").ToList();
+            Parallel.ForEach(workers, i => results[i] = Result(calls[i], folder, show));
+            for (var i = 0; i < calls.Count; i++) if (calls[i].Action != "worker") results[i] = Result(calls[i], folder, show);
+            var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
+            reply = engine.Turn(back);
+        }
+        var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";
+        show?.Invoke(new(null, stopped));
+        return stopped;
+    }
+
+    /// <summary>The tool calls in reply, one per TOOL line, and why each TOOL line that is not a well-formed call was not read.</summary>
+    public static (List<ToolCall> Calls, List<string> Unread) Calls(string reply)
+    {
+        var (calls, unread) = (new List<ToolCall>(), new List<string>());
+        foreach (var raw in reply.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (!line.StartsWith(ToolLead, StringComparison.Ordinal)) continue;
+            try
+            {
+                if (Settings.Json(line[ToolLead.Length..]) is not JsonObject call || call["action"] is not JsonValue action || action.GetValueKind() != JsonValueKind.String)
+                    throw new JsonException("a call is an object with a string action");
+                var args = call["args"] is JsonArray list ? list.Select(a => a is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : throw new JsonException("every arg is a string")).ToList() : [];
+                var input = call["input"] is JsonValue i && i.GetValueKind() == JsonValueKind.String ? i.GetValue<string>() : null;
+                calls.Add(new(action.GetValue<string>(), args, input));
+            }
+            catch (JsonException e) { unread.Add($"nst could not read the tool line ({e.Message}): {Cut(line, 200)}"); }
+        }
+        return (calls, unread);
+    }
+
+    /// <summary>Runs call in folder and returns its RESULT block.</summary>
+    string Result(ToolCall call, string folder, Action<Step>? show)
+    {
+        show?.Invoke(new(call, ""));
+        string text;
+        int code;
+        try { (code, text) = Run(call, folder, show); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { (code, text) = (1, e.Message); }
+        var block = $"RESULT {call.Action} exit {code}\n{text.TrimEnd()}";
+        show?.Invoke(new(call, block));
+        return block;
+    }
+
+    (int Code, string Text) Run(ToolCall call, string folder, Action<Step>? show)
+    {
+        if (call.Action == "worker")
+        {
+            if (workerDepth <= 0) return (1, "a worker cannot start workers of its own; do the task yourself");
+            if (call.Args.Count != 2) return (1, "worker takes two args: the folder and the task");
+            var place = Path.GetFullPath(call.Args[0]);
+            if (!Directory.Exists(place)) return (1, $"{place} is not a folder");
+            using var engine = start(place);
+            var inner = new Harness(start, runAction, guard, maxRounds, workerDepth - 1);
+            return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
+        }
+        if (call.Action == "run") return RunProgram(call.Args, folder);
+        if (ActionNames().Contains(call.Action)) return runAction(call, folder);
+        return (1, Instead.TryGetValue(call.Action, out var use)
+            ? $"there is no tool {call.Action} in nst; use {use}"
+            : $"there is no tool {call.Action} in nst; the tools are {string.Join(", ", ActionNames())}, run and worker");
+    }
+
+    /// <summary>Runs args, a program then its arguments, with no shell, when the program is git, gh or dotnet and the guard's
+    /// allowlist has the shape; anything else is refused, naming the nst tool to use instead where there is one.</summary>
+    public (int Code, string Text) RunProgram(IReadOnlyList<string> args, string folder)
+    {
+        if (args.Count == 0) return (1, "run takes the program and its arguments");
+        var program = args[0];
+        if (!Programs.Contains(program))
+            return (1, Instead.TryGetValue(program, out var use) ? $"run reaches only {string.Join(", ", Programs)}; for {program} use the nst tool {use}" : $"run reaches only {string.Join(", ", Programs)}, not {program}");
+        // The guard reads a shell line, so each argument is quoted as one word; it runs below as an argument list, never through a shell.
+        if (args.Any(a => a.Contains('"') || a.Any(char.IsControl))) return (1, "run takes no argument with a double quote or a control character");
+        var line = string.Join(' ', args.Select(a => a.Length == 0 || a.Any(char.IsWhiteSpace) || a.IndexOfAny(['\'', '$', '`', ';', '&', '|', '<', '>', '(', ')']) >= 0 ? $"\"{a}\"" : a));
+        if (guard.Reason(line, folder) is { } reason) return (1, Guard.DenyLead + reason);
+        var (code, output, error) = Proc.Run(program, [.. args.Skip(1)], folder, Settings.Positive("EngineToolTimeoutMs"), new UTF8Encoding(false));
+        return (code, Cut((output + error).TrimEnd(), Actions.MaxOutputChars - Actions.ReasonChars));
+    }
+
+    static string Cut(string text, int max) => text.Length <= max ? text : text[..max] + $"\n... {text.Length - max} more characters left out";
+
+    /// <summary>Runs an nst action as its own nst process in folder, the call's input on its standard input, under the trusted caps.</summary>
+    public static (int Code, string Text) RunNst(ToolCall call, string folder)
+    {
+        var program = AgentPanes.NstProgram([call.Action, .. call.Args]);
+        var info = new ProcessStartInfo(program[0], program.Skip(1))
+        {
+            WorkingDirectory = folder,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        using var p = Process.Start(info) ?? throw new InvalidOperationException("nst did not start");
+        var o = p.StandardOutput.ReadToEndAsync();
+        var e = p.StandardError.ReadToEndAsync();
+        if (call.Input is { } input) p.StandardInput.Write(input);
+        p.StandardInput.Close();
+        if (!p.WaitForExit(Settings.Positive("EngineToolTimeoutMs"))) { p.Kill(entireProcessTree: true); return (1, $"nst {call.Action} timed out"); }
+        Task.WaitAll(o, e);
+        return (p.ExitCode, (o.Result + e.Result).TrimEnd());
+    }
+}

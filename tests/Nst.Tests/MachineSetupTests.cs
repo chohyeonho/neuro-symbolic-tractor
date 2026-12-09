@@ -12,7 +12,7 @@ public sealed class MachineSetupTests : IDisposable
 
     public void Dispose() => HerdrTests.Delete(root);
 
-    const string AgentProgramLine = "  \"AgentProgram\": [\"claude\", \"<each argument the agents run with>\"]";
+    const string AgentProgramLine = "  \"AgentProgram\": [\"<the engine program nst agent runs>\", \"<each of its arguments>\"]";
     const string ProtectedReposLine = "  \"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]";
     const string AiCreditLine = "  \"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]";
     const string WorkRootsLine = "  \"WorkRoots\": [\"<folder>\", \"<another folder>\"]";
@@ -30,12 +30,11 @@ public sealed class MachineSetupTests : IDisposable
         using var said = new StringWriter();
         Assert.False(MachineSetup.Complete(file, said));
         var machine = Settings.Machine(file);
-        Assert.Equal(["~/.claude/sessions"], machine["AgentSessionFolder"]);
-        Assert.Equal(["~/.claude/projects"], machine["AgentTranscriptFolder"]);
-        Assert.Equal(["--settings", "{hooks}"], machine["GuardArguments"]);
-        Assert.Equal(3, machine.Count);
+        Assert.Equal(["~/.nst/agents/sessions"], machine["AgentSessionFolder"]);
+        Assert.Equal(["~/.nst/agents/transcripts"], machine["AgentTranscriptFolder"]);
+        Assert.Equal(2, machine.Count);
         Assert.Equal(
-            [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder, GuardArguments into this machine's file ({file})",
+            [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder into this machine's file ({file})",
                 $"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
                 AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine],
             Lines(said.ToString()));
@@ -58,26 +57,10 @@ public sealed class MachineSetupTests : IDisposable
         var machine = Settings.Machine(file);
         Assert.Equal(["C:/tools/claude.exe", "--permission-mode", "bypassPermissions"], machine["AgentProgram"]);
         Assert.Equal(["D:/sessions"], machine["AgentSessionFolder"]);
-        Assert.Equal(["~/.claude/projects"], machine["AgentTranscriptFolder"]);
-        Assert.Equal(["AgentProgram", "AgentSessionFolder", "ProtectedRepos", "AiCredit", "WorkRoots", "AgentTranscriptFolder", "GuardArguments"],
+        Assert.Equal(["~/.nst/agents/transcripts"], machine["AgentTranscriptFolder"]);
+        Assert.Equal(["AgentProgram", "AgentSessionFolder", "ProtectedRepos", "AiCredit", "WorkRoots", "AgentTranscriptFolder"],
             ((JsonObject)Settings.Json(File.ReadAllText(file))!).Select(k => k.Key));
-        Assert.Equal([$"nst: wrote AgentTranscriptFolder, GuardArguments into this machine's file ({file})"], Lines(said.ToString()));
-    }
-
-    [Fact]
-    public void Another_agent_program_gets_a_line_to_add_for_each_key_instead_of_what_nst_knows_of_its_own()
-    {
-        var file = Path.Combine(root, "machine.json");
-        var text = """{ "AgentProgram": ["other-agent"], "ProtectedRepos": ["~/work"], "AiCredit": ["x"], "WorkRoots": ["~/work"] }""";
-        File.WriteAllText(file, text);
-        using var said = new StringWriter();
-        Assert.False(MachineSetup.Complete(file, said));
-        Assert.Equal(text, File.ReadAllText(file));
-        Assert.Equal(
-            [$"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
-                "  \"AgentSessionFolder\": [\"<what other-agent takes for it>\"]", "  \"AgentTranscriptFolder\": [\"<what other-agent takes for it>\"]",
-                "  \"GuardArguments\": [\"<what other-agent takes for it>\"]"],
-            Lines(said.ToString()));
+        Assert.Equal([$"nst: wrote AgentTranscriptFolder into this machine's file ({file})"], Lines(said.ToString()));
     }
 
     [Fact]
@@ -114,11 +97,11 @@ public sealed class MachineSetupTests : IDisposable
         var (code, said) = Run(root, action);
         Assert.Equal(1, code);
         Assert.Equal(
-            [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder, GuardArguments into this machine's file ({file})",
+            [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder into this machine's file ({file})",
                 $"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
                 AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine],
             Lines(said));
-        Assert.Equal(["AgentSessionFolder", "AgentTranscriptFolder", "GuardArguments"], Settings.Machine(file).Keys);
+        Assert.Equal(["AgentSessionFolder", "AgentTranscriptFolder"], Settings.Machine(file).Keys);
         // Nothing past the refusal ran: no nst was published, and no session was recorded.
         Assert.False(Directory.Exists(AgentPanesTests.InHome(root, "NstBin")));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(file)!, "*.machine.sha256"));

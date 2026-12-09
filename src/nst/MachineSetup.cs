@@ -9,24 +9,20 @@ namespace Nst;
 /// the owner knows, and which machine file a running agents' session was started with.</summary>
 public static class MachineSetup
 {
-    /// <summary>The agent program whose files and arguments nst knows: Claude Code.</summary>
-    const string KnownAgent = "claude";
-
-    /// <summary>What nst knows of the Claude Code agent program: the folder where it writes one record per running agent, the folder
-    /// whose subfolders hold each session's transcript, and the arguments that make it read a hooks file.</summary>
-    /// <remarks>nst chat needs the two folders, and the handoff nst order feeds opens a consumer only with GuardArguments.</remarks>
+    /// <summary>What nst knows itself: the folder where each nst agent session writes the record naming it, and the folder whose
+    /// subfolders hold each session's transcript. nst agent writes both, whatever agent program is its engine.</summary>
+    /// <remarks>nst chat and the handoff read the two folders to follow the producer and the consumers.</remarks>
     public static readonly IReadOnlyList<(string Key, IReadOnlyList<string> Value)> Known =
     [
-        ("AgentSessionFolder", ["~/.claude/sessions"]),
-        ("AgentTranscriptFolder", ["~/.claude/projects"]),
-        ("GuardArguments", ["--settings", "{hooks}"]),
+        ("AgentSessionFolder", ["~/.nst/agents/sessions"]),
+        ("AgentTranscriptFolder", ["~/.nst/agents/transcripts"]),
     ];
 
-    /// <summary>The keys only the owner knows, each with the line that adds it: the agent program and the arguments the agents run
-    /// with, the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
+    /// <summary>The keys only the owner knows, each with the line that adds it: the engine program nst agent runs and its
+    /// arguments, the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
     static readonly IReadOnlyList<(string Key, string Line)> Owned =
     [
-        ("AgentProgram", "\"AgentProgram\": [\"claude\", \"<each argument the agents run with>\"]"),
+        ("AgentProgram", "\"AgentProgram\": [\"<the engine program nst agent runs>\", \"<each of its arguments>\"]"),
         ("ProtectedRepos", "\"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]"),
         ("AiCredit", "\"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]"),
         (WorkRoots.Key, $"\"{WorkRoots.Key}\": [\"<folder>\", \"<another folder>\"]"),
@@ -36,19 +32,14 @@ public static class MachineSetup
 
     /// <summary>Writes into the machine file at file each known key it lacks, keeping every key it has, and prints what it wrote;
     /// returns false after printing the line to add for each key only the owner knows that it lacks.</summary>
-    /// <remarks>A missing or blank file is taken as an empty one. A file nst cannot read is refused, naming it, and left as it is. The
-    /// known keys are those of the agent program nst knows, so with another AgentProgram they too are lines to add.</remarks>
+    /// <remarks>A missing or blank file is taken as an empty one. A file nst cannot read is refused, naming it, and left as it is.</remarks>
     public static bool Complete(string file, TextWriter output)
     {
         var blank = !File.Exists(file) || File.ReadAllText(file).Trim().Length == 0;
         var machine = blank ? new Dictionary<string, IReadOnlyList<string>>() : Settings.Machine(file);
-        var known = !machine.TryGetValue("AgentProgram", out var program) || program.Count == 0
-            || Path.GetFileNameWithoutExtension(program[0].Replace('\\', '/')).Equals(KnownAgent, StringComparison.OrdinalIgnoreCase);
         var lines = new List<string>();
         var added = new List<(string Key, IReadOnlyList<string> Value)>();
-        foreach (var (key, value) in Known.Where(k => !machine.ContainsKey(k.Key)))
-            if (known) added.Add((key, value));
-            else lines.Add($"\"{key}\": [\"<what {program![0]} takes for it>\"]");
+        added.AddRange(Known.Where(k => !machine.ContainsKey(k.Key)));
         lines.AddRange(Owned.Where(o => !machine.TryGetValue(o.Key, out var v) || v.Count == 0).Select(o => o.Line));
         if (added.Count > 0)
         {

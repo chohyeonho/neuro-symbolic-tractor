@@ -146,7 +146,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         static System.Text.Json.Nodes.JsonArray List(params string[] items) => new([.. items.Select(i => System.Text.Json.Nodes.JsonValue.Create(i))]);
         var keys = new System.Text.Json.Nodes.JsonObject
         {
-            ["AgentProgram"] = List("git", "--version"), ["WorkFolder"] = List(work), ["GuardArguments"] = List("--settings", "{hooks}"),
+            ["AgentProgram"] = List("git", "--version"), ["WorkFolder"] = List(work),
             ["AgentSessionFolder"] = List(Path.Combine(home, "sessions")), ["AgentTranscriptFolder"] = List(Path.Combine(home, "transcripts")),
             ["ProtectedRepos"] = List(Path.Combine(home, "repo")), ["AiCredit"] = List("credit"), ["WorkRoots"] = List(home),
         };
