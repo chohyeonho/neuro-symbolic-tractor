@@ -347,14 +347,15 @@ public class VerifierContractTests
         var v = below.Verify();
         Assert.False(v.Approved);
         Assert.Equal(["jev"], Failed(v));
-        // Below 0.5, though it rounds to 0.5 as a double.
+        // Below the floor's double, though a double rounds it (refused as inexact at any floor).
         var rounded = new Rig();
         rounded.Transport.Reply = _ => """{"answers":{"c0":{"noul":0.4999999999999999999},"c1":{"noul":0.9}}}""";
         v = rounded.Verify();
         Assert.False(v.Approved, v.Evidence.ToJsonString());
         Assert.Equal(["jev"], Failed(v));
         // The exact value of the next double above the floor, written out in full: a double holds it, so it is approved.
-        const string held = "0.50000000000000011102230246251565404236316680908203125";
+        var next = Rig.Floor < 1 ? Math.BitIncrement(Rig.Floor) : Rig.Floor;
+        var held = next.ToString("F1100", CultureInfo.InvariantCulture).TrimEnd('0');
         Assert.Equal(Math.BitIncrement(Rig.Floor), double.Parse(held, CultureInfo.InvariantCulture));
         var exact = new Rig();
         exact.Transport.Reply = _ => "{\"answers\":{\"c0\":{\"noul\":" + held + "},\"c1\":{\"noul\":0.9}}}";
