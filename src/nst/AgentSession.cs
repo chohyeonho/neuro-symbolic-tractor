@@ -12,18 +12,41 @@ public sealed class SessionRecord
     readonly string transcript;
     string? last;
 
-    public string Id { get; } = Guid.NewGuid().ToString();
+    public string Id { get; }
 
     public string File => transcript;
 
-    /// <summary>Writes the record of this process into files and opens an empty transcript beside it.</summary>
-    public SessionRecord(AgentFiles files, int pid)
+    /// <summary>Writes the record of this process into files and opens an empty transcript beside it, or, given resume, the session
+    /// whose transcript is there, kept with its earlier lines.</summary>
+    public SessionRecord(AgentFiles files, int pid, string? resume = null)
     {
         Directory.CreateDirectory(files.Sessions);
+        var resumed = resume is not null && System.IO.File.Exists(Of(files, resume));
+        Id = resumed ? resume! : Guid.NewGuid().ToString();
         System.IO.File.WriteAllText(Path.Combine(files.Sessions, $"{pid}.json"), new JsonObject { ["sessionId"] = Id, ["pid"] = pid, ["by"] = "nst agent" }.ToJsonString());
-        transcript = Path.Combine(files.Transcripts, "nst", Id + ".jsonl");
+        transcript = Of(files, Id);
         Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
-        System.IO.File.WriteAllText(transcript, "");
+        if (!resumed) System.IO.File.WriteAllText(transcript, "");
+        // A resumed transcript goes on from its last line, so its chain of lines stays whole.
+        else last = System.IO.File.ReadLines(transcript).Select(l => JsonNode.Parse(l)?["uuid"]?.GetValue<string>()).LastOrDefault(u => u is not null);
+    }
+
+    /// <summary>The transcript file of session id.</summary>
+    public static string Of(AgentFiles files, string id) => Path.Combine(files.Transcripts, "nst", id + ".jsonl");
+
+    /// <summary>The owner's messages and the answers in the transcript so far, in order, as (who, text): "owner" or "answer".</summary>
+    public IReadOnlyList<(string Who, string Text)> Earlier()
+    {
+        var lines = new List<(string, string)>();
+        foreach (var raw in System.IO.File.ReadLines(transcript))
+        {
+            if (JsonNode.Parse(raw)?["message"] is not JsonObject m) continue;
+            var role = m["role"]?.GetValue<string>();
+            if (role == "user" && m["content"] is JsonValue said) lines.Add(("owner", said.GetValue<string>()));
+            else if (role == "assistant" && m["content"] is JsonArray parts && parts.FirstOrDefault() is JsonObject part
+                && part["type"]?.GetValue<string>() == "text") lines.Add(("answer", part["text"]?.GetValue<string>() ?? ""));
+        }
+        return lines;
     }
 
     /// <summary>The owner's message.</summary>
@@ -85,7 +108,7 @@ public static partial class AgentSession
     /// <summary>How long a line waits for the lines pasted with it, so a message of several lines goes to the engine as one.</summary>
     const int PasteMs = 300;
 
-    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; as role consumer, a turn ends only once its answer went to the producer through tell", 3)]
+    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role, and a consumer's turn ends only once it reported to the producer through tell", 3)]
     public static int Run(TextWriter output, string role = "")
     {
         var machine = Settings.Machine();
@@ -95,14 +118,38 @@ public static partial class AgentSession
             return 1;
         }
         var folder = Environment.CurrentDirectory;
-        var record = new SessionRecord(AgentFiles.Of(machine), Environment.ProcessId);
-        return Converse(agent, folder, record, role == AgentPanes.ConsumerTab);
+        var files = AgentFiles.Of(machine);
+        // The producer is chat's main: each nst up brings back the same one, recorded beside the machine file.
+        var main = role == AgentPanes.ProducerTab
+            ? Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, AgentPanes.SessionName(AgentPanes.WorkFolder(machine, folder)) + ".main.json")
+            : null;
+        var record = main is null ? new SessionRecord(files, Environment.ProcessId) : Main(main, files, Environment.ProcessId);
+        return Converse(agent, folder, record, role);
+    }
+
+    /// <summary>How many earlier lines a resumed session shows and gives its engine, and how long each may be there.</summary>
+    const int EarlierMax = 40, EarlierChars = 600;
+
+    /// <summary>The part of the system prompt that gives a resumed session its earlier lines; empty for a new session.</summary>
+    /// <remarks>The engine starts fresh each time, so nst, which keeps the transcript, gives it the conversation it resumes.</remarks>
+    public static string Resumed(IReadOnlyList<(string Who, string Text)> earlier) =>
+        earlier.Count == 0 ? "" : "\nYou are resuming this session; its earlier lines, oldest first:\n"
+            + string.Concat(earlier.Select(e => $"{(e.Who == "owner" ? "message" : "your answer")}: {(e.Text.Length > EarlierChars ? e.Text[..EarlierChars] + " ..." : e.Text)}\n"));
+
+    /// <summary>The main's session record: the session file main names, resumed with its earlier lines, or a new one that main then names.</summary>
+    /// <remarks>The file changes only when the main is replaced, as when the transcript of the session it names is gone.</remarks>
+    public static SessionRecord Main(string main, AgentFiles files, int pid)
+    {
+        var named = System.IO.File.Exists(main) ? JsonNode.Parse(System.IO.File.ReadAllText(main))?["id"]?.GetValue<string>() : null;
+        var record = new SessionRecord(files, pid, named);
+        if (record.Id != named) System.IO.File.WriteAllText(main, new JsonObject { ["id"] = record.Id }.ToJsonString());
+        return record;
     }
 
     /// <summary>Runs the session in this terminal: each message typed, with the lines pasted with it, is one turn of the harness.</summary>
-    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, bool consumer)
+    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role)
     {
-        var harness = Configured(agent, consumer);
+        var harness = Configured(agent, role == AgentPanes.ConsumerTab);
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {
@@ -110,7 +157,11 @@ public static partial class AgentSession
             using var screen = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             using var keys = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             screen.WriteLine($"nst agent in {folder}: session {record.Id}; type a message and press Enter.");
-            using var engine = Start(agent)(folder);
+            // A resumed session shows its earlier lines, and its engine starts knowing them.
+            var earlier = record.Earlier().TakeLast(EarlierMax).ToList();
+            foreach (var (who, said) in earlier) screen.WriteLine($"{who}: {said}");
+            // The session's own engine learns its role; workers it starts get the plain prompt.
+            using var engine = new ProcessEngine(agent, folder, Harness.SystemPrompt(role) + Resumed(earlier));
             var lines = new BlockingCollection<string>();
             var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
             reader.Start();
@@ -180,7 +231,10 @@ public static partial class AgentSession
     /// <summary>The harness with this machine's guard and the configured round cap, running nst actions as nst processes.</summary>
     public static Harness Configured(IReadOnlyList<string> agent, bool consumer = false) =>
         new(Start(agent), Harness.RunNst, new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"))
-            { TurnCheck = consumer ? (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, Settings.Positive("NoteMaxLines"), Settings.Positive("NoteMaxChars")) : null };
+            { TurnCheck = consumer ? (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, NoteMax[0], NoteMax[1]) : null };
+
+    /// <summary>The most lines and the most characters of a consumer's tab note, from the TabNoteMax setting.</summary>
+    static int[] NoteMax => Settings.Value("TabNoteMax").Split(';').Select(v => int.Parse(v.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>Starts engines of agent, each with nst's system prompt and no tool of its own.</summary>
     public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ProcessEngine(agent, folder, Harness.SystemPrompt());

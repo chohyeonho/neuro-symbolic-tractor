@@ -328,11 +328,15 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             using var console = ChatConsole.Standard();
             IChatPane pane = console;
-            // With skim on this machine, the conversation is skim's window: this pane shows it, the input pane below sends to it.
+            // With skim on this machine, the conversation is skim's window: this pane shows it, the input pane below sends to it, and it opens on a clear pane under the producer as its main.
             if (WindowLedger.Skim(machine) is { } skim)
             {
                 var folder = WindowLedger.Folder(session);
-                pane = new WindowLedger(folder);
+                var ledger = new WindowLedger(folder);
+                ledger.Bind($"nst {AgentPanes.ProducerTab}");
+                pane = ledger;
+                // The view starts on a clear pane, so the line that launched it does not stay above the conversation.
+                console.Write("\x1b[2J\x1b[3J\x1b[H");
                 view = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(skim, ["window", "show", "--dir", folder]) { UseShellExecute = false });
             }
             // The chat holds only the owner and the producer: the handoff logs its lines and types a failed order into the producer's pane.

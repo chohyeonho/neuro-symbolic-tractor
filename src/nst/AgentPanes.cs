@@ -321,7 +321,7 @@ public sealed class AgentPanes(Herdr herdr)
     {
         if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0) throw new InvalidOperationException(NoAgentProgram);
         // A consumer's turn ends only once its answer reached the producer's input.
-        return consumer ? NstProgram("agent", ConsumerTab) : NstProgram("agent");
+        return NstProgram("agent", consumer ? ConsumerTab : ProducerTab);
     }
 
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach", 8)]

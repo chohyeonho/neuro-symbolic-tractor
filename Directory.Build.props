@@ -46,9 +46,8 @@
     <!-- The harness: an agent session runs at most EngineMaxRounds rounds of tool calls in one turn, and one tool call at most EngineToolTimeoutMs. -->
     <NstSetting Include="EngineMaxRounds" Value="60" />
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
-    <!-- A consumer leaves in its own tab only a note for its own memory, of at most NoteMaxLines lines and NoteMaxChars characters. -->
-    <NstSetting Include="NoteMaxLines" Value="3" />
-    <NstSetting Include="NoteMaxChars" Value="240" />
+    <!-- A consumer leaves in its own tab only a note for its own memory: TabNoteMax is its most lines, then its most characters. -->
+    <NstSetting Include="TabNoteMax" Value="4;280" />
     <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
     <NstSetting Include="NstProject" Value="$(MSBuildThisFileDirectory)src/nst/nst.csproj" />
     <NstSetting Include="NstBin" Value="~/.nst/bin" />

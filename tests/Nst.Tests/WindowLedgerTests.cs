@@ -35,6 +35,9 @@ public sealed class WindowLedgerTests : IDisposable
         // A window started again takes no line twice.
         Typed(5, "in", "owner", "third");
         Assert.Equal("third", new WindowLedger(root, pollMs: 10).ReadLine());
+        // A line the owner sent to the producer with the input's target is his too.
+        Typed(6, "prod", "owner", "to the producer");
+        Assert.Equal("to the producer", pane.ReadLine());
         // An answer shows under who answered, and a reason as a mark.
         pane.Write("producer [1]:\nthe answer\n\n");
         pane.Write("nst: message 2: a reason\n");
