@@ -52,6 +52,10 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
             ["WorkFolder"] = new JsonArray(work),
             ["AgentSessionFolder"] = new JsonArray(sessions),
             ["AgentTranscriptFolder"] = new JsonArray(transcripts),
+            // nst up asks for what only the owner knows before it opens the session.
+            ["ProtectedRepos"] = new JsonArray(Path.Combine(home, "repo")),
+            ["AiCredit"] = new JsonArray("credit"),
+            ["WorkRoots"] = new JsonArray(home),
         }.ToJsonString());
         var name = AgentPanes.SessionName(work);
         const string said = "crash check one";
