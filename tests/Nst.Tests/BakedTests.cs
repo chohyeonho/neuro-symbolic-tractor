@@ -35,6 +35,7 @@ public sealed class BakedTests : IDisposable
     [InlineData("# Knowledge\n\n## a\n\nA.\n\n## a\n\nA again.\n", "knowledge a is written twice")]
     [InlineData("# Knowledge\n\n## a\n\nA.\n\n# Problems\n\n- p a\n", "a problem needs ' -> ' and the ids that solve it: - p a")]
     [InlineData("# Knowledge\n\n## a\n\nA.\n\n# Problems\n\n- p -> ,\n", "a problem needs ' -> ' and the ids that solve it: - p -> ,")]
+    [InlineData("# Knowledge\n\n## a\n\nA.\n\n# Held-out problems\n\n- h -> ,\n", "a problem needs ' -> ' and the ids that solve it: - h -> ,")]
     public void Refuses_knowledge_that_cannot_be_baked_whole(string markdown, string why) =>
         Assert.Equal(why, Assert.Throws<FormatException>(() => Baked.Parse(markdown)).Message);
 }

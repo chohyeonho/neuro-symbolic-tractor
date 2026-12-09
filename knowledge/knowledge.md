@@ -55,3 +55,12 @@ Success is judged by exit codes and JSON results, never by the text a terminal p
 - what language should the warning a compiler shows be in -> english
 - where does the path of this computer's backup drive go -> machine
 - how many seconds to wait for the terminal layer, and where to put that number -> settings
+
+# Held-out problems
+
+The Producer never sees these; the Verifier measures a candidate on them as well.
+
+- write the log line a failed download prints -> english
+- pick the language for the crash report a tool writes -> english
+- the folder that holds this laptop's private keys, where is it written down -> machine
+- how long to wait for a download before giving up, and where that number lives -> settings

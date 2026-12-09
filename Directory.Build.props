@@ -80,6 +80,10 @@
     <NstSetting Include="JevTimeoutMs" Value="120000" />
     <NstSetting Include="JevFitFloor" Value="0.5" />
     <NstSetting Include="LeanTimeoutMs" Value="300000" />
+    <!-- The Producer loop: the step of the grid of weight splits the Producer scores, and how many of its candidates one loop
+         may judge before the strategy stays. -->
+    <NstSetting Include="ProducerGridStep" Value="0.1" />
+    <NstSetting Include="CandidatesVerified" Value="3" />
     <!-- The persistent store: the approved strategy and the record of every verdict on a candidate. -->
     <NstSetting Include="StoreDir" Value="~/.nst/store" />
     <!-- How long one download of a pinned file may take, such as the embedding model below. -->
