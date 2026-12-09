@@ -236,4 +236,15 @@ public sealed class HarnessTests
         Assert.StartsWith(mine, Harness.SystemPrompt());
         Assert.Contains($"- {Harness.Bare}  nst with no arguments", Harness.SystemPrompt());
     }
+
+    [Fact]
+    public void An_opening_that_ends_without_running_nst_is_refused_until_it_does()
+    {
+        var engine = new Scripted("""<invoke_result>{"action":"nst","args":[]}</invoke_result>""", Harness.BareCall, "ready");
+        var answer = AgentSession.Open(new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5), engine, root, null, new StringWriter());
+        Assert.StartsWith("nst refuses to end this turn: nst with no arguments has not run yet", engine.Sent[1]);
+        Assert.EndsWith(Harness.BareCall, engine.Sent[1]);
+        Assert.StartsWith("RESULT nst exit 0", engine.Sent[2]);
+        Assert.Equal("ready", answer);
+    }
 }

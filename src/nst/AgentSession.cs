@@ -205,7 +205,7 @@ public static partial class AgentSession
     {
         try
         {
-            var answer = harness.Ask(engine, Harness.FirstAct, folder, step =>
+            var answer = harness.Checked(Harness.OpeningEnd).Ask(engine, Harness.FirstAct, folder, step =>
             {
                 if (step.Call is { } call && step.Text.Length == 0) screen.WriteLine($"> {call.Action} {string.Join(' ', call.Args)}".TrimEnd());
                 else if (step.Call is { } done) { record?.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
