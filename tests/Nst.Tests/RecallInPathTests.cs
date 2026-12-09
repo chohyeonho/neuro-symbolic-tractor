@@ -224,6 +224,10 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         var seed = Seeds[1];
         // A line break inside a field does not add a line: the case is its id line and four.
         Assert.Equal(5, RecallHook.Case(seed with { ShouldHaveDone = "first step\nsecond step" }).Split('\n').Length);
+        // A field over 300 characters is cut to 300 with its "...".
+        var cut = RecallHook.Case(seed with { Act = new string('a', 301) });
+        Assert.Contains("my act was: " + new string('a', 297) + "...", cut, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('a', 298), cut, StringComparison.Ordinal);
     }
 
     /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home and input on standard input.</summary>
