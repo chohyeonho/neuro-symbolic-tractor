@@ -24,7 +24,14 @@ public static class RepoActions
         return Program(output, "dotnet", ["build", full]);
     }
 
-    [NstAction("commit", "commit every change of the current folder's repository, new files too, with message as the whole commit message, stored as written", 3)]
+    [NstAction("install-build", "install the nst built from the current folder, a checkout of nst: dotnet run --project src/nst -c Release -- install, so a session can install the branch it built", 3)]
+    public static int InstallBuild(TextWriter output)
+    {
+        if (!File.Exists(Path.Combine(Environment.CurrentDirectory, "src", "nst", "nst.csproj"))) { output.WriteLine($"{Environment.CurrentDirectory} is not a checkout of nst: it has no src/nst/nst.csproj"); return 1; }
+        return Program(output, "dotnet", ["run", "--project", "src/nst", "-c", "Release", "--", "install"]);
+    }
+
+    [NstAction("commit","commit every change of the current folder's repository, new files too, with message as the whole commit message, stored as written", 3)]
     public static int Commit(TextWriter output, string message)
     {
         var (code, text) = Run("git", ["add", "-A"]);
