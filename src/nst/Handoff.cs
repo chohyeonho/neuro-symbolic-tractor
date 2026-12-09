@@ -42,6 +42,9 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
     /// <summary>The path of the result document a Done order's consumer sent the producer.</summary>
     public string? Report { get; init; }
 
+    /// <summary>The consumer's nst agent session, once the handoff found it, which consumer-reopen resumes.</summary>
+    public string? Session { get; init; }
+
     /// <summary>Why a Failed order failed, or why the last try was spent.</summary>
     public string? Reason { get; init; }
 
@@ -206,6 +209,7 @@ public sealed class OrderJournal
         if (r.SendFailedAt is { } failed) node["sendFailedAt"] = failed.ToString("O", CultureInfo.InvariantCulture);
         if (r.Result is not null) node["result"] = r.Result;
         if (r.Report is not null) node["report"] = r.Report;
+        if (r.Session is not null) node["session"] = r.Session;
         if (r.Returns > 0) node["returns"] = r.Returns;
         if (r.Reason is not null) node["reason"] = r.Reason;
         return node;
@@ -230,6 +234,7 @@ public sealed class OrderJournal
             SendFailedAt = Moment("sendFailedAt"),
             Result = Optional<string>("result"),
             Report = Optional<string>("report"),
+            Session = Optional<string>("session"),
             Returns = o["returns"] is null ? 0 : Field<int>("returns"),
             Reason = Optional<string>("reason"),
             Waited = Field<bool>("waited"),
@@ -398,6 +403,55 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         journal.Put(r with { State = OrderState.Cancelled, Reason = ChatWindow.Line(reason), Reported = true });
         output.WriteLine($"order [{r.Id}]: cancelled: {ChatWindow.Line(reason)}");
         return 0;
+    }
+
+    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines", 3)]
+    public static int Reopen(TextWriter output, string id)
+    {
+        var machine = Settings.Machine();
+        var journal = Journal();
+        if (Find(output, journal, id) is not { } r) return 1;
+        var files = AgentFiles.Of(machine);
+        if ((r.Session ?? Recorded(files, r)) is not { } consumer)
+        {
+            output.WriteLine($"nst: order {r.Id} has no recorded consumer session, and no consumer transcript holds its task");
+            return 1;
+        }
+        if (r.Session is null) journal.Put(r with { Session = consumer });
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        var herdr = Herdr.Pinned();
+        var panes = new AgentPanes(herdr);
+        var label = Label(r);
+        if (herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } open)
+        {
+            if (panes.RunsAgent(session, open, files.Session)) { output.WriteLine($"nst: {label} is open and its consumer runs; read it with consumer-tab {r.Id}"); return 1; }
+            // A tab left with no consumer running in it holds the label, so it closes first.
+            herdr.CloseTab(new(session, ""), open);
+        }
+        try
+        {
+            var (pane, folder) = panes.Consumer(AgentPanes.NstProgram("agent", AgentPanes.ConsumerTab, consumer), session, r.Folder, label);
+            Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["pane"] = pane, ["folder"] = folder, ["consumer"] = consumer });
+            return 0;
+        }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+    }
+
+    /// <summary>The newest nst agent session whose transcript was given order r's task, for an order journaled before sessions were kept.</summary>
+    static string? Recorded(AgentFiles files, OrderRecord r)
+    {
+        var folder = Path.Combine(files.Transcripts, "nst");
+        if (!Directory.Exists(folder)) return null;
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.jsonl").OrderByDescending(f => f.LastWriteTimeUtc))
+            try
+            {
+                foreach (var line in File.ReadLines(file.FullName))
+                    if (JsonNode.Parse(line)?["message"] is JsonObject m && m["role"]?.GetValue<string>() == "user"
+                        && m["content"] is JsonValue said && said.TryGetValue<string>(out var text) && text.Contains(r.Task, StringComparison.Ordinal))
+                        return Path.GetFileNameWithoutExtension(file.Name);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        return null;
     }
 
     /// <summary>Order id of journal, or null after saying there is none.</summary>
@@ -575,6 +629,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             return;
         }
         links[r.Id] = link;
+        // The consumer's session is kept, so consumer-reopen can resume it after its tab closed.
+        if (r.Session is null && link.Session is { } consumer) r = Put(r with { Session = consumer });
         if (Look(ref r, link)) return;
         if (!link.Running())
         {

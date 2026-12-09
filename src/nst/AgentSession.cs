@@ -108,8 +108,8 @@ public static partial class AgentSession
     /// <summary>How long a line waits for the lines pasted with it, so a message of several lines goes to the engine as one.</summary>
     const int PasteMs = 300;
 
-    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role, and a consumer's turn ends only once it reported to the producer through tell", 3)]
-    public static int Run(TextWriter output, string role = "")
+    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role, and a consumer's turn ends only once it reported to the producer through tell; a consumer given resume, a session id, goes on with that session and its earlier lines", 3)]
+    public static int Run(TextWriter output, string role = "", string resume = "")
     {
         var machine = Settings.Machine();
         if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0)
@@ -123,7 +123,8 @@ public static partial class AgentSession
         var main = role == AgentPanes.ProducerTab
             ? Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, AgentPanes.SessionName(AgentPanes.Home(machine, folder)) + ".main.json")
             : null;
-        var record = main is null ? new SessionRecord(files, Environment.ProcessId) : Main(main, files, Environment.ProcessId);
+        // A consumer reopened for its order goes on with the session it had.
+        var record = main is null ? new SessionRecord(files, Environment.ProcessId, resume.Length > 0 ? resume : null) : Main(main, files, Environment.ProcessId);
         return Converse(agent, folder, record, role);
     }
 
