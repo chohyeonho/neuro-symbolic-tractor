@@ -279,14 +279,16 @@ public sealed class HandoffLinkTests : IDisposable
 
     /// <summary>What a consumer agent writes in its transcript for a task it finishes: the task, a step and its result, and its
     /// finishing line, which ends its turn.</summary>
-    const string Finished = """
+    static readonly string Finished = """
         {"type":"user","message":{"role":"user","content":"the task"}}
         {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Shell","input":{"command":"dotnet test"}}]}}
         {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"passed 12"}]}}
+        {"type":"assistant","message":{"id":"m3","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t2","name":"tell","input":{"args":["producer","DOC"]}}]}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"told producer"}]}}
         {"type":"assistant","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done: commit abc1234 pushed; the result file is C:/work/result.md"}]}}
         {"type":"system","subtype":"stop_hook_summary"}
 
-        """;
+        """.Replace("DOC", FakeConsumer.Document.Replace('\\', '/'));
 
     [Fact]
     public void The_chat_pane_shows_the_finishing_line_a_fake_consumer_writes_after_the_handoff_prompts_it()

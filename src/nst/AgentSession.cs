@@ -186,7 +186,14 @@ public static partial class AgentSession
                         else if (step.Call is { } done) { record.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
                     });
                     record.Answer(answer);
-                    screen.WriteLine(answer);
+                    // The producer's answers are read in chat: the chat window prints those to the owner's messages, and one to
+                    // a line nst or a consumer sent goes there from here; its own tab keeps a short note of each.
+                    if (role == AgentPanes.ProducerTab)
+                    {
+                        if (!FromOwner(text) && Chat(folder) is { } chat) chat.Write($"{AgentPanes.ProducerTab} [nst]:\n{answer}");
+                        screen.WriteLine(Note(answer));
+                    }
+                    else screen.WriteLine(answer);
                 }
                 catch (InvalidOperationException e)
                 {
@@ -219,6 +226,26 @@ public static partial class AgentSession
             screen.WriteLine("nst: " + e.Message);
             return "nst: " + e.Message;
         }
+    }
+
+    /// <summary>Whether a message the producer took is the owner's, from chat, and not a line nst or a consumer sent it: an nst line or a report path.</summary>
+    public static bool FromOwner(string text) => !text.StartsWith("nst: ", StringComparison.Ordinal) && !Tell.Report(text);
+
+    /// <summary>The note the producer's tab keeps of an answer that went to chat: its first line, cut short.</summary>
+    public static string Note(string answer)
+    {
+        var first = answer.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return "(in chat) " + (first.Length > NoteChars ? first[..NoteChars] + " ..." : first);
+    }
+
+    /// <summary>How much of an answer's first line the producer's tab keeps.</summary>
+    const int NoteChars = 100;
+
+    /// <summary>The chat window of the agents' session folder belongs to, or null when it has none.</summary>
+    static WindowLedger? Chat(string folder)
+    {
+        var window = WindowLedger.Folder(AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), folder)));
+        return Directory.Exists(window) ? new WindowLedger(window) : null;
     }
 
     /// <summary>A typed or pasted line without the terminal's control sequences, such as the bracketed-paste marks a pane wraps text in.</summary>

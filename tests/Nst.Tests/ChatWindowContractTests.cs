@@ -252,4 +252,20 @@ public sealed partial class ChatWindowContractTests : IDisposable
         Assert.Equal(1, Count(shown, Answered(1, "answer: hi")));
         Assert.Single(Reasons(shown), r => r.StartsWith("nst: the chat pane's input cannot be read", StringComparison.Ordinal));
     }
+
+    /// <summary>The producer's answer reaches chat however many tool steps came before it, also when keys already standing in
+    /// its input line went in front of the message, as at 18:28.</summary>
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(1, "")]
+    [InlineData(5, "")]
+    [InlineData(3, "\uB294")]
+    public void An_answer_after_tool_steps_prints_in_chat(int steps, string stray)
+    {
+        var producer = new FakeProducer { ToolSteps = steps, StrayKeys = stray };
+        var pane = new FakePane("what is order 3 doing?");
+        Window(pane, producer).Run();
+        Assert.Contains(Answered(1, "answer: what is order 3 doing?"), pane.Shown.ToString());
+        Assert.Equal(ChatState.Printed, Assert.Single(Journal()).State);
+    }
 }

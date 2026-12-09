@@ -163,10 +163,19 @@ sealed class FakeProducer : IProducerLink
     /// <summary>Puts text in the transcript as the owner's message and, unless silent or crashing, the answer after it.</summary>
     public void Record(string text)
     {
-        transcript.Add(new(transcript.Count, "user", text, false));
+        var at = transcript.Count;
+        transcript.Add(new(at, "user", StrayKeys + text, false));
         if (CrashOnDelivery) { CrashOnDelivery = false; Down = true; return; }
-        if (!Silent) Reply(Answer(text));
+        if (Silent) return;
+        for (var i = 0; i < ToolSteps; i++) transcript.Add(new(transcript.Count, "assistant", "", false, at));
+        Reply(Answer(text), ToolSteps > 0 ? at : null);
     }
+
+    /// <summary>Keys that stood in the producer's input line before each message, which its transcript then holds in front of it.</summary>
+    public string StrayKeys { get; set; } = "";
+
+    /// <summary>How many tool steps, replies that do not end the turn, come before each answer.</summary>
+    public int ToolSteps { get; set; }
 
     /// <summary>Puts an answer that ends the producer's turn in the transcript.</summary>
     public void Reply(string answer, long? owner = null) => transcript.Add(new(transcript.Count, "assistant", answer, true, owner));

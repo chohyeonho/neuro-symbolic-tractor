@@ -33,7 +33,7 @@
          It holds what the harness and the consumer run today: building and testing nst, running its actions, committing, and
          opening, updating, reading and commenting on a pull request; gh runs nothing else, so it neither merges nor closes one. -->
     <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test | test --project {path} | test --project {path} -c Release | run --project {path} -c Release -- {any}..." />
-    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch | fetch origin | rebase origin/{name} | push origin HEAD:{name}" />
+    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | log | log -n {text} | log --oneline -n {text} | log --oneline --all | log --oneline -n {text} --all | branch | branch -a | branch -v | branch -vv | branch --list | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch | fetch origin | rebase origin/{name} | push origin HEAD:{name}" />
     <NstSetting Include="Allow.gh" Value="pr create {any}... | pr edit {any}... | pr view | pr view {any}... | pr comment {any}..." />
     <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
     <!-- skim, the owner's private program, as nst skim runs it: what the producer and its subs read and answer with. That is finding, code
@@ -48,6 +48,8 @@
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
     <!-- A consumer leaves in its own tab only a note for its own memory: TabNoteMax is its most lines, then its most characters. -->
     <NstSetting Include="TabNoteMax" Value="4;280" />
+    <!-- consumer-tab shows the producer at most TabReadLines of a consumer tab's last lines, within the output caps. -->
+    <NstSetting Include="TabReadLines" Value="40" />
     <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
     <NstSetting Include="NstProject" Value="$(MSBuildThisFileDirectory)src/nst/nst.csproj" />
     <NstSetting Include="NstBin" Value="~/.nst/bin" />
