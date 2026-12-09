@@ -39,7 +39,8 @@ public sealed class MainSessionTests : IDisposable
     public void The_producer_starts_knowing_its_role_what_nst_is_and_the_principle_lines()
     {
         var prompt = Harness.SystemPrompt(AgentPanes.ProducerTab);
-        Assert.StartsWith("You are the NST producer main", prompt);
+        Assert.StartsWith(Harness.Global(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), prompt);
+        Assert.Contains("\nYou are the NST producer main", "\n" + prompt);
         Assert.All(Actions.About.Concat(Actions.Principles), line => Assert.Contains(line, prompt));
         Assert.DoesNotContain("producer main", Harness.SystemPrompt());
         Assert.Contains("Call the owner Sam,", Harness.SystemPrompt(AgentPanes.ProducerTab, "Sam"));

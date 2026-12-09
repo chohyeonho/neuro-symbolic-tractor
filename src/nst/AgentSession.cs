@@ -165,6 +165,9 @@ public static partial class AgentSession
             var lines = new BlockingCollection<string>();
             var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
             reader.Start();
+            // A new session's engine first runs nst with no arguments, so it holds what nst is before it answers anyone;
+            // the opening turn is nst's, not a task, so no turn check applies to it.
+            if (earlier.Count == 0) Open(Configured(agent), engine, folder, record, screen);
             Report(screen, "idle");
             foreach (var first in lines.GetConsumingEnumerable())
             {
@@ -194,6 +197,28 @@ public static partial class AgentSession
             return 0;
         }
         finally { (Console.InputEncoding, Console.OutputEncoding) = (inCode, outCode); }
+    }
+
+    /// <summary>Opens a new session: the engine is told its first act is nst with no arguments, each step shows on screen and
+    /// goes into the record, and the answer it gives is returned.</summary>
+    public static string Open(Harness harness, IEngine engine, string folder, SessionRecord? record, TextWriter screen)
+    {
+        try
+        {
+            var answer = harness.Ask(engine, Harness.FirstAct, folder, step =>
+            {
+                if (step.Call is { } call && step.Text.Length == 0) screen.WriteLine($"> {call.Action} {string.Join(' ', call.Args)}".TrimEnd());
+                else if (step.Call is { } done) { record?.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
+            });
+            record?.Answer(answer);
+            screen.WriteLine(answer);
+            return answer;
+        }
+        catch (InvalidOperationException e)
+        {
+            screen.WriteLine("nst: " + e.Message);
+            return "nst: " + e.Message;
+        }
     }
 
     /// <summary>A typed or pasted line without the terminal's control sequences, such as the bracketed-paste marks a pane wraps text in.</summary>

@@ -26,7 +26,7 @@ public sealed class HarnessTests
         var home = Path.Combine(root, "home");
         Directory.CreateDirectory(Path.Combine(home, ".nst"));
         File.WriteAllText(Path.Combine(home, ".nst", "machine.json"), $$"""{"WorkRoots":["{{root.Replace('\\', '/')}}"]}""");
-        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), [call.Action, .. call.Args])
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "nst"), call.Action == Harness.Bare ? [] : [call.Action, .. call.Args])
             { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["HOME"] = start.Environment["USERPROFILE"] = home;
         using var nst = Process.Start(start)!;
@@ -201,5 +201,39 @@ public sealed class HarnessTests
         if (refused is null) Assert.Null(why);
         else Assert.Contains(refused, why);
         Assert.Contains("over a note's 3 lines and 240 characters", Harness.ConsumerEnd(told, new string('a', 241), "x", 3, 240));
+    }
+
+    [Fact]
+    public void A_new_session_first_runs_nst_with_no_arguments()
+    {
+        var engine = new Scripted("""TOOL {"action":"nst","args":[]}""", "ready");
+        var screen = new StringWriter();
+        var answer = AgentSession.Open(new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5), engine, root, null, screen);
+        Assert.Equal(Harness.FirstAct, engine.Sent[0]);
+        Assert.Equal("RESULT nst exit 0\n" + Nst(new(Harness.Bare, [], null), root).Text, engine.Sent[1]);
+        Assert.Equal("ready", answer);
+        Assert.StartsWith("> nst" + Environment.NewLine, screen.ToString());
+    }
+
+    [Fact]
+    public void Nst_as_a_tool_takes_no_args()
+    {
+        var engine = new Scripted("""TOOL {"action":"nst","args":["read"]}""", "ok");
+        new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5).Ask(engine, "go", root);
+        Assert.StartsWith("RESULT nst exit 1", engine.Sent[1]);
+        Assert.Contains("takes no args", engine.Sent[1]);
+    }
+
+    [Fact]
+    public void The_system_prompt_starts_with_the_global_line_word_for_word()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(root, "profile", ".claude")).Parent!.FullName;
+        Assert.Equal("", Harness.Global(home));
+        File.WriteAllText(Path.Combine(home, ".claude", "CLAUDE.md"), "Use only the one tool.\n");
+        Assert.Equal("Use only the one tool.", Harness.Global(home));
+        var mine = Harness.Global(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        Assert.StartsWith(mine, Harness.SystemPrompt(AgentPanes.ProducerTab));
+        Assert.StartsWith(mine, Harness.SystemPrompt());
+        Assert.Contains($"- {Harness.Bare}  nst with no arguments", Harness.SystemPrompt());
     }
 }
