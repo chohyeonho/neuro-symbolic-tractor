@@ -33,11 +33,13 @@ public sealed partial class EpisodeStore(string dir)
         _ when !IdShape().IsMatch(episode.Id) => $"episode id {episode.Id} is not letters, digits, '_', '.' or '-'",
         { Situation: null } or { Situation.Words: null or "" } => $"episode {episode.Id} needs his line",
         { Situation.Form: null } => $"episode {episode.Id} needs the words of his line's form, even none",
+        _ when episode.Situation.Form.Any(string.IsNullOrWhiteSpace) => $"episode {episode.Id} has an empty word in his line's form",
         { Act: null or "" } => $"episode {episode.Id} needs my act",
         _ when !Enum.IsDefined(episode.Feeling) => $"episode {episode.Id} has a feeling nobody named",
         { Cause: null or "" } => $"episode {episode.Id} needs its cause",
         { ShouldHaveDone: null or "" } => $"episode {episode.Id} needs what I should have done",
         { Related: null } => $"episode {episode.Id} needs its related ids, even none",
+        _ when episode.Related.Any(string.IsNullOrWhiteSpace) => $"episode {episode.Id} has an empty related id",
         _ => null,
     };
 
