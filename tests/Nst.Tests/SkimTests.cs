@@ -107,6 +107,25 @@ public sealed class SkimTests : IDisposable
     }
 
     [Fact]
+    public void Keeps_skims_first_lines_within_the_cap_and_says_how_many_it_left_out()
+    {
+        var output = new StringWriter { NewLine = "\n" };
+        Skim.Print(output, string.Join('\n', Enumerable.Range(1, 30).Select(n => $"line {n}")), maxLines: 10, maxChars: 10_000);
+        var printed = output.ToString().TrimEnd('\n').Split('\n');
+        Assert.Equal(10, printed.Length);
+        Assert.Equal("line 9", printed[8]);
+        Assert.Equal("nst skim: 21 more lines of skim's output left out by nst's output cap", printed[9]);
+    }
+
+    [Fact]
+    public void Prints_skims_output_whole_when_it_fits()
+    {
+        var output = new StringWriter { NewLine = "\n" };
+        Skim.Print(output, "open lines 2", maxLines: 10, maxChars: 10_000);
+        Assert.Equal("open lines 2\n", output.ToString());
+    }
+
+    [Fact]
     public void Gives_the_line_to_add_when_the_machine_file_names_no_skim()
     {
         var (code, output) = Run("window lines", named: false);
