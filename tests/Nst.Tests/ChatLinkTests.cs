@@ -203,6 +203,19 @@ public sealed class ChatLinkTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_blocked_stop_ends_at_the_owners_next_message_when_no_reply_goes_on(bool attachment)
+    {
+        var file = Path.Combine(root, "t.jsonl");
+        // The owner presses Esc in the producer pane before the continued reply is written: the agent writes an owner line.
+        var (lines, held, _) = Blocked("hi", "first try", "answer: hi", attachment);
+        Append(file, lines[..held]);
+        Append(file, Chained(Owner("[Request interrupted by user]"), "i1", "h4"));
+        Assert.Equal(["first try"], new Transcript(file).After(0).Where(e => e.EndsTurn).Select(e => e.Text));
+    }
+
     [Fact]
     public void A_stop_the_agent_goes_on_from_after_a_meta_line_does_not_end_the_turn()
     {

@@ -94,15 +94,20 @@ public sealed class Transcript(string file)
     }
 
     /// <summary>Whether the turn ended at the reply block at i: the first later line that says anything is not a block of the
-    /// same reply, a reply on the same owner's chain, or a Stop hook's block of the stop.</summary>
+    /// same reply, a reply on the same owner's chain, or a Stop hook's block of the stop; after a block, the owner's next
+    /// message ends it there.</summary>
     bool Ended(int i)
     {
         var line = lines[i];
+        var blocked = false;
         for (var j = i + 1; j < lines.Count; j++)
         {
             var next = lines[j];
             if (next.Role == "assistant") return next.Message != line.Message && !(next.Owner is { } owner && owner == line.Owner);
-            if (next.After != Says.Nothing) return next.After == Says.Ended;
+            // After a block only the continued reply or the owner's next message says anything; the owner's message ends the turn at the block.
+            if (blocked) { if (next.Role == "user") return true; continue; }
+            if (next.After == Says.Blocked) blocked = true;
+            else if (next.After == Says.Ended) return true;
         }
         // A Stop hook may still block the stop, and the agent writes nothing while one runs, so the last line ends nothing yet.
         return false;

@@ -10,9 +10,10 @@ moved it. The tab runs `nst chat`, which is the chat window. The window reads wh
 to the producer agent's pane. It then reads the producer's answer from the producer's transcript, which is the JSONL
 record the agent writes for each session. It never reads the answer from the producer pane's screen. The answer is
 everything the producer replies until its turn ends. A stop that a Stop hook blocks does not end the turn, so the reply
-the producer gives after the block is part of the same answer. Every message, and how far it got, is kept in a journal,
-a JSON file next to the machine file. A window that stops, for any reason, picks up from that journal when it starts
-again.
+the producer gives after the block is part of the same answer. If the owner's next message comes before any such reply,
+as when the owner interrupts the producer, the turn ended at the block. Every message, and how far it got, is kept in a
+journal, a JSON file next to the machine file. A window that stops, for any reason, picks up from that journal when it
+starts again.
 
 The clauses below describe the window through four parts:
 
