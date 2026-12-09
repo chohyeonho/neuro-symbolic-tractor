@@ -156,8 +156,8 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness with check as its turn check in place of its own.</summary>
     public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching };
 
-    /// <summary>This harness, with its turn check, handing the engine before each line what recalled gives, then what grounds gives.</summary>
-    /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.
+    /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
+    /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
     public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
         new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, Researching = Researching };
 
@@ -168,12 +168,13 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// a line saying why refuses the end, and null lets it end.</summary>
     public Func<IReadOnlyList<ToolCall>, string, string, string?>? TurnCheck { get; init; }
 
-    /// <summary>What nst hands the engine before a line that begins a turn, given that line and the session's last act, such as
-    /// the episodes the line recalls; empty hands nothing. The engine gets it with the line, so no model chooses to look.</summary>
+    /// <summary>What nst hands the engine before a line that begins a turn, under the ground, given that line and the session's last
+    /// act, such as the episodes the line recalls; empty hands nothing. The engine gets it with the line, so no model chooses to look.</summary>
     public Func<string, string, string>? Recalled { get; init; }
 
-    /// <summary>What nst hands the engine under the recalled text, given the line that begins a turn: the ground the line is weighed
-    /// by, such as the theory it touches; empty hands nothing. When it gives text, Weighing follows it.</summary>
+    /// <summary>What nst hands the engine first, above the recalled text, given the line that begins a turn: the ground the line is
+    /// weighed by, such as the theory it touches, which seldom goes stale while a remembered means does; empty hands nothing. When it
+    /// gives text, Weighing follows it at once.</summary>
     public Func<string, string>? Grounds { get; init; }
 
     /// <summary>The full path of the list where the owner decides by ticking an option, which Weighing names; empty when not given.</summary>
@@ -204,7 +205,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     {
         var line = at is { } written ? Stamped(text, written) : text;
         var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing(Decisions) : "";
-        var before = (Recalled?.Invoke(text, lastAct) ?? "") + ground;
+        var before = ground + (Recalled?.Invoke(text, lastAct) ?? "");
         var handed = before.Length > 0 ? $"{before}\nThe line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();

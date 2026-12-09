@@ -71,8 +71,9 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
     /// recall, so a session started before nst model-install recalls once the model is there.</summary>
     static readonly Lazy<Embedder> Shared = new(() => new Embedder(), LazyThreadSafetyMode.PublicationOnly);
 
-    /// <summary>What nst hands the engine with his line: each episode his line, my last act and my feeling recall, with what I
-    /// wrote, his line, the principle line it broke, the cause and what I should have done; empty when the hippocampus recalls none.</summary>
+    /// <summary>What nst hands the engine with his line, under the theory: each episode his line, my last act and my feeling recall,
+    /// with its date, what I wrote, his line, the principle line it broke, the cause and what I should have done; empty when the
+    /// hippocampus recalls none.</summary>
     /// <remarks>Recall picks the episodes by their cues, so no model judges which to hand, and hands none a later episode
     /// corrects. A recall that cannot run says why in
     /// what it hands, so the turn still goes on.</remarks>
@@ -83,10 +84,10 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             if (store.All().Count == 0) return "";
             var recalled = new Recall(store, Shared.Value, Gpu.Shared, Settings.Positive("RecallLimit")).For(new(line, act, feeling), new Store().Strategy());
             if (recalled.Count == 0) return "";
-            var text = new System.Text.StringBuilder("nst recalled these episodes for the line below; each is a slip of mine he pointed out:\n");
+            var text = new System.Text.StringBuilder("nst recalled these episodes for the line below; each is a slip of mine he pointed out, a means dated as it was remembered, which may have gone stale where theory seldom does:\n");
             foreach (var (e, _, byCause) in recalled)
             {
-                text.AppendLine($"- {e.Id} ({e.Feeling}){(byCause ? ", linked by its cause" : "")}");
+                text.AppendLine($"- {e.Id} ({e.Feeling}), {e.At.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}{(byCause ? ", linked by its cause" : "")}");
                 text.AppendLine($"  I wrote: {e.Act}");
                 text.AppendLine($"  his line: {e.Situation.Words}");
                 if (e.Broke is { } broke) text.AppendLine($"  the principle line it broke: {broke}");
