@@ -329,6 +329,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                     if (r.SendFailedAt is { } failed) Deliver(r, link, failed);
                     else Send(r, link);
                 }
+                // A tab gone during the wait leaves the link this run held, which still reads the transcript the task may land in.
+                else if (r.SendFailedAt is { } failed && links.TryGetValue(r.Id, out var held)) Deliver(r, held, failed);
                 else if (r.Tries >= limits.HandTries) Fail(r, Spent(r.Reason ?? "the handoff stopped during it"));
                 else Open(Put(r with { Tries = r.Tries + 1, Mark = 0, SendFailedAt = null }));
                 break;
@@ -377,6 +379,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             // A failed send may still have been queued, so the transcript decides whether the consumer has the task; the wait is
             // journaled and read on in later steps, so it holds up no other order and survives a restart.
             Put(r with { SendFailedAt = clock.GetUtcNow(), Reason = ChatWindow.Line(e.Message) });
+            links[r.Id] = link;
             before = null;
             return;
         }
@@ -407,6 +410,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     void Spend(OrderRecord r, string why)
     {
         before = null;
+        // A fresh try never reads the link of the spent one.
+        links.Remove(r.Id);
         r = r with { SendFailedAt = null };
         if (r.Tries >= limits.HandTries) Fail(r, Spent(why));
         else Put(r with { State = OrderState.Queued, Reason = ChatWindow.Line(why) });

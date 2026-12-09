@@ -422,6 +422,22 @@ public sealed class HandoffContractTests : IDisposable
     }
 
     [Fact]
+    public void C12_a_failed_send_whose_tab_closes_during_the_wait_is_not_sent_again()
+    {
+        var first = true;
+        var tabs = new FakeTabs { Make = _ => { var c = new FakeConsumer { FailSends = first ? 1 : 0, QueueFailed = true, QueueAfterReads = 2 }; first = false; return c; } };
+        var pane = new FakePane();
+        Queue("fix");
+        var handoff = Make(pane, tabs);
+        Assert.True(handoff.Step());
+        tabs.Drop("consumer-1");
+        Drain(handoff);
+        Assert.Single(tabs.Opens);
+        Assert.Equal(1, tabs.Delivered("fix"));
+        Assert.Equal(Handed(1, Work) + Result(1, "done: fix"), pane.Shown.ToString());
+    }
+
+    [Fact]
     public void C13_a_consumer_that_exits_mid_work_fails_its_order_once_and_the_next_order_goes_on()
     {
         var tabs = new FakeTabs { Make = label => new FakeConsumer { ExitOnSend = label == "consumer-1" } };
