@@ -42,13 +42,16 @@ public sealed class Producer
         double Distance(Strategy c) => c.Weights.Zip(current.Weights).Sum(w => Math.Abs((double)w.First - w.Second));
         var better = grid.Select((c, i) => (Candidate: c, Order: i, Solved: solved[i + 1], Distance: Distance(c)))
             .Where(x => x.Solved > solved[0]).ToList();
-        // Distances within Tie of the first distance of a tier share that tier, so float error never splits a tie.
+        // Within one solved count, distances within Tie of the first distance of a tier share that tier, so float error never splits a tie.
         var tiers = new Dictionary<int, int>();
-        var (tier, start) = (-1, double.NegativeInfinity);
-        foreach (var x in better.OrderBy(x => x.Distance))
+        foreach (var level in better.GroupBy(x => x.Solved))
         {
-            if (x.Distance - start > Tie) (tier, start) = (tier + 1, x.Distance);
-            tiers[x.Order] = tier;
+            var (tier, start) = (-1, double.NegativeInfinity);
+            foreach (var x in level.OrderBy(x => x.Distance))
+            {
+                if (x.Distance - start > Tie) (tier, start) = (tier + 1, x.Distance);
+                tiers[x.Order] = tier;
+            }
         }
         return [.. better.OrderByDescending(x => x.Solved).ThenBy(x => tiers[x.Order]).ThenBy(x => x.Order).Select(x => x.Candidate)];
     }

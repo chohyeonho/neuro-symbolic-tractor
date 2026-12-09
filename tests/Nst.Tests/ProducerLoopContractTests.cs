@@ -251,6 +251,20 @@ public sealed class ProducerLoopContractTests : IDisposable
     public void C08_ties_are_ordered_by_distance_to_the_current_strategy_then_by_grid_order() =>
         Assert.Equal(Expected, new Producer(World(), Step).Propose(Known, Current));
 
+    [Fact]
+    public void C08_a_candidate_that_solves_fewer_does_not_split_a_tie_among_those_that_solve_more()
+    {
+        // Against this current strategy, (0, 0.6, 0.4) is about 0.66666571 away, (0.5, 0, 0.5) about 0.66666668 and (0.4, 0.6, 0)
+        // about 0.66666767. The two that solve both problems are within the tie of each other, so grid order puts (0.4, 0.6, 0)
+        // first; the one that solves only k0 is nearer than both and must not start their tier. A grid of tenths holds all three.
+        Strategy[] both = [new(0.5f, 0f, 0.5f), new(0.4f, 0.6f, 0f)];
+        var retrieval = new FakeRetrieval();
+        retrieval.Rules["k0"] = s => s.Equals(new Strategy(0f, 0.6f, 0.4f)) || both.Contains(s);
+        retrieval.Rules["k1"] = s => both.Contains(s);
+        Strategy[] expected = [new(0.4f, 0.6f, 0f), new(0.5f, 0f, 0.5f), new(0f, 0.6f, 0.4f)];
+        Assert.Equal(expected, new Producer(retrieval, 0.1f).Propose([P("k0"), P("k1")], new Strategy(0.33333284f, 0.33333334f, 0.33333382f)));
+    }
+
     public static TheoryData<float> NotDividingOne => new() { float.NaN, 0f, -0.25f, 1.5f, 0.3f, 0.4f, 0.15f };
 
     [Theory]
