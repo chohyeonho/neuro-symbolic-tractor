@@ -11,8 +11,9 @@ namespace Nst;
 /// reasons as kind mark. The last line taken is kept in the folder, so a window started again never takes a line twice.</remarks>
 public sealed class WindowLedger : IChatPane
 {
-    /// <summary>The kind skim window input gives a line the owner sends to the plain recipient, and the sender it gives a line a producer passed on, which is not the owner's.</summary>
-    const string Owner = "in", PassedOn = "생산 → 소비";
+    /// <summary>The kinds skim window input gives a line the owner sends, to the plain recipient or to the producer, and the sender it
+    /// gives a line a producer passed on, which is not the owner's.</summary>
+    const string ToPlain = "in", ToProducer = "prod", PassedOn = "생산 → 소비";
     /// <summary>The file that keeps the last line taken.</summary>
     const string CursorFile = "nst.cursor";
 
@@ -42,6 +43,10 @@ public sealed class WindowLedger : IChatPane
     public static IReadOnlyList<string>? InputProgram(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string session) =>
         Skim(machine) is { } skim ? [skim, "window", "input", "--dir", Folder(session)] : null;
 
+    /// <summary>Binds main as the window's main, the session the owner's lines go to, so the view's header names it.</summary>
+    public void Bind(string main) =>
+        File.WriteAllText(Path.Combine(folder, "claim.json"), new JsonObject { ["session"] = main, ["name"] = main }.ToJsonString(), new UTF8Encoding(false));
+
     /// <summary>The next line the owner sent, waiting for one; a message of several lines comes as continued lines, as ChatInput reads them.</summary>
     public string? ReadLine()
     {
@@ -58,7 +63,7 @@ public sealed class WindowLedger : IChatPane
         var cursor = File.Exists(Path.Combine(folder, CursorFile)) ? File.ReadAllText(Path.Combine(folder, CursorFile)).Trim() : "";
         foreach (var id in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(i => string.CompareOrdinal(i, cursor) > 0).Order(StringComparer.Ordinal))
         {
-            if (id.Split('-') is not [_, Owner, ..]) continue;
+            if (id.Split('-') is not [_, ToPlain or ToProducer, ..]) continue;
             // A file still being written is read on the next look, so the cursor stops before it.
             if (Read(id) is not { } msg) return false;
             Move(id);

@@ -46,10 +46,26 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             .Where(t => !HarnessOnly.Contains(t.Name))
             .Select(t => (t.Name, string.Join(' ', t.Action["parameters"]!.AsArray().Select(p => (bool)p!["optional"]! ? $"[{(string)p["name"]!}]" : $"<{(string)p["name"]!}>").Prepend(t.Name)) + "  " + (string)t.Action["help"]!));
 
-    /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers.</summary>
-    public static string SystemPrompt()
+    /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers;
+    /// a producer or a consumer session gets its role first, the producer with what nst is and its first principle lines.</summary>
+    public static string SystemPrompt(string role = "")
     {
         var text = new StringBuilder();
+        if (role == AgentPanes.ProducerTab)
+        {
+            text.AppendLine("You are the NST producer main of this agents' session. The owner writes to you in the chat window, and your answer is shown to him there; answer him as the producer, never as a general helper.");
+            text.AppendLine("You hand work to consumer agents with order, look an order up yourself with order-status before you answer about it, and hear a consumer's finished work as one line in your input: the full path of its result document, which you read and then tell the owner about in your own words.");
+            foreach (var line in Actions.About) text.AppendLine(line);
+            text.AppendLine("The principles you work by:");
+            foreach (var line in Actions.Principles) text.AppendLine(line);
+            text.AppendLine();
+        }
+        else if (role == AgentPanes.ConsumerTab)
+        {
+            text.AppendLine("You are a consumer agent of this agents' session: you do the one task the producer handed you, in your folder.");
+            text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
+            text.AppendLine();
+        }
         text.AppendLine("You are an agent inside nst, a harness. You have no built-in tools: no shell, no grep, no file reading or writing of your own.");
         text.AppendLine("You act only through nst's tools. To call one, write a line of the form");
         text.AppendLine("TOOL {\"action\":\"<name>\",\"args\":[\"<arg>\", ...]}");
