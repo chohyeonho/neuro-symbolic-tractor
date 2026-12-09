@@ -322,55 +322,91 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-status", "print what the order journal holds for order id: its state, its consumer tab, and its result or why it failed; look an order up here yourself before you answer about it", 3)]
-    public static int Status(TextWriter output, string id)
+    [NstAction("order-status", "print what the order journal holds for order id: its state, its consumer tab, and its result or why it failed; look an order up here yourself before you answer about it; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose journal is then read even when this session holds the same id", 3)]
+    public static int Status(TextWriter output, string id, string session = "")
     {
-        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
-        var (journal, earlier) = Holding(session, id);
+        var here = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        if (Holding(output, here, id, session) is not { } held) return 1;
+        var (journal, earlier, own) = held;
         var code = Status(output, journal, id);
-        if (code == 0) output.WriteLine(earlier is null ? $"session: {session}, this one" : $"session: {earlier}, an earlier one; this session {session} journaled no order {ChatWindow.Line(id)}");
+        if (code == 0)
+            output.WriteLine(earlier is null ? $"session: {here}, this one"
+                : own ? $"session: {earlier}, an earlier one; this session {here} holds an order {ChatWindow.Line(id)} of its own"
+                : $"session: {earlier}, an earlier one; this session {here} journaled no order {ChatWindow.Line(id)}");
         return code;
     }
 
-    /// <summary>The journal that holds order id: this session's when it does, else the newest earlier session's that does, with that
-    /// session's name; this session's, which then says there is none, when no journal holds it.</summary>
-    /// <remarks>This session's order wins an id both hold, so an order the producer journaled is never hidden by an older one.</remarks>
-    static (OrderJournal Journal, string? Earlier) Holding(string session, string id)
+    /// <summary>The journal that holds order id, with the name of the earlier session it is of, or null for this session's, and
+    /// whether this session holds the id itself. With no session named: this session's when it holds the id, else the newest
+    /// earlier session's that does; this session's, which then says there is none, when no journal holds it. With one named:
+    /// that session's journal, or null, with the reason written, when no journal of that name is found.</summary>
+    /// <remarks>This session's order wins an id both hold unless the earlier session is named, so an order the producer journaled is
+    /// never hidden by an older one, and the older one is still reached.</remarks>
+    static (OrderJournal Journal, string? Earlier, bool Own)? Holding(TextWriter output, string here, string id, string session)
     {
-        var current = new OrderJournal(OrderJournal.Of(session));
-        if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || current.Records().Any(r => r.Id == n)) return (current, null);
-        foreach (var (name, journal) in OrderJournal.Earlier(session))
+        var current = new OrderJournal(OrderJournal.Of(here));
+        var numbered = long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n);
+        var own = numbered && current.Records().Any(r => r.Id == n);
+        var named = session.Trim();
+        if (named.Length == 0 ? !numbered || own : string.Equals(named, here, StringComparison.OrdinalIgnoreCase)) return (current, null, own);
+        (OrderJournal Journal, string Name)? first = null;
+        foreach (var (name, journal) in OrderJournal.Earlier(here))
+        {
+            if (named.Length > 0 && !string.Equals(name, named, StringComparison.OrdinalIgnoreCase)) continue;
+            if (named.Length > 0) first ??= (journal, name);
             try
             {
-                if (journal.Records().Any(r => r.Id == n)) return (journal, name);
+                if (numbered && journal.Records().Any(r => r.Id == n)) return (journal, name, own);
             }
             // An earlier journal that cannot be read holds no order to reach; the next one is tried.
             catch (InvalidOperationException) { }
-        return (current, null);
+        }
+        if (named.Length == 0) return (current, null, own);
+        // The named session's journal then says itself that it holds no such order.
+        if (first is { } f) return (f.Journal, f.Name, own);
+        output.WriteLine($"nst: no order journal of a session {ChatWindow.Line(named)} is found beside this session's or in the folders directly below; this session is {here}");
+        return null;
     }
 
-    [NstAction("consumer-tab", "print the last lines order id's consumer tab shows, as Herdr reads them, so you see what its consumer did without asking the owner to look", 3)]
-    public static int Tab(TextWriter output, string id)
+    /// <summary>The label of order id's consumer tab in this session: consumer-id, or, for an order of the earlier session whose id
+    /// this session holds too, consumer-id-session, which names where it is from and is no order's label here.</summary>
+    static string Label(long id, string? earlier, bool own) => earlier is not null && own ? $"consumer-{id}-{earlier}" : $"consumer-{id}";
+
+    [NstAction("consumer-tab", "print the last lines order id's consumer tab shows, as Herdr reads them, so you see what its consumer did without asking the owner to look; session, such as nst-2dcc83ffbe42, names the earlier session of an order consumer-reopen opened again, whose tab is then the one read", 3)]
+    public static int Tab(TextWriter output, string id, string session = "")
     {
-        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        var here = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        string? label = null;
+        if (session.Trim().Length > 0 && long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+        {
+            // The same label consumer-reopen gave the tab of that session's order.
+            if (Holding(output, here, id, session) is not { } held) return 1;
+            label = Label(n, held.Earlier, held.Own);
+        }
+        return TabIn(output, id, here, label);
+    }
+
+    /// <summary>Prints the last lines of the tab labelled label in session, or of order id's consumer tab when none is given.</summary>
+    static int TabIn(TextWriter output, string id, string session, string? label)
+    {
         var herdr = Herdr.Pinned();
         string? Read(string label) =>
             herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } tab && herdr.Agents(session).FirstOrDefault(a => a.Tab == tab).Pane is { Length: > 0 } pane
                 ? herdr.Read(new Herdr.Session(session, pane), pane)
                 : null;
-        return Tab(output, id, Read, Math.Min(Settings.Positive("TabReadLines"), Actions.MaxOutputLines - Actions.ReasonLines - 1), Actions.MaxOutputChars - Actions.ReasonChars);
+        return Tab(output, id, Read, Math.Min(Settings.Positive("TabReadLines"), Actions.MaxOutputLines - Actions.ReasonLines - 1), Actions.MaxOutputChars - Actions.ReasonChars, label);
     }
 
     /// <summary>Prints at most lines of the last lines read gives for order id's consumer tab, and no more characters than chars;
-    /// refused when id is no order id or its tab is not open.</summary>
-    public static int Tab(TextWriter output, string id, Func<string, string?> read, int lines, int chars)
+    /// refused when id is no order id or its tab is not open. The tab is the one labelled tab, or consumer-id when none is given.</summary>
+    public static int Tab(TextWriter output, string id, Func<string, string?> read, int lines, int chars, string? tab = null)
     {
         if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
         {
             output.WriteLine($"nst: consumer-tab takes an order id, not {ChatWindow.Line(id)}");
             return 1;
         }
-        var label = $"consumer-{n}";
+        var label = tab ?? $"consumer-{n}";
         if (read(label) is not { } text)
         {
             output.WriteLine($"nst: no tab {label} is open; order-status {n} tells how its order ended");
@@ -445,12 +481,14 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines", 3)]
-    public static int Reopen(TextWriter output, string id)
+    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply", 3)]
+    public static int Reopen(TextWriter output, string id, string session = "")
     {
         var machine = Settings.Machine();
-        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
-        var (journal, earlier) = Holding(session, id);
+        var from = session;
+        session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        if (Holding(output, session, id, from) is not { } held) return 1;
+        var (journal, earlier, own) = held;
         if (Find(output, journal, id) is not { } r) return 1;
         var files = AgentFiles.Of(machine);
         if ((r.Session ?? Recorded(files, r)) is not { } consumer)
@@ -461,10 +499,11 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (r.Session is null) journal.Put(r with { Session = consumer });
         var herdr = Herdr.Pinned();
         var panes = new AgentPanes(herdr);
-        var label = Label(r);
+        // An earlier session's order whose id this session holds too takes a label of its own, so it never takes that order's tab.
+        var label = Label(r.Id, earlier, own);
         if (herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } open)
         {
-            if (panes.RunsAgent(session, open, files.Session)) { output.WriteLine($"nst: {label} is open and its consumer runs; read it with consumer-tab {r.Id}"); return 1; }
+            if (panes.RunsAgent(session, open, files.Session)) { output.WriteLine($"nst: {label} is open and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
             // A tab left with no consumer running in it holds the label, so it closes first.
             herdr.CloseTab(new(session, ""), open);
         }
