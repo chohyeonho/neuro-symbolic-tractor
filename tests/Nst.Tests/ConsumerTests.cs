@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Nst.Tests;
@@ -89,7 +88,7 @@ public sealed class ConsumerTests(InstalledModel model) : IDisposable
     public void Retrieve_prints_what_the_stored_strategy_retrieves()
     {
         var store = new Store(Path.Combine(root, "store"));
-        store.Record(new(0.6f, 0.3f, 0.1f), approved: true, new JsonObject());
+        store.Record(new(0.6f, 0.3f, 0.1f), approved: true, StoreTests.Passed());
         using var embedder = new Embedder(model.Home);
         using var output = new StringWriter();
         Assert.Equal(0, Consumer.RetrieveWith(output, Path.Combine(Repo.Root, "knowledge", "baked.json"), "what language should the warning a compiler shows be in", store, embedder));

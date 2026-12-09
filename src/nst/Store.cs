@@ -17,8 +17,11 @@ public sealed class Store(string dir)
     public string Partial => $"{Active}.{Environment.ProcessId}.partial";
 
     /// <summary>The approved strategy, or the initial one from the settings before any approval.</summary>
+    /// <remarks>Refused, with the principle line Article 0 keeps, when an approved line of the history did not pass the
+    /// verifier or set an approving part, or when the active strategy is not the last approved candidate.</remarks>
     public Strategy Strategy()
     {
+        if (Breach() is { } breach) throw new InvalidOperationException(breach);
         var strategy = File.Exists(Active)
             ? JsonSerializer.Deserialize<Strategy>(File.ReadAllText(Active))
             : new([.. Settings.Value("InitialStrategy").Split(';').Select(v => float.Parse(v, CultureInfo.InvariantCulture))]);
@@ -33,6 +36,8 @@ public sealed class Store(string dir)
     /// no approval either.</remarks>
     public void Record(Strategy candidate, bool approved, JsonObject evidence)
     {
+        if (approved && Article0.Breach(Part.Weights, "the weights", Article0.Passed(evidence), "the approval of this candidate") is { } breach)
+            throw new InvalidOperationException(breach);
         Directory.CreateDirectory(dir);
         var line = new JsonObject
         {
@@ -47,6 +52,23 @@ public sealed class Store(string dir)
             File.Move(Partial, Active, overwrite: true);
         }
         File.AppendAllText(History, line.ToJsonString() + "\n");
+    }
+
+    /// <summary>Why the store breaks Article 0, or null when every approved step on record is allowed and the active
+    /// strategy is the last of them.</summary>
+    string? Breach()
+    {
+        JsonNode? last = null;
+        foreach (var line in Records().Where(r => r["approved"] is JsonValue v && v.TryGetValue<bool>(out var a) && a))
+        {
+            var (part, sets) = Article0.PartOf(line["candidate"]);
+            if (Article0.Breach(part, sets, Article0.Passed(line["evidence"]), $"the approved history line at {line["at"]}") is { } breach) return breach;
+            last = line["candidate"];
+        }
+        if (!File.Exists(Active)) return null;
+        var active = JsonNode.Parse(File.ReadAllText(Active));
+        return last is not null && JsonNode.DeepEquals(active, last) ? null
+            : Article0.Breach(Article0.PartOf(active).Part, Article0.PartOf(active).Sets, false, $"{Active}, which no approved history line wrote,");
     }
 
     /// <summary>Every verdict, oldest first.</summary>
