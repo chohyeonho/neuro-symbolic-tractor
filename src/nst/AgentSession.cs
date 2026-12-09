@@ -165,6 +165,8 @@ public static partial class AgentSession
     static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role)
     {
         var harness = Configured(agent, role == AgentPanes.ConsumerTab);
+        // The producer's engine gets, with each line of the owner's, the episodes that line and its last answer recall.
+        if (role == AgentPanes.ProducerTab) harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "");
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {

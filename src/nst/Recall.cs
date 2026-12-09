@@ -61,7 +61,40 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             output.WriteLine($"  his line: {episode.Situation.Words}");
             output.WriteLine($"  cause: {episode.Cause}");
             output.WriteLine($"  instead: {episode.ShouldHaveDone}");
+            if (episode.Broke is { } broke) output.WriteLine($"  broke: {broke}");
         }
         return 0;
+    }
+
+    /// <summary>The embedder a session's recalls share, loaded at its first recall.</summary>
+    static readonly Lazy<Embedder> Shared = new(() => new Embedder());
+
+    /// <summary>What nst hands the engine with his line: each episode his line, my last act and my feeling recall, with what I
+    /// wrote, his line, the principle line it broke, the cause and what I should have done; empty when the hippocampus recalls none.</summary>
+    /// <remarks>Recall picks the episodes by their cues, so no model judges which to hand. A recall that cannot run says why in
+    /// what it hands, so the turn still goes on.</remarks>
+    public static string Handed(string line, string act, Feeling feeling, EpisodeStore store)
+    {
+        try
+        {
+            if (store.All().Count == 0) return "";
+            var recalled = new Recall(store, Shared.Value, Gpu.Shared, Settings.Positive("RecallLimit")).For(new(line, act, feeling), new Store().Strategy());
+            if (recalled.Count == 0) return "";
+            var text = new System.Text.StringBuilder("nst recalled these episodes for the line below; each is a slip of mine he pointed out:\n");
+            foreach (var (e, _, byCause) in recalled)
+            {
+                text.AppendLine($"- {e.Id} ({e.Feeling}){(byCause ? ", linked by its cause" : "")}");
+                text.AppendLine($"  I wrote: {e.Act}");
+                text.AppendLine($"  his line: {e.Situation.Words}");
+                if (e.Broke is { } broke) text.AppendLine($"  the principle line it broke: {broke}");
+                text.AppendLine($"  cause: {e.Cause}");
+                text.AppendLine($"  instead: {e.ShouldHaveDone}");
+            }
+            return text.ToString();
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return $"nst could not recall episodes for the line below: {e.Message}\n";
+        }
     }
 }
