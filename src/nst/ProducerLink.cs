@@ -231,7 +231,7 @@ public sealed class Transcript(string file)
         var reasons = new List<string>();
         foreach (var block in blocks)
         {
-            if (Text(block?["type"]) != "tool_result" || block?["is_error"] is not JsonValue error || error.GetValueKind() != JsonValueKind.True) continue;
+            if (block is null || Text(block["type"]) != "tool_result" || block["is_error"] is not JsonValue error || error.GetValueKind() != JsonValueKind.True) continue;
             var said = block["content"] is JsonArray parts
                 ? string.Join("\n", parts.Where(p => Text(p?["type"]) == "text").Select(p => Text(p?["text"]) ?? ""))
                 : Text(block["content"]) ?? "";
