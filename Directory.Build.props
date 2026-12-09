@@ -30,9 +30,9 @@
     <!-- The guard's allowlist: Allow.<program> lists, split by |, the shapes of that program's calls nst lets run; any other
          call is refused. {name} is a branch or file name, {path} a path no program reads as a switch, {deleted} such a path the call deletes, which may not hold
          a protected repository, {text} a word that is not a flag, {any} any word; ... after one matches one or more words.
-         It holds what the harness and the consumer run today: building and testing nst, running its actions, committing, and
+         It holds what the harness and the consumer run today: building, testing and installing nst, running its actions, committing, and
          opening, updating, reading and commenting on a pull request; gh runs nothing else, so it neither merges nor closes one. -->
-    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test | test --project {path} | test --project {path} -c Release" />
+    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test | test --project {path} | test --project {path} -c Release | run --project {path} -c Release -- install" />
     <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | log | log -n {text} | log --oneline -n {text} | log --oneline --all | log --oneline -n {text} --all | branch | branch -a | branch -v | branch -vv | branch --list | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch | fetch origin | rebase origin/{name} | push origin HEAD:{name}" />
     <NstSetting Include="Allow.gh" Value="pr create {any}... | pr edit {any}... | pr view | pr view {any}... | pr comment {any}..." />
     <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
