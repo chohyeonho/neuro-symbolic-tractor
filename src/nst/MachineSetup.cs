@@ -95,16 +95,11 @@ public static class MachineSetup
     /// <summary>Records that the agents' session whose stamp file is stamp was started with the machine file as it is now.</summary>
     public static void Record(string machineFile, string stamp) => File.WriteAllText(stamp, Sha(machineFile) + "\n");
 
-    /// <summary>The line that says every pane of the running session name must restart, when it was started with a machine file other
-    /// than the one at machineFile now, or before nst recorded which; null when it was started with this one.</summary>
+    /// <summary>Whether the running session whose stamp file is stamp was started with a machine file other than the one at machineFile
+    /// now, or before nst recorded which: the signal on which nst up starts every pane of it again.</summary>
     /// <remarks>Each pane reads the machine file when it starts, so a changed one reaches a pane only when the pane starts again.</remarks>
-    public static string? Older(string machineFile, string stamp, string name, string herdrExe)
-    {
-        var recorded = File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : null;
-        if (recorded == Sha(machineFile)) return null;
-        var why = recorded is null ? "was started before nst recorded which machine file it read" : "was started with an older machine file";
-        return $"nst: the agents' session {name} {why}, not {machineFile} as it is now; every pane must restart to read it: stop the session with {herdrExe} --session {name} session stop {name}, then run nst up again";
-    }
+    public static bool Older(string machineFile, string stamp) =>
+        (File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : null) != Sha(machineFile);
 
     static string Sha(string file) => Convert.ToHexStringLower(File.Exists(file) ? SHA256.HashData(File.ReadAllBytes(file)) : SHA256.HashData([]));
 }

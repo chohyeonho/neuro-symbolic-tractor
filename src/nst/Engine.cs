@@ -94,7 +94,9 @@ public sealed class ClaudeEngine : IEngine
     /// <summary>Whether claude holds a session under id: its transcript is in one of claude's project folders.</summary>
     static bool Holds(string id)
     {
-        var projects = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+        // claude keeps its sessions under CLAUDE_CONFIG_DIR when that is set, else under the home folder's .claude.
+        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } dir ? dir : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        var projects = Path.Combine(config, "projects");
         return Directory.Exists(projects) && Directory.EnumerateDirectories(projects).Any(p => File.Exists(Path.Combine(p, id + ".jsonl")));
     }
 
