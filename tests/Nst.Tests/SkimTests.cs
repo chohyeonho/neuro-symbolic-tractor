@@ -66,6 +66,45 @@ public sealed class SkimTests : IDisposable
     [InlineData("window")]
     public void Refuses_every_other_skim_call(string call) => Assert.Contains("Allow.skim", Guard().Reason("skim " + call, root));
 
+    /// <summary>At the producer's yes: asking ChatGPT, committing named paths and starting a successor from a brief, in the shapes the producer uses.</summary>
+    [Theory]
+    [InlineData("chatgpt ask --for 16:13 q.md 'a_답.md'")]
+    [InlineData("chatgpt ask --for '12-08 16:13' q.md a.md --continue")]
+    [InlineData("chatgpt ask --for 16:13 q.md a.md --dry-run")]
+    [InlineData("chatgpt ask --for 16:13 --for 16:15 q.md a.md")]
+    [InlineData("chatgpt ask-many --for 16:13 q1.md a1.md")]
+    [InlineData("chatgpt ask-many --for 16:13 q1.md a1.md --for 16:15 q2.md a2.md --for 16:17 q3.md a3.md")]
+    [InlineData("chatgpt ask-many --for 16:13 q1.md a1.md --for 16:15 q2.md a2.md --dry-run")]
+    [InlineData("commit --repo . --message-file m.txt -- Gate.cs tests/GateTest.cs")]
+    [InlineData("switch launch --brief tmp/handoff.md")]
+    [InlineData("switch launch --brief tmp/handoff.md --title 'dj-ㅏ'")]
+    [InlineData("switch launch --brief tmp/handoff.md --dry-run")]
+    public void Lets_through_asking_chatgpt_committing_and_a_successor_launch(string call) => Assert.Null(Guard().Reason("skim " + call, root));
+
+    /// <summary>A near miss of each: a program to run, a worktree launch, a missing --for or path list, or a stray flag.</summary>
+    [Theory]
+    [InlineData("chatgpt ask --for 16:13 q.md a.md --bridge C:/evil.exe")]
+    [InlineData("chatgpt ask q.md a.md")]
+    [InlineData("chatgpt ask --for 16:13 q.md")]
+    [InlineData("chatgpt ask-many --for 16:13 q1.md a1.md --bridge C:/evil.exe")]
+    [InlineData("chatgpt ask-many --for 16:13 q1.md")]
+    [InlineData("commit --repo . --message-file m.txt")]
+    [InlineData("commit --repo . --message-file m.txt -- -A")]
+    [InlineData("commit --repo . -- Gate.cs")]
+    [InlineData("switch launch --worktree path:C:/x --title t --line go --command 'claude --dangerously-skip-permissions'")]
+    [InlineData("switch launch --brief b.md --command calc")]
+    [InlineData("switch launch --brief b.md --repo C:/other")]
+    [InlineData("switch write --repo . --none")]
+    public void Refuses_a_near_miss_of_those_shapes(string call) => Assert.Contains("fits no shape in Allow.skim", Guard().Reason("skim " + call, root));
+
+    [Fact]
+    public void Refuses_chaining_or_help_on_the_new_shapes()
+    {
+        Assert.Contains("one command's worth", Run("commit --repo . --message-file m.txt -- a.cs; deploy").Out);
+        Assert.Contains("one command's worth", Run("switch launch --brief b.md | rm -rf C:/x").Out);
+        Assert.Contains("never hands skim", Run("chatgpt ask-many --help").Out);
+    }
+
     [Fact]
     public void Runs_skim_with_the_calls_words_and_prints_what_it_prints()
     {
