@@ -185,7 +185,7 @@ public static partial class AgentSession
             var lines = new BlockingCollection<string>();
             var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
             reader.Start();
-            // A new session's engine first runs nst with no arguments, so it holds what nst is before it answers anyone;
+            // A new session's engine opens holding what nst with no arguments prints, so it knows what nst is before it answers anyone;
             // the opening turn is nst's, not a task, so no turn check applies to it.
             if (earlier.Count == 0) Open(Configured(agent), engine, folder, record, screen);
             // An engine that ended cannot answer again, so the session ends with it, and the next nst up opens it anew.
@@ -229,13 +229,13 @@ public static partial class AgentSession
         finally { (Console.InputEncoding, Console.OutputEncoding) = (inCode, outCode); }
     }
 
-    /// <summary>Opens a new session: the engine is told its first act is nst with no arguments, each step shows on screen and
-    /// goes into the record, and the answer it gives is returned.</summary>
+    /// <summary>Opens a new session: the engine's first message carries what nst with no arguments prints, each step shows on
+    /// screen and goes into the record, and the answer it gives is returned. harness comes with no turn check, as Configured gives it.</summary>
     public static string Open(Harness harness, IEngine engine, string folder, SessionRecord? record, TextWriter screen)
     {
         try
         {
-            var answer = harness.Checked(Harness.OpeningEnd).Ask(engine, Harness.FirstAct, folder, step =>
+            var answer = harness.Ask(engine, Harness.FirstAct(), folder, step =>
             {
                 if (step.Call is { } call && step.Text.Length == 0) screen.WriteLine($"> {call.Action} {string.Join(' ', call.Args)}".TrimEnd());
                 else if (step.Call is { } done) { record?.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
