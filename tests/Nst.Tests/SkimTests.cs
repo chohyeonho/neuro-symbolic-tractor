@@ -1,0 +1,116 @@
+using Xunit;
+
+namespace Nst.Tests;
+
+/// <summary>nst skim runs skim's calls that fit Allow.skim, so a session whose only tool is nst still reads and answers his lines.</summary>
+public sealed class SkimTests : IDisposable
+{
+    readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+
+    static Guard Guard() => new(new Dictionary<string, IReadOnlyList<string>>(), "machine.json", _ => true);
+
+    /// <summary>A stand-in skim that prints its words and exits 0.</summary>
+    string FakeSkim()
+    {
+        var win = OperatingSystem.IsWindows();
+        var exe = Path.Combine(root, win ? "skim.cmd" : "skim");
+        File.WriteAllText(exe, win ? "@echo skim got %*\r\n@exit /b 0\r\n" : "#!/bin/sh\necho \"skim got $*\"\n");
+        if (!win) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return exe;
+    }
+
+    (int Code, string Out) Run(string call, bool named = true)
+    {
+        var machine = named ? new Dictionary<string, IReadOnlyList<string>> { ["Skim"] = [FakeSkim()] } : [];
+        var output = new StringWriter();
+        var code = Skim.RunWith(output, call, machine, Guard(), root);
+        return (code, output.ToString());
+    }
+
+    /// <summary>What the producer and its subs run: finding, code outlines, reading lines, and his window lines. A word outside ASCII
+    /// is quoted, as the guard reads every call.</summary>
+    [Theory]
+    [InlineData("find '피보나치 간격'")]
+    [InlineData("code outline src/Gate.cs")]
+    [InlineData("read C:/x/a.md --lines 10-20")]
+    [InlineData("window lines")]
+    [InlineData("window next")]
+    [InlineData("window wait --for '생산'")]
+    [InlineData("window close 16:13 --by answer")]
+    [InlineData("window close 16:13 --by 'dropped: asked twice'")]
+    [InlineData("window say --as '생산' --closes 16:13 'Done; the build passed.'")]
+    [InlineData("window report --as '소비' 'see 0c32684'")]
+    [InlineData("handoffs")]
+    [InlineData("handoffs close h12 --because 'output: done'")]
+    [InlineData("worker status")]
+    public void Lets_through_what_the_producer_reads_and_answers_with(string call) => Assert.Null(Guard().Reason("skim " + call, root));
+
+    /// <summary>Nothing that deploys, deletes, installs, launches, commits, opens a window or runs code.</summary>
+    [Theory]
+    [InlineData("deploy")]
+    [InlineData("rm C:/x")]
+    [InlineData("watch")]
+    [InlineData("hook PreToolUse")]
+    [InlineData("gate")]
+    [InlineData("build")]
+    [InlineData("commit --repo . --message-file m.txt")]
+    [InlineData("bye")]
+    [InlineData("switch launch x")]
+    [InlineData("chatgpt ask 'x'")]
+    [InlineData("window open")]
+    [InlineData("window overturn ee91 --to c781")]
+    [InlineData("window ledger-seed f.txt")]
+    [InlineData("window lines extra")]
+    [InlineData("window")]
+    public void Refuses_every_other_skim_call(string call) => Assert.Contains("Allow.skim", Guard().Reason("skim " + call, root));
+
+    [Fact]
+    public void Runs_skim_with_the_calls_words_and_prints_what_it_prints()
+    {
+        var (code, output) = Run("window close 16:13 --by answer");
+        Assert.Equal(0, code);
+        Assert.Contains("skim got window close 16:13 --by answer", output);
+    }
+
+    [Fact]
+    public void Refuses_a_call_outside_allow_skim_without_running_skim()
+    {
+        var (code, output) = Run("deploy");
+        Assert.Equal(1, code);
+        Assert.Contains("fits no shape in Allow.skim", output);
+        Assert.DoesNotContain("skim got", output);
+    }
+
+    [Theory]
+    [InlineData("window lines; rm -rf C:/x")]
+    [InlineData("window lines | find x")]
+    [InlineData("window lines && deploy")]
+    public void Refuses_a_call_of_more_than_one_command(string call)
+    {
+        var (code, output) = Run(call);
+        Assert.Equal(1, code);
+        Assert.Contains("one command's worth", output);
+        Assert.DoesNotContain("skim got", output);
+    }
+
+    [Theory]
+    [InlineData("window close --help")]
+    [InlineData("find -h")]
+    public void Never_hands_skim_help(string call)
+    {
+        var (code, output) = Run(call);
+        Assert.Equal(1, code);
+        Assert.Contains("never hands skim", output);
+        Assert.DoesNotContain("skim got", output);
+    }
+
+    [Fact]
+    public void Gives_the_line_to_add_when_the_machine_file_names_no_skim()
+    {
+        var (code, output) = Run("window lines", named: false);
+        Assert.Equal(1, code);
+        Assert.Contains("\"Skim\": [", output);
+    }
+}
