@@ -182,8 +182,32 @@ public static partial class AgentSession
             // The session's own engine learns its role; workers it starts get the plain prompt.
             using var engine = new ClaudeEngine(agent, folder, Harness.SystemPrompt(role, Settings.Machine().TryGetValue("OwnerName", out var owner) && owner.Count == 1 ? owner[0] : null), record.Id,
                 Carried(all, Settings.Positive("EarlierChars")));
-            var lines = new BlockingCollection<string>();
-            var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
+            // Each line keeps the time it came in, the time he wrote it, so the engine gets it with his line.
+            var lines = new BlockingCollection<(DateTime At, string Text)>();
+            var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add((DateTime.Now, Typed(l))); lines.CompleteAdding(); }) { IsBackground = true };
+            // A message is its first line and the lines pasted with it.
+            (DateTime At, string Text) Joined((DateTime At, string Text) first)
+            {
+                var message = new StringBuilder(first.Text);
+                while (lines.TryTake(out var more, PasteMs)) message.Append('\n').Append(more.Text);
+                return (first.At, message.ToString().Trim());
+            }
+            // Messages taken during a turn that are not his wait here for turns of their own, since their answers go elsewhere.
+            var later = new Queue<(DateTime At, string Text)>();
+            // The producer hears his lines in the middle of a turn: each is recorded as taken and handed to the running turn.
+            IReadOnlyList<Harness.OwnerLine> Arrived()
+            {
+                var his = new List<Harness.OwnerLine>();
+                while (lines.TryTake(out var first))
+                {
+                    var (at, said) = Joined(first);
+                    if (said.Length == 0) continue;
+                    if (!FromOwner(said)) { later.Enqueue((at, said)); continue; }
+                    record.Owner(said);
+                    his.Add(new(at, said));
+                }
+                return his;
+            }
             reader.Start();
             // A new session's engine first runs nst with no arguments, so it holds what nst is before it answers anyone;
             // the opening turn is nst's, not a task, so no turn check applies to it.
@@ -191,11 +215,13 @@ public static partial class AgentSession
             // An engine that ended cannot answer again, so the session ends with it, and the next nst up opens it anew.
             if (!engine.Alive) return 1;
             Report(screen, "idle");
-            foreach (var first in lines.GetConsumingEnumerable())
+            while (true)
             {
-                var message = new StringBuilder(first);
-                while (lines.TryTake(out var more, PasteMs)) message.Append('\n').Append(more);
-                var text = message.ToString().Trim();
+                (DateTime At, string Text) next;
+                if (later.TryDequeue(out var held)) next = held;
+                else if (lines.TryTake(out var first, Timeout.Infinite)) next = Joined(first);
+                else break;
+                var (at, text) = next;
                 if (text.Length == 0) continue;
                 Report(screen, "working");
                 using var idle = new Finally(() => Report(screen, "idle"));
@@ -206,7 +232,7 @@ public static partial class AgentSession
                     {
                         if (step.Call is { } call && step.Text.Length == 0) screen.WriteLine($"> {call.Action} {string.Join(' ', call.Args)}");
                         else if (step.Call is { } done) { record.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
-                    });
+                    }, FromOwner(text) ? at : null, role == AgentPanes.ProducerTab ? Arrived : null);
                     record.Answer(answer);
                     // The producer's answers are read in chat: the chat window prints those to the owner's messages, and one to
                     // a line nst or a consumer sent goes there from here; its own tab keeps a short note of each.

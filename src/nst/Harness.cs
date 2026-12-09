@@ -209,11 +209,20 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     /// <summary>How many words of the request in a row count as restating it.</summary>
     const int RestateWords = 6;
 
+    /// <summary>A line of the owner's that came in, with the time he wrote it.</summary>
+    public sealed record OwnerLine(DateTime At, string Text);
+
+    /// <summary>A line of the owner's as the engine gets it, after the time he wrote it, so an answer can name which line it answers.</summary>
+    public static string Stamped(string text, DateTime at) => $"At {at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)} the owner wrote:\n{text}";
+
     /// <summary>Asks the model in engine text, running every tool it calls in folder until it answers; each step goes to show.</summary>
-    /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.</remarks>
-    public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null)
+    /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.
+    /// at, when text is a line of the owner's, is the time he wrote it. arrived, when given, returns the lines of his that came in
+    /// since it was last called; each goes at the top of the next round's results, so the engine reads it during the turn, not after it.</remarks>
+    public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null, DateTime? at = null, Func<IReadOnlyList<OwnerLine>>? arrived = null)
     {
-        var handed = Recalled?.Invoke(text, lastAct) is { Length: > 0 } recalled ? $"{recalled}\nThe line:\n{text}" : text;
+        var line = at is { } written ? Stamped(text, written) : text;
+        var handed = Recalled?.Invoke(text, lastAct) is { Length: > 0 } recalled ? $"{recalled}\nThe line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
         var refused = 0;
@@ -239,6 +248,9 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             for (var i = 0; i < calls.Count; i++) if (calls[i].Action != "worker") results[i] = Result(calls[i], folder, show);
             for (var i = 0; i < calls.Count; i++) if (results[i].StartsWith($"RESULT {calls[i].Action} exit 0", StringComparison.Ordinal)) passed.Add(calls[i]);
             var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
+            // His lines that came in during the turn go first, so he is heard in the next round, not only after the turn ends.
+            if (arrived?.Invoke() is { Count: > 0 } his)
+                back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Stamped(h.Text, h.At))) + "\n\n" + back;
             reply = engine.Turn(back, Seen());
         }
         var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";
