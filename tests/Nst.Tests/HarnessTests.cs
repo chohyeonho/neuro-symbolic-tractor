@@ -99,7 +99,7 @@ public sealed class HarnessTests
         File.WriteAllText(file, "nothing here\n");
         var main = new Scripted($$"""TOOL {"action":"worker","args":["{{root.Replace('\\', '/')}}","read b.txt"]}""", "the worker read it");
         var worker = new Scripted(
-            $$"""TOOL {"action":"read","args":["{{file}}"]}""" + "\n" + """TOOL {"action":"worker","args":["C:/","go deeper"]}""" + "\n" + """TOOL {"action":"grep","args":["x"]}""",
+            $$"""TOOL {"action":"read","args":["{{file}}","1-"]}""" + "\n" + """TOOL {"action":"worker","args":["C:/","go deeper"]}""" + "\n" + """TOOL {"action":"grep","args":["x"]}""",
             "nothing here, says b.txt");
         var started = new List<string>();
         var answer = new Harness(folder => { started.Add(folder); return worker; }, Nst, Guard(), 5).Ask(main, "hand b.txt to a worker", root);
