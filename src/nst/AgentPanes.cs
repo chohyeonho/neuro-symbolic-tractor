@@ -293,15 +293,16 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>Whether nst runs in a terminal it can hand to Herdr to attach.</summary>
     static bool InTerminal => !Console.IsInputRedirected && !Console.IsOutputRedirected;
 
-    /// <summary>The folder the agents work in: the machine file's WorkFolder, else cwd.</summary>
-    public static string WorkFolder(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string cwd)
+    /// <summary>The owner's home repository, the one folder every agent starts in and reaches other projects from: the machine
+    /// file's Home, else cwd.</summary>
+    public static string Home(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string cwd)
     {
-        if (!machine.TryGetValue("WorkFolder", out var folder)) return cwd;
-        if (folder.Count != 1) throw new InvalidOperationException($"WorkFolder in this machine's file holds {folder.Count} paths; it takes one, the folder the agents work in.");
+        if (!machine.TryGetValue(MachineSetup.HomeKey, out var folder)) return cwd;
+        if (folder.Count != 1) throw new InvalidOperationException($"Home in this machine's file holds {folder.Count} paths; it takes one, the home repository agents start in.");
         if (!folder[0].StartsWith('~') && !Path.IsPathFullyQualified(folder[0]))
-            throw new InvalidOperationException($"WorkFolder {folder[0]} in this machine's file is relative; give the full path, since nst runs from any folder.");
+            throw new InvalidOperationException($"Home {folder[0]} in this machine's file is relative; give the full path, since nst runs from any folder.");
         var full = Settings.Full(folder[0]);
-        return Directory.Exists(full) ? full : throw new InvalidOperationException($"WorkFolder {full} in this machine's file is not a folder.");
+        return Directory.Exists(full) ? full : throw new InvalidOperationException($"Home {full} in this machine's file is not a folder.");
     }
 
     /// <summary>The machine file's AgentProgram, or null after saying it is missing.</summary>
@@ -324,7 +325,7 @@ public sealed class AgentPanes(Herdr herdr)
         return NstProgram("agent", consumer ? ConsumerTab : ProducerTab);
     }
 
-    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach", 8)]
+    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's Home or else this folder, or find it running, and attach", 8)]
     public static int Launch(TextWriter output)
     {
         // On a first run the machine file gets what nst knows, and the owner the lines for what only he knows.
@@ -337,7 +338,7 @@ public sealed class AgentPanes(Herdr herdr)
         if (AgentProgram(machine, output) is null) return 1;
         var program = AgentLaunch(machine);
         var herdr = Herdr.Pinned();
-        var folder = WorkFolder(machine, Environment.CurrentDirectory);
+        var folder = Home(machine, Environment.CurrentDirectory);
         var panes = new AgentPanes(herdr);
         var stamp = MachineSetup.StampOf(file, SessionName(folder));
         var running = herdr.Running(SessionName(folder));
@@ -372,7 +373,7 @@ public sealed class AgentPanes(Herdr herdr)
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is null) return 1;
         var program = AgentLaunch(machine, consumer: true);
-        var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
+        var session = SessionName(Home(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });
         return 0;

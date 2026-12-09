@@ -52,7 +52,7 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
         File.WriteAllText(machine, new JsonObject
         {
             ["AgentProgram"] = new JsonArray(Claude(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, got, go),
-            ["WorkFolder"] = new JsonArray(work),
+            ["Home"] = new JsonArray(work),
             ["AgentSessionFolder"] = new JsonArray(sessions),
             ["AgentTranscriptFolder"] = new JsonArray(transcripts),
             // nst up asks for what only the owner knows before it opens the session.

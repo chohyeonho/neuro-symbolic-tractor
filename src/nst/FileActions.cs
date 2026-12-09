@@ -18,7 +18,7 @@ public static class FileActions
     public const int Around = 10;
 
     /// <summary>The places the actions may touch: the work roots and the current folder.</summary>
-    static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
+    public static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
 
     [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; a file is never printed whole, so find the place with search first", 6)]
     public static int Read(TextWriter output, string file, string lines = "") => Part(output, Places(), file, lines, MaxLines, MaxChars);

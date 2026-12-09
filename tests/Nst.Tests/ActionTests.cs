@@ -278,8 +278,9 @@ public class ActionTests
     {
         const string member = "public static int A(TextWriter o) => 0; [NstAction(\"b\", \"hb\", 2)] public static int B(TextWriter o) => 0; "
             + "[NstAction(\"c\", \"hc\", 1)] public static int Cee(TextWriter o, string x) => 0; [NstAction(\"d\", \"hd\", 2)] public static int D(TextWriter o) => 0;";
-        var bare = InvokeWith(member, "2000", TwoPrinciples);
-        Assert.Equal((0, string.Concat(About.Select(l => l + "\n")) + "Keep the first.\nKeep the second.\nnst help lists the commands.\n"), (bare.Code, bare.Printed.Replace("\r\n", "\n")));
+        // The cap is wide enough for the machine file's own principle lines, which stand in place of the English ones when it holds them.
+        var bare = InvokeWith(member, "100000", TwoPrinciples);
+        Assert.Equal((0, string.Concat(About.Select(l => l + "\n")) + string.Concat(PrincipleLines.Shown(["Keep the first.", "Keep the second."]).Select(l => l + "\n")) + "nst help lists the commands.\n"), (bare.Code, bare.Printed.Replace("\r\n", "\n")));
         const string usage = "usage:\n  nst a  h\n  nst b  hb\n  nst c <x>  hc\n  nst d  hd\n  nst actions --json  every action as JSON\n";
         var help = InvokeWith(member, "2000", TwoPrinciples, "help");
         Assert.Equal((0, usage), (help.Code, help.Printed.Replace("\r\n", "\n")));
