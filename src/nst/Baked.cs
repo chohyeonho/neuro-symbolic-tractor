@@ -112,7 +112,7 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
         return unknown.Count == 0 ? new([.. knowledge], [.. problems]) : throw new FormatException($"unknown knowledge ids: {string.Join(", ", unknown)}");
     }
 
-    [NstAction("bake", "bake the knowledge written in Markdown at source into the JSON a run reads, at target")]
+    [NstAction("bake", "bake the knowledge written in Markdown at source into the JSON a run reads, at target", 2)]
     public static int Bake(TextWriter output, string source, string target)
     {
         var baked = Parse(File.ReadAllText(source));

@@ -235,7 +235,7 @@ public sealed partial class Herdr(string exe, int timeoutMs)
     }
 
     /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
-    [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]
+    [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it", 8)]
     public static int Probe(TextWriter output) => Pinned().Probe(output, Environment.CurrentDirectory);
 
     /// <summary>Opens a session in cwd, prints what its pane shows once its shell has drawn anything, and closes it.</summary>

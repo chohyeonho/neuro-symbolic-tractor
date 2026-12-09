@@ -32,7 +32,7 @@ public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, 
         return [.. recalled.Take(limit)];
     }
 
-    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall")]
+    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall", 2)]
     public static int Print(TextWriter output, string line, string act, string feeling)
     {
         using var embedder = new Embedder();

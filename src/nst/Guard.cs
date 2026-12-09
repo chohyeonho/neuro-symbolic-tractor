@@ -10,7 +10,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
 {
     /// <summary>Prints why the call is refused and fails, or passes it with exit code 0.</summary>
     /// <remarks>Fails closed: a machine file it cannot read, or any error while judging, throws, and the action prints it and fails.</remarks>
-    [NstAction("guard", "judge a shell call run in cwd: run only commands that fit the allowlist in Directory.Build.props")]
+    [NstAction("guard", "judge a shell call run in cwd: run only commands that fit the allowlist in Directory.Build.props", 3)]
     public static int Check(TextWriter output, string command, string cwd = "")
     {
         var guard = new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed);
@@ -132,7 +132,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
     /// <summary>A consumer agent's PreToolUse hook: prints a deny decision for a tool call whose command the guard refuses.</summary>
     /// <remarks>An agent runs a call whose hook failed, so this action fails closed itself: any error denies the call and names it.
     /// machineFile, when given, replaces the MachineFile setting, so a test can hand it a machine file of its own.</remarks>
-    [NstAction("guard-hook", "a consumer agent's PreToolUse hook: read the tool call as JSON on standard input and deny a command the guard refuses")]
+    [NstAction("guard-hook", "a consumer agent's PreToolUse hook: read the tool call as JSON on standard input and deny a command the guard refuses", 3)]
     public static int Hook(TextWriter output, string machineFile = "")
     {
         string? reason;

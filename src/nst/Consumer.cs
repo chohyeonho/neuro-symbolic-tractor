@@ -88,7 +88,7 @@ public sealed partial class Consumer
     public bool[][] Solved(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
         [.. Retrieve(Features(problems), strategies).Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
 
-    [NstAction("retrieve", "retrieve the knowledge a problem needs from the baked knowledge file, under the stored strategy")]
+    [NstAction("retrieve", "retrieve the knowledge a problem needs from the baked knowledge file, under the stored strategy", 2)]
     public static int Retrieve(TextWriter output, string baked, string problem)
     {
         using var embedder = new Embedder();

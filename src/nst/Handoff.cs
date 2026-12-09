@@ -269,7 +269,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task; the chat tab's handoff hands it on; print its id as JSON")]
+    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task; the chat tab's handoff hands it on; print its id as JSON", 3)]
     public static int Order(TextWriter output, string folder, string task)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
