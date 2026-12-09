@@ -180,7 +180,7 @@ public static partial class AgentSession
     /// <summary>The harness with this machine's guard and the configured round cap, running nst actions as nst processes.</summary>
     public static Harness Configured(IReadOnlyList<string> agent, bool consumer = false) =>
         new(Start(agent), Harness.RunNst, new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"))
-            { TurnCheck = consumer ? Harness.ToldProducer : null };
+            { TurnCheck = consumer ? (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, Settings.Positive("NoteMaxLines"), Settings.Positive("NoteMaxChars")) : null };
 
     /// <summary>Starts engines of agent, each with nst's system prompt and no tool of its own.</summary>
     public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ProcessEngine(agent, folder, Harness.SystemPrompt());

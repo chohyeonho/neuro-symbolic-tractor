@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Nst;
 
@@ -16,7 +17,7 @@ public sealed record Step(ToolCall? Call, string Text);
 /// TOOL {"action":..., "args":[...]}; nst runs it and sends back RESULT lines; a reply with no TOOL line is the answer.</summary>
 /// <remarks>The engine has no tool of its own, so grep, cat, sed or a shell do not exist for the model: it finds, reads and changes
 /// files through nst's actions, and a worker is another engine nst starts with these same tools and no others.</remarks>
-public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Code, string Text)> runAction, Guard guard, int maxRounds, int workerDepth = 1)
+public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, (int Code, string Text)> runAction, Guard guard, int maxRounds, int workerDepth = 1)
 {
     /// <summary>The line a tool call starts with.</summary>
     public const string ToolLead = "TOOL ";
@@ -65,16 +66,46 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         return text.ToString();
     }
 
-    /// <summary>Checks a turn about to end, given the calls in it that passed: a line saying why refuses the end, and null lets it end.</summary>
-    public Func<IReadOnlyList<ToolCall>, string?>? TurnCheck { get; init; }
+    /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
+    /// a line saying why refuses the end, and null lets it end.</summary>
+    public Func<IReadOnlyList<ToolCall>, string, string, string?>? TurnCheck { get; init; }
 
     /// <summary>How many times one turn's end is refused before it ends anyway.</summary>
     public const int TurnRefusals = 2;
 
-    /// <summary>The check a consumer's turn gets: its answer must reach the producer's input through tell before the turn ends.</summary>
-    public static string? ToldProducer(IReadOnlyList<ToolCall> passed) =>
-        passed.Any(c => c.Action == "tell" && c.Args.Count == 2 && c.Args[0] == AgentPanes.ProducerTab) ? null
-            : "nst refuses to end this turn: a consumer reports to the producer's input, not only in this tab; write your answer to a result document, then send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
+    /// <summary>The check a consumer's turn gets: its report must reach the producer's input through tell, and the text it leaves
+    /// in its own tab is a short note for its own memory, of at most maxLines lines and maxChars characters, addressed to no
+    /// reader and not restating the request.</summary>
+    public static string? ConsumerEnd(IReadOnlyList<ToolCall> passed, string reply, string request, int maxLines, int maxChars)
+    {
+        if (!passed.Any(c => c.Action == "tell" && c.Args.Count == 2 && c.Args[0] == AgentPanes.ProducerTab))
+            return "nst refuses to end this turn: a consumer reports to the producer's input, not only in this tab; write your answer to a result document, then send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
+        var note = reply.Trim();
+        var lines = note.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length > maxLines || note.Length > maxChars)
+            return $"nst refuses this tab text: it is {lines.Length} lines and {note.Length} characters, over a note's {maxLines} lines and {maxChars} characters; the report went as a document, so end with a short note for your own memory only.";
+        if (Addressed().IsMatch(note))
+            return "nst refuses this tab text: it is written to a reader, but nobody reads this tab; end with a short note for your own memory, such as \"order 1 fixed, path sent, waiting\".";
+        if (Restates(note, request))
+            return "nst refuses this tab text: it repeats the request it was given; end with a short note for your own memory of what you did.";
+        return null;
+    }
+
+    [GeneratedRegex(@"\b(you|your|yours|yourself)\b|\bthe (producer|owner)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Addressed();
+
+    /// <summary>Whether note holds RestateWords words of request in a row.</summary>
+    static bool Restates(string note, string request)
+    {
+        static string[] Words(string s) => s.ToLowerInvariant().Split((char[])[' ', '\t', '\r', '\n', '.', ',', ':', ';', '!', '?', '"', '\''], StringSplitOptions.RemoveEmptyEntries);
+        var (asked, said) = (Words(request), " " + string.Join(' ', Words(note)) + " ");
+        for (var i = 0; i + RestateWords <= asked.Length; i++)
+            if (said.Contains(" " + string.Join(' ', asked, i, RestateWords) + " ", StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    /// <summary>How many words of the request in a row count as restating it.</summary>
+    const int RestateWords = 6;
 
     /// <summary>Asks the model in engine text, running every tool it calls in folder until it answers; each step goes to show.</summary>
     /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.</remarks>
@@ -89,7 +120,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (calls.Count == 0 && unread.Count == 0)
             {
                 // A turn the check refuses goes back to the model with why, a bounded number of times, so it never ends silently.
-                if (TurnCheck?.Invoke(passed) is { } why && refused++ < TurnRefusals)
+                if (TurnCheck?.Invoke(passed, reply, text) is { } why && refused++ < TurnRefusals)
                 {
                     show?.Invoke(new(null, why));
                     reply = engine.Turn(why);
