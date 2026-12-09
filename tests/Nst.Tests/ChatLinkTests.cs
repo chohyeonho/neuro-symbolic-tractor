@@ -277,8 +277,7 @@ public sealed class ChatLinkTests : IDisposable
         var transcript = new Transcript(file);
         Append(file, [Owner("busy"), Block("m1", "tool_use", "text", "working"), Block("m1", "tool_use", "tool_use"), ToolResult(),
             .. Queued("a notice", "task-notification"), .. Queued("hi " + Korean), Block("m2", "end_turn", "text", "hello"), Bookkeeping()]);
-        var entries = transcript.After(4);
-        Assert.Equal([(9L, "user", "hi " + Korean, false), (10, "assistant", "hello", true)], entries.Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
+        Assert.Equal([(9L, "user", "hi " + Korean, false), (10, "assistant", "hello", true)], transcript.After(4).Select(e => (e.Position, e.Role, e.Text, e.EndsTurn)));
     }
 
     [Fact]
@@ -316,15 +315,20 @@ public sealed class ChatLinkTests : IDisposable
     [Fact]
     public void The_window_prints_the_whole_answer_a_transcript_holds_once_the_turn_ends()
     {
-        var producer = new TranscriptProducer(Path.Combine(root, "t.jsonl"));
+        // The producer turns each message into a work order, as it would with nst order.
+        var orders = new OrderJournal(Path.Combine(root, "orders.json"));
+        var producer = new TranscriptProducer(Path.Combine(root, "t.jsonl"), text => orders.Add(WorkOrder.Parse(root, "act on: " + text.Replace('\n', ' '), 4000)));
         var pane = new FakePane("first\\", "second", "again");
         new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
         Assert.Equal("producer [1]:\nworking on it\n\nfirst\nsecond done\n\nproducer [2]:\nworking on it\n\nagain done\n\n", pane.Shown.ToString());
         Assert.All(new ChatJournal(Path.Combine(root, "chat.json")).Records(), r => Assert.Equal(ChatState.Printed, r.State));
+        var handoff = new Handoff(pane, new FakeTabs(), orders, new(4000, 2, 1, 60_000, 200), TimeProvider.System);
+        for (var i = 0; i < 50 && handoff.Step(); i++) { }
+        Assert.Equal([(OrderState.Done, "done: act on: first second"), (OrderState.Done, "done: act on: again")], orders.Records().Select(r => (r.State, r.Result)));
     }
 
     /// <summary>A producer that writes what it is sent, and its answer, into a transcript file the way the agent does.</summary>
-    sealed class TranscriptProducer(string file) : IProducerLink
+    sealed class TranscriptProducer(string file, Action<string>? order = null) : IProducerLink
     {
         readonly Transcript transcript = new(file);
 
@@ -337,6 +341,7 @@ public sealed class ChatLinkTests : IDisposable
         public void Send(string text)
         {
             var id = $"m{++replies}";
+            order?.Invoke(text);
             Append(file, Owner(text), Block(id + "a", "tool_use", "text", "working on it"), Block(id + "a", "tool_use", "tool_use"), ToolResult(),
                 Block(id, "end_turn", "thinking"), Block(id, "end_turn", "text", text + " done"), Bookkeeping());
         }

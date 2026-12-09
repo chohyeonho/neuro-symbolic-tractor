@@ -55,7 +55,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         try
         {
             // On Windows Herdr lists only the shell in the pane's foreground, and the agent is the shell's child.
-            var producer = new HerdrProducer(herdr, up.Session.Name, new AgentFiles(sessions, transcripts));
+            var producer = new HerdrAgent(herdr, up.Session.Name, AgentPanes.ProducerTab, new AgentFiles(sessions, transcripts));
             Assert.True(Wait.Until(producer.Running, Settings.Positive("HerdrTimeoutMs"), 200), "the producer link never saw the stand-in agent running");
         }
         finally

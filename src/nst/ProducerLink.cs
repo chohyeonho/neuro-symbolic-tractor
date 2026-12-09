@@ -53,9 +53,10 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
 public sealed class Transcript(string file)
 {
     /// <summary>What one line holds: its kind, its text, the message it belongs to, whether that message stops the turn, its
-    /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, and what it
-    /// says about a stopping reply before it.</summary>
-    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null, Says After = Says.Ended);
+    /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, what it says
+    /// about a stopping reply before it, and the guard's reasons on a denied line.</summary>
+    sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null,
+        Says After = Says.Ended, IReadOnlyList<string>? Denied = null);
 
     /// <summary>What a line says about a stopping reply before it: that the turn ended there, nothing yet, or that a Stop hook
     /// blocked the stop and the turn goes on.</summary>
@@ -88,6 +89,7 @@ public sealed class Transcript(string file)
         {
             var line = lines[i];
             if (line.Role == "user") entries.Add(new(i, "user", line.Text, false, i));
+            else if (line.Role == "denied") entries.AddRange(line.Denied!.Select(reason => new TranscriptEntry(i, "denied", reason, false, line.Owner)));
             else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner));
         }
         return entries;
@@ -137,7 +139,7 @@ public sealed class Transcript(string file)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // An IOException from here would read as the chat pane closing.
-            throw new InvalidOperationException($"the producer's transcript {file} cannot be read: {e.Message}", e);
+            throw new InvalidOperationException($"the agent's transcript {file} cannot be read: {e.Message}", e);
         }
     }
 
@@ -189,8 +191,12 @@ public sealed class Transcript(string file)
         // A meta user line is the agent's own note, such as a Stop hook's feedback, and is no message of the owner.
         if (type == "user" && meta) return Other with { After = Says.Nothing };
         if (type == "user" && Text(message["role"]) == "user")
+        {
             // Tool results come back as user lines too, but their content is no text.
-            return Said(content) is { } said ? new("user", said, null, false) : Other;
+            if (Said(content) is { } said) return new("user", said, null, false);
+            if (content is JsonArray results && Denials(results) is { Count: > 0 } denied) return new("denied", "", null, false, Denied: denied);
+            return Other;
+        }
         if (type == "assistant")
         {
             var said = content is JsonArray blocks ? string.Concat(blocks.Where(b => Text(b?["type"]) == "text").Select(b => Text(b?["text"]) ?? "")) : "";
@@ -219,26 +225,42 @@ public sealed class Transcript(string file)
         return null;
     }
 
+    /// <summary>The guard's reason in each error tool result among blocks, from its lead on, dropping what the agent program wrapped before it.</summary>
+    static List<string> Denials(JsonArray blocks)
+    {
+        var reasons = new List<string>();
+        foreach (var block in blocks)
+        {
+            if (block is null || Text(block["type"]) != "tool_result" || block["is_error"] is not JsonValue error || error.GetValueKind() != JsonValueKind.True) continue;
+            var said = block["content"] is JsonArray parts
+                ? string.Join("\n", parts.Where(p => Text(p?["type"]) == "text").Select(p => Text(p?["text"]) ?? ""))
+                : Text(block["content"]) ?? "";
+            var at = said.IndexOf(Guard.DenyLead, StringComparison.Ordinal);
+            if (at >= 0) reasons.Add(said[at..].TrimEnd());
+        }
+        return reasons;
+    }
+
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }
 
-/// <summary>The producer agent of the running agents' session, reached through Herdr; its answers are read from its transcript, never from its pane.</summary>
-public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files) : IProducerLink
+/// <summary>The agent in one tab of the running agents' session, reached through Herdr: the producer, or a consumer; its answers are read from its transcript, never from its pane.</summary>
+public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentFiles files) : IConsumerLink
 {
-    /// <summary>The producer agent's pane, as last found.</summary>
+    /// <summary>The agent's pane, as last found.</summary>
     string? pane;
 
-    /// <summary>The transcript of the producer's session, as last found.</summary>
+    /// <summary>The transcript of the agent's session, as last found.</summary>
     Transcript? transcript;
 
-    /// <summary>The producer's session id, as last found.</summary>
+    /// <summary>The agent's session id, as last found.</summary>
     string? id;
 
     public string? Session => id;
 
-    public bool Running() => Call(() =>
+    public bool Running() => Call(herdr, session, () =>
     {
-        var tab = herdr.Tabs(session).FirstOrDefault(t => t.Label == AgentPanes.ProducerTab).Tab;
+        var tab = herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab;
         var agent = tab is null ? null : herdr.Agents(session).Where(a => a.Tab == tab).Select(a => a.Pane).FirstOrDefault();
         pane = agent;
         if (agent is null) return false;
@@ -260,9 +282,9 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
         return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born)).Select(files.Session).FirstOrDefault(s => s is not null);
     }
 
-    public void Send(string text) => Call(() =>
+    public void Send(string text) => Call(herdr, session, () =>
     {
-        if (pane is null && !Running()) throw new InvalidOperationException("the producer agent is not running");
+        if (pane is null && !Running()) throw new InvalidOperationException($"the agent in the {label} tab is not running");
         herdr.Prompt(session, pane!, text);
         return true;
     });
@@ -271,7 +293,7 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
 
     public IReadOnlyList<TranscriptEntry> After(long position) => Current()?.After(position) ?? [];
 
-    /// <summary>The producer's transcript, or null while its session has written none yet.</summary>
+    /// <summary>The agent's transcript, or null while its session has written none yet.</summary>
     Transcript? Current()
     {
         if (id is null) Running();
@@ -279,8 +301,8 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
         return transcript;
     }
 
-    /// <summary>Runs a Herdr call; a failure while the session is not running is SessionGone.</summary>
-    T Call<T>(Func<T> act)
+    /// <summary>Runs a Herdr call on session; a failure while the session is not running is SessionGone.</summary>
+    internal static T Call<T>(Herdr herdr, string session, Func<T> act)
     {
         try { return act(); }
         catch (InvalidOperationException e) when (e is not SessionGone)
@@ -289,4 +311,49 @@ public sealed class HerdrProducer(Herdr herdr, string session, AgentFiles files)
             throw;
         }
     }
+}
+
+/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, its agent behind the guard.</summary>
+/// <remarks>Open waits up to startMs for the agent to run and name its session, so the task is not sent to a pane still starting it.</remarks>
+public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks, AgentFiles files, int startMs)
+    : IConsumerTabs
+{
+    /// <summary>The link of each tab found or opened, kept so its transcript is not read again from its start.</summary>
+    readonly Dictionary<string, HerdrAgent> links = [];
+
+    public IConsumerLink Open(string folder, string label)
+    {
+        links.Remove(label);
+        var program = AgentPanes.GuardedProgram(machine, hooks);
+        var panes = new AgentPanes(herdr);
+        HerdrAgent.Call(herdr, session, () => panes.Consumer(program, session, folder, label));
+        var link = new HerdrAgent(herdr, session, label, files);
+        SessionGone? gone = null;
+        try
+        {
+            Wait.For(_ =>
+            {
+                try { return link.Running(); }
+                catch (SessionGone e) { gone = e; return true; }
+            }, startMs, $"no consumer tab opened: the agent in the {label} tab did not start and name its session");
+        }
+        catch (InvalidOperationException e) { throw panes.Closed(new(session, ""), label, null, e); }
+        if (gone is not null) throw gone;
+        return links[label] = link;
+    }
+
+    public IConsumerLink? Find(string label) => HerdrAgent.Call<IConsumerLink?>(herdr, session, () =>
+    {
+        if (!herdr.Tabs(session).Any(t => t.Label == label)) { links.Remove(label); return null; }
+        if (!links.TryGetValue(label, out var link)) links[label] = link = new(herdr, session, label, files);
+        return link;
+    });
+
+    public void Close(string label) => HerdrAgent.Call(herdr, session, () =>
+    {
+        links.Remove(label);
+        foreach (var tab in herdr.Tabs(session).Where(t => t.Label == label).Select(t => t.Tab).ToList())
+            herdr.CloseTab(new(session, ""), tab);
+        return true;
+    });
 }

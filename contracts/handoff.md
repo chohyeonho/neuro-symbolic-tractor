@@ -1,0 +1,166 @@
+# Contract: the handoff
+
+The owner asks for work in the chat window (contracts/chat-window.md). The producer agent hands that work to a consumer
+agent, and the chat pane shows that it was handed and, when the work ends, its result or why it failed.
+
+## Scope
+
+The owner writes in plain words; the chat window has no command of its own for work. The producer agent reads the
+message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <task>`
+in its own pane. The action checks the order, journals it, prints its id as JSON and returns at once.
+
+The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
+consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
+lines for the order in the chat pane. The consumer's transcript is the JSONL record the agent writes for each session,
+as for the producer. Like the chat window, the handoff never reads a pane's screen. Every order, and how far it got, is
+kept in the order journal, a JSON file next to the chat journal. A handoff that stops, for any reason, picks up from that
+journal when it starts again.
+
+Telling the producer agent the result is not in this contract. The result goes to the owner, in the chat pane.
+
+The clauses below describe the handoff through these parts:
+
+| Part | What it is |
+|---|---|
+| `WorkOrder` | one checked order: its folder and its task |
+| `OrderJournal` | the JSON file holding every order and its state |
+| `IConsumerTabs` | the agents' session as the handoff sees it: opening, finding and closing consumer tabs |
+| `IConsumerLink` | one consumer agent: whether it runs, sending it the task, reading its transcript |
+| `IChatPane` | the chat pane, as in the chat window contract |
+
+`Handoff` joins them. Each call of `Handoff.Step()` moves every open order as far as it can go. Its limits
+(`HandoffLimits`) are settings in `Directory.Build.props`:
+
+| Limit | What it caps |
+|---|---|
+| `OrderTaskMax` | the longest task |
+| `ConsumerMax` | how many orders may be out with consumers at once |
+| `OrderHandTries` | how many times the handoff tries to hand one order |
+| `OrderResultMs` | how long a consumer has, from the moment it was handed the task, to finish |
+| `ChatDeliveryMs` | how long a failed send is looked for in the consumer's transcript (C12); the chat window's setting |
+
+The consumer tab of order K is labeled `consumer-K`. Its agent runs behind the guard: `IConsumerTabs.Open` starts it as
+`nst consumer` does, with the guard's hooks file, and opens no tab without the guard.
+
+In the consumer's transcript, the task is the `user` entry holding its text. The result is the first `assistant` entry
+after the task that ends the consumer's turn. A tool call the guard denied is an entry with role `denied`, whose text is
+the guard's reason.
+
+The handoff prints five kinds of line in the chat pane:
+
+| Line | When |
+|---|---|
+| `order [K]: handed to consumer-K in <folder>` | the task reached the consumer |
+| `order [K]: waits: <reason>` | no consumer is free for the order |
+| `guard [K]: <reason>` | the guard refused a command of the order's consumer |
+| `consumer [K]:`, then the result's text, then an empty line | the order's result |
+| `nst: order K: <reason>` | the order failed; this ends it |
+
+A reason that involves no order is one line starting `nst:`. The handoff prints nothing else.
+
+An order's state in the journal is one of:
+
+| State | Meaning |
+|---|---|
+| Queued | journaled, not tried yet |
+| Handing | a try is under way: the tab may be open and the task may have been sent |
+| Handed | the task is in the consumer's transcript |
+| Done | the result came; it is kept |
+| Failed | the order ended without a result; the reason is kept |
+
+Done and Failed end the order. Queued, Handing and Handed are open. Beside its state, a record keeps how many tries were
+made, the transcript position read so far, when the task was handed, when the try's send failed, and whether its handed
+line, its waits line and its end line were printed.
+
+## Supported environment
+
+- **C1** The handoff runs on Windows only. On any other system, `Handoff.Unsupported()` returns the reason, `nst order`
+  prints it and exits 1, and nothing is journaled. On Windows it returns null.
+
+## Input grammar
+
+- **C2** A work order is `nst order <folder> <task>`, two arguments. `WorkOrder.Parse` checks them, and
+  `OrderJournal.Add` journals the order as Queued and gives it the next id, one more than the highest id in the journal.
+  The order is journaled before any tab opens for it. Each try is journaled as Handing, with the try counted, before
+  the tab opens.
+- **C3** The folder is a fully qualified path to a folder that exists, such as `C:\work\repo`. It is kept as its full
+  path without a trailing separator. A relative path, a path that does not exist, a file, or a path holding a control
+  character is refused. The reason names the folder, and nothing is journaled.
+- **C4** The task is any text that is not blank, of up to `OrderTaskMax` UTF-16 code units. A CR LF in it becomes LF.
+  A tab and LF are kept. Any other C0 or C1 control character, DEL, or a lone surrogate refuses the order. The reason
+  names the first one as U+XXXX, and nothing is journaled. A blank task, or a longer one, is refused the same way; the
+  reason for a long one names its length and the limit.
+- **C5** The lines. Each line the handoff prints has the form in the table above, with the order's id as K, and ends in
+  LF. The folder is printed as journaled.
+
+## Edge values
+
+- **C6** No consumer is free. While `ConsumerMax` orders are Handing or Handed, a Queued order is not tried. It prints
+  one waits line, the first time it waits, and stays Queued. Orders leave the queue in id order as consumers come free.
+  A Done order's tab stays open for the owner to look at, and does not count.
+- **C7** The agents' session is gone, which shows as `SessionGone` from any tab or consumer call. The handoff prints one
+  `nst:` line that names `nst up` and no order, and stops; `Step` returns false. No order changes state for it, and no try
+  is spent: an order whose try it cut short goes back to the state it had before that try. The next start resumes them
+  by C16.
+- **C8** Two orders at once.
+  - Two `nst order` calls at the same moment, even from two processes, get two distinct ids, and the journal keeps both.
+  - Two Queued orders with consumers free are both handed, each to its own tab.
+  - Every line carries its order's id. Results print in the order they arrive, not in id order, and each prints once.
+- **C9** An order naming a protected repository, one the machine file's `ProtectedRepos` lists, or a folder inside one,
+  is taken and handed like any other. Its consumer runs behind the guard, which refuses any command that would delete
+  the repository; that refusal reaches the chat by C15.
+- **C10** A consumer that never finishes. `OrderResultMs` counts from the moment the order was handed, and that moment is
+  journaled. A consumer that keeps writing to its transcript without ending its turn gets no more time for it. A
+  restarted handoff keeps the journaled moment, so a restart gives no more time either. When the time is up, C14 holds.
+- **C11** Korean text. A task in Korean or emoji reaches the consumer exactly as given. A folder whose name is Korean is
+  taken, and printed as journaled. A result or a guard reason in Korean or emoji prints exactly as the transcript holds
+  it. In a result or a reason, every control character except LF and tab prints as its U+XXXX escape, so no consumer can
+  drive the chat pane's terminal.
+
+## Failure and recovery
+
+- **C12** The consumer tab fails to open, or the task cannot be sent.
+  - `IConsumerTabs.Open` refuses with an InvalidOperationException and leaves no tab open. The handoff closes the label
+    once more, and the try is spent.
+  - A send that fails may still have been queued. The handoff reads the consumer's transcript for up to `ChatDeliveryMs`,
+    as the chat window does (its C11): if the task shows, the order is Handed and the task is not sent again. Otherwise
+    the handoff closes the tab, and the try is spent. The moment the send failed is journaled, so the wait holds up no
+    other order and a restart gives it no more time; while it runs, the task is not sent again.
+  - A spent try prints nothing. The next `Step` tries again, in a fresh tab of the same label.
+  - After `OrderHandTries` spent tries, the order is Failed. One failure line names the tries and the last reason. No
+    consumer tab of the order stays open, and no consumer ever got its task.
+- **C13** The consumer exits mid-work, which shows as `Running()` false or as its tab no longer found. The handoff reads
+  the transcript once more. If the result is there, the order is Done and the result prints. Otherwise the order is
+  Failed, one failure line says the consumer exited before its result, and its tab is closed. The order is not handed
+  again, since the consumer may have changed the folder. The other orders go on.
+- **C14** The result never comes. When `OrderResultMs` has passed since the order was handed, the handoff closes the
+  consumer's tab, and the order is Failed. One failure line names the order and the limit in milliseconds. A result
+  written after that never prints.
+- **C15** The guard refuses a command. For each `denied` entry in the consumer's transcript, the handoff prints one guard
+  line with the guard's reason. The refusal does not end the order: the consumer goes on, and the order ends by its
+  result, its exit or its time. A refusal prints once, even across restarts.
+- **C16** The producer, or the handoff, restarts while work is out. The order journal holds every order from before its
+  first try until it ends. Each change replaces the file whole, so a crash leaves the old file or the new one and never
+  half of one. A new handoff over the journal resumes every open order in id order:
+  - a Queued order is tried as usual;
+  - a Handing order whose tab is open and whose transcript holds the task is Handed, and the task is not sent again;
+  - a Handing order whose tab is open without the task gets the task sent, within the same try;
+  - a Handing order with no tab open is tried again, as one more try;
+  - a Handed order is read on from the journaled transcript position, and its time runs from the journaled moment;
+  - an ended order whose end line was not printed prints it.
+
+  A line already printed is not printed again. When the chat pane closes, which shows as an `IOException` from a write,
+  the handoff stops; `Step` returns false, and the line it was writing prints whole at the next start. The producer
+  agent's own restart touches no order, since orders live in the journal and not in the producer.
+
+## Properties
+
+- **C17** One handed line, one end line. Across any mix of the failures above and any number of restarts, every order
+  whose task reached a consumer gets exactly one handed line, and an order whose task never reached one gets none. Every
+  order that ends gets exactly one end line: its result or its failure, never both. The one exception is a crash between
+  writing a line and journaling it, which prints that line again at the next start.
+- **C18** A guard refusal reaches the chat with its reason. The guard line holds the guard's reason as the guard wrote
+  it, escaped only by C11.
+- **C19** No order is lost across a restart. After any failure and the next start, every order `nst order` accepted is in
+  the journal with its folder and task unchanged. It is either ended (Done with its result, or Failed with a reason) or
+  still open, and none has vanished.

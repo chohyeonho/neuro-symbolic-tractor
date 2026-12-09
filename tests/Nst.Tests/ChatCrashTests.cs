@@ -59,7 +59,7 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
         try
         {
             AgentPanesTests.RunNst(home, root, "up");
-            var producer = new HerdrProducer(pinned, name, new AgentFiles(sessions, transcripts));
+            var producer = new HerdrAgent(pinned, name, AgentPanes.ProducerTab, new AgentFiles(sessions, transcripts));
             Assert.True(Wait.Until(producer.Running, Ms, 200), "the stand-in producer never ran");
             var chat = ChatPane(pinned, name);
             using var window = ChatProcess(pinned, name, chat);
