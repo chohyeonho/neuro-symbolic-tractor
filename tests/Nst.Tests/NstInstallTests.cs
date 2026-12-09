@@ -22,7 +22,7 @@ public sealed class NstInstallTests : IDisposable
         }
         var exe = Assert.Single(Directory.GetFiles(bin));
         Assert.Equal([Path.Combine(root, "other"), bin], path.Split(Path.PathSeparator));
-        var (_, shown, _) = Proc.Run(exe, [], null, 30000);
+        var (_, shown, _) = Proc.Run(exe, ["help"], null, 30000);
         Assert.Contains("nst up", shown);
     }
 

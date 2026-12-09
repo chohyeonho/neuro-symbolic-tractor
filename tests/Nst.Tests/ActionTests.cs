@@ -266,19 +266,25 @@ public class ActionTests
     /// <summary>Two principles in the knowledge file's form, the second with a line that runs past its first sentence.</summary>
     const string TwoPrinciples = "# Knowledge\n\nIntro.\n\n## first\nKeywords: x\nKeep the first. More of it.\n\n## second\nKeywords: y\nRelated: first\nKeep the second.\n";
 
+    /// <summary>What nst with no arguments says nst is and does, above the principle lines.</summary>
+    internal static readonly string[] About =
+    [
+        "nst is the harness that owns the work: its state, its memory and knowledge, its tools and their permissions, and the checks that approve its own improvement.",
+        "Claude Code is only the engine that runs the model; a session does its work through nst.",
+    ];
+
     [Fact]
-    public void Opens_the_usage_with_the_principle_lines_and_lists_each_action_from_its_declaration_under_its_principle()
+    public void Prints_what_nst_does_then_the_principle_lines_with_no_arguments_and_only_the_commands_for_help()
     {
         const string member = "public static int A(TextWriter o) => 0; [NstAction(\"b\", \"hb\", 2)] public static int B(TextWriter o) => 0; "
             + "[NstAction(\"c\", \"hc\", 1)] public static int Cee(TextWriter o, string x) => 0; [NstAction(\"d\", \"hd\", 2)] public static int D(TextWriter o) => 0;";
-        var (code, printed) = InvokeWith(member, "2000", TwoPrinciples);
-        Assert.Equal(1, code);
-        Assert.Equal("nst keeps the first principles:\n  1. Keep the first.\n  2. Keep the second.\n"
-            + "usage, each action under the principle it keeps:\n"
-            + "  principle 1:\n    nst c <x>  hc\n"
-            + "  principle 2:\n    nst b  hb\n    nst d  hd\n"
-            + "  keeps no principle yet:\n    nst a  h\n"
-            + "  nst actions --json  every action as JSON\n", printed.Replace("\r\n", "\n"));
+        var bare = InvokeWith(member, "2000", TwoPrinciples);
+        Assert.Equal((0, string.Concat(About.Select(l => l + "\n")) + "Keep the first.\nKeep the second.\nnst help lists the commands.\n"), (bare.Code, bare.Printed.Replace("\r\n", "\n")));
+        const string usage = "usage:\n  nst a  h\n  nst b  hb\n  nst c <x>  hc\n  nst d  hd\n  nst actions --json  every action as JSON\n";
+        var help = InvokeWith(member, "2000", TwoPrinciples, "help");
+        Assert.Equal((0, usage), (help.Code, help.Printed.Replace("\r\n", "\n")));
+        var unknown = InvokeWith(member, "2000", TwoPrinciples, "nope");
+        Assert.Equal((1, usage), (unknown.Code, unknown.Printed.Replace("\r\n", "\n")));
         Assert.Contains("{\"name\":\"b\",\"help\":\"hb\",\"principle\":2,", InvokeWith(member, "2000", TwoPrinciples, "actions", "--json").Printed);
     }
 

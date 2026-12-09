@@ -25,7 +25,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
 
     static readonly DiagnosticDescriptor NoPrinciple = Rule("NST006", "The [NstAction] '{0}' keeps principle {1}, but knowledge/principles.md, an AdditionalFiles item, has no principle {1}");
 
-    /// <summary>The knowledge file of the first principles, read for the lines the help groups actions under.</summary>
+    /// <summary>The knowledge file of the first principles, read for the lines nst with no arguments prints.</summary>
     const string PrinciplesFile = "principles.md";
 
     /// <summary>Whether name is a command word: lower-case letters and digits in words joined by single dashes, starting with a letter.</summary>
@@ -182,7 +182,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
         public Location? Where;
     }
 
-    static readonly Action[] Reserved = [new() { Name = "actions" }, new() { Name = "--help" }];
+    static readonly Action[] Reserved = [new() { Name = "actions" }, new() { Name = "--help" }, new() { Name = "help" }];
 
     sealed class Parameter
     {
@@ -260,7 +260,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
         foreach (var problem in actions.SelectMany(a => a.Problems)) context.ReportDiagnostic(problem);
         foreach (var a in actions.Where(a => a.Principle != 0 && (a.Principle < 0 || a.Principle > principles.Length)))
             context.ReportDiagnostic(Diagnostic.Create(NoPrinciple, a.Where, a.Name, a.Principle));
-        // "actions" and "--help" are nst's own words, so an action by either name is a twin of them.
+        // "actions", "help" and "--help" are nst's own words, so an action by any of these names is a twin of them.
         foreach (var twin in actions.Concat(Reserved).GroupBy(a => a.Name).Where(g => g.Count() > 1).SelectMany(g => g.Where(a => a.Where is not null).Skip(g.Any(a => a.Where is null) ? 0 : 1)))
             context.ReportDiagnostic(Diagnostic.Create(Duplicate, twin.Where, twin.Name));
         if (lines is null) context.ReportDiagnostic(Diagnostic.Create(NoCap, Location.None, LinesProperty));
@@ -285,31 +285,11 @@ public sealed class ActionGenerator : IIncrementalGenerator
         }
         string Line(Action a, string indent) => indent + "nst " + string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]"))) + "  " + a.Help;
         bool Kept(Action a) => a.Principle >= 1 && a.Principle <= principles.Length;
-        // The first principles open nst's help as a part of nst, and each action is listed under the principle it keeps, so
-        // using nst reads as keeping them. Without a principles file the list is flat.
-        var listed = new List<string>();
-        if (principles.Length > 0)
-        {
-            listed.Add("nst keeps the first principles:");
-            listed.AddRange(principles.Select((p, i) => $"  {i + 1}. {p}"));
-            listed.Add("usage, each action under the principle it keeps:");
-            for (var n = 1; n <= principles.Length; n++)
-            {
-                var keeping = actions.Where(a => a.Principle == n).ToList();
-                listed.Add(keeping.Count == 0 ? $"  principle {n}: no action keeps it yet" : $"  principle {n}:");
-                listed.AddRange(keeping.Select(a => Line(a, "    ")));
-            }
-            if (actions.Any(a => !Kept(a)))
-            {
-                listed.Add("  keeps no principle yet:");
-                listed.AddRange(actions.Where(a => !Kept(a)).Select(a => Line(a, "    ")));
-            }
-        }
-        else
-        {
-            listed.Add("usage:");
-            listed.AddRange(actions.Select(a => Line(a, "  ")));
-        }
+        // nst with no arguments, the first thing a session sees, prints what nst is and then the first principle lines as they
+        // are; nst help is the plain list of commands. The principle an action keeps is only in the machine-read model below.
+        var first = string.Join(",\n            ", principles.Select(p => SymbolDisplay.FormatLiteral(p, quote: true)));
+        var listed = new List<string> { "usage:" };
+        listed.AddRange(actions.Select(a => Line(a, "  ")));
         var usage = string.Join(",\n            ", listed.Select(l => SymbolDisplay.FormatLiteral(l, quote: true)));
         var model = "[" + string.Join(",", actions.Select(a =>
             $"{{\"name\":{Json(a.Name)},\"help\":{Json(a.Help)},\"principle\":{(Kept(a) ? a.Principle : 0)},\"parameters\":[" + string.Join(",", a.Parameters.Select(p =>
@@ -336,6 +316,22 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     public static readonly string[] Usage =
                     {
                         {{usage}}
+                    };
+
+                    /// <summary>What nst is and does, printed first, above the principle lines.</summary>
+                    public static readonly string[] About =
+                    {
+                        "nst is the harness that owns the work: its state, its memory and knowledge, its tools and their permissions, and the checks that approve its own improvement.",
+                        "Claude Code is only the engine that runs the model; a session does its work through nst."
+                    };
+
+                    /// <summary>The one line under the principle lines that leads to the commands.</summary>
+                    public const string PointerLine = "nst help lists the commands.";
+
+                    /// <summary>The first principle lines, word for word: what nst with no arguments prints.</summary>
+                    public static readonly string[] Principles =
+                    {
+                        {{first}}
                     };
 
                     /// <summary>Every action, its help and its parameters, as one JSON array: what nst actions --json prints.</summary>
@@ -370,6 +366,13 @@ public sealed class ActionGenerator : IIncrementalGenerator
                     {
                         try
                         {
+                            if (args.Length == 0 && Principles.Length > 0)
+                            {
+                                foreach (var line in About) output.WriteLine(line);
+                                foreach (var line in Principles) output.WriteLine(line);
+                                output.WriteLine(PointerLine);
+                                return 0;
+                            }
                             switch (args.Length > 0 ? args[0] : "")
                             {
             {{cases}}                                case "actions" when args.Length == 2 && args[1] == "--json":
@@ -382,7 +385,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             }
                             foreach (var line in Usage) output.WriteLine(line);
                             output.WriteLine("  nst actions --json  every action as JSON");
-                            return args.Length == 1 && args[0] == "--help" ? 0 : 1;
+                            return args.Length == 1 && args[0] is "--help" or "help" ? 0 : 1;
                         }
                         catch (global::System.Exception e) { output.WriteReason(e.Message); return 1; }
                     }

@@ -4,7 +4,8 @@ using Xunit;
 
 namespace Nst.Tests;
 
-/// <summary>The eight first principles as a part of nst: its help opens with them and lists every action under the one it keeps.</summary>
+/// <summary>nst with no arguments prints what nst is, then the eight first principle lines; nst help is the plain list of its commands, and which
+/// principle an action keeps is only in the machine-read model.</summary>
 public sealed class PrincipleTests
 {
     /// <summary>Runs the built nst with args and returns its exit code and what it printed.</summary>
@@ -17,34 +18,44 @@ public sealed class PrincipleTests
         return (nst.ExitCode, output.Replace("\r\n", "\n"));
     }
 
+    /// <summary>The line of each principle in knowledge/principles.md: the first sentence after each heading's Keywords line.</summary>
+    static IEnumerable<string> PrincipleLines() =>
+        File.ReadAllText(Path.Combine(Repo.Root, "knowledge", "principles.md")).Replace("\r\n", "\n").Split("\n## ").Skip(1)
+            .Select(section => section.Split('\n').Skip(1).First(l => l.Length > 0 && !l.StartsWith("Keywords:") && !l.StartsWith("Related:")))
+            .Select(line => line.Contains(". ") ? line[..(line.IndexOf(". ") + 1)] : line);
+
     [Fact]
-    public void Nst_with_no_arguments_opens_with_the_eight_principle_lines_in_the_owners_order()
+    public void Nst_with_no_arguments_prints_what_nst_does_then_the_eight_principle_lines_word_for_word_then_one_line_to_the_commands()
     {
-        var lines = Nst().Output.Split('\n');
-        Assert.Equal("nst keeps the first principles:", lines[0]);
-        Assert.Equal(Enumerable.Range(1, 8).Select(n => $"  {n}. "), lines[1..9].Select(l => l[..(l.IndexOf('.') + 2)]));
-        Assert.Equal("  1. Choose by thesis, antithesis and synthesis.", lines[1]);
-        Assert.Equal("  3. Put out a first draft and do the rest in parallel; wait only for review of hard-to-undo steps.", lines[3]);
-        Assert.Equal("  4. Carry a correction exactly as far as it was corrected.", lines[4]);
-        Assert.Equal("  8. The yardstick is whether the least hand, head and management work is left to the owner.", lines[8]);
-        Assert.Equal("usage, each action under the principle it keeps:", lines[9]);
+        var (code, output) = Nst();
+        Assert.Equal(0, code);
+        Assert.Equal([.. ActionTests.About, .. PrincipleLines(), "nst help lists the commands."], output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(8, PrincipleLines().Count());
+        Assert.Equal("Choose by thesis, antithesis and synthesis.", PrincipleLines().First());
+        Assert.Equal("Put out a first draft and do the rest in parallel; wait only for review of hard-to-undo steps.", PrincipleLines().ElementAt(2));
     }
 
     [Fact]
-    public void Every_action_of_nst_appears_under_exactly_one_principle()
+    public void Nst_help_prints_only_the_command_list_with_no_principle_line_or_heading()
+    {
+        var (code, output) = Nst("help");
+        Assert.Equal(0, code);
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("usage:", lines[0]);
+        Assert.All(lines[1..], l => Assert.StartsWith("  nst ", l));
+        Assert.All(PrincipleLines(), p => Assert.DoesNotContain(p, output));
+        Assert.DoesNotContain("principle", output);
+        Assert.Equal(output, Nst("--help").Output);
+    }
+
+    [Fact]
+    public void Every_action_of_nst_keeps_one_of_the_eight_principles_in_the_json_model_and_is_listed_once_in_the_help()
     {
         var (code, json) = Nst("actions", "--json");
         Assert.Equal(0, code);
         var actions = JsonNode.Parse(json)!.AsArray().Select(a => ((string)a!["name"]!, (int)a!["principle"]!)).ToList();
         Assert.All(actions, a => Assert.InRange(a.Item2, 1, 8));
-        var usage = Nst().Output;
-        Assert.DoesNotContain("keeps no principle yet", usage);
-        var listed = usage.Split('\n').Where(l => l.StartsWith("    nst ", StringComparison.Ordinal)).Select(l => l[8..].Split(' ')[0]).ToList();
+        var listed = Nst("help").Output.Split('\n').Where(l => l.StartsWith("  nst ", StringComparison.Ordinal)).Select(l => l[6..].Split(' ')[0]).Where(n => n != "actions").ToList();
         Assert.Equal(actions.Select(a => a.Item1).Order(), listed.Order());
-        // Each action sits under the heading of its own principle.
-        var under = 0;
-        foreach (var line in usage.Split('\n'))
-            if (line.StartsWith("  principle ", StringComparison.Ordinal)) under = int.Parse(line[12..line.IndexOf(':')]);
-            else if (line.StartsWith("    nst ", StringComparison.Ordinal)) Assert.Equal(actions.Single(a => a.Item1 == line[8..].Split(' ')[0]).Item2, under);
     }
 }
