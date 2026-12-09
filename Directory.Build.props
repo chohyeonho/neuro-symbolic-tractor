@@ -71,6 +71,11 @@
     <!-- The hippocampus: one JSON file per remembered episode, outside this repository, and how many episodes one turn recalls. -->
     <NstSetting Include="HippocampusDir" Value="~/.nst/hippocampus" />
     <NstSetting Include="RecallLimit" Value="3" />
+    <!-- Recall and search also read every text file under the machine file's WorkRoots, through an index in StoreDir that a bake
+         keeps by file stamp. CorpusQuotes is how many lines of those files one turn recalls and quotes; recall bakes the index again first
+         when it is older than CorpusFreshMs, reading only the files whose stamp changed. -->
+    <NstSetting Include="CorpusQuotes" Value="5" />
+    <NstSetting Include="CorpusFreshMs" Value="600000" />
     <!-- How many pieces of knowledge the Consumer retrieves for one problem, and the strategy weights (semantic;keyword;relation)
          it starts from before any verified improvement. -->
     <NstSetting Include="RetrievalLimit" Value="2" />

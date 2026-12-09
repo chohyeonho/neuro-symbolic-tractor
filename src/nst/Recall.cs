@@ -13,7 +13,7 @@ public sealed record Recalled(Episode Episode, float Score, bool ByCause);
 /// <summary>Recalls the episodes in the hippocampus that a turn calls up: those whose cue it names, then those linked to them.</summary>
 /// <remarks>A cue is a word of the form of his line or my stated feeling. Meaning orders the episodes but calls up none, since
 /// multilingual-e5-small puts any two short Korean lines at a cosine of about 0.75 or more.</remarks>
-public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, int limit)
+public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, int limit)
 {
     /// <summary>The episodes turn recalls under strategy, at most limit: each one a cue calls up, highest first, and right after it
     /// the episodes linked to it by a shared cause or by id.</summary>
@@ -32,11 +32,16 @@ public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, 
         return [.. recalled.Take(limit)];
     }
 
-    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall", 2)]
-    public static int Print(TextWriter output, string line, string act, string feeling)
+    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, then the lines of the text files under the work roots they recall", 2)]
+    public static int Print(TextWriter output, string line, string act = "", string feeling = "None")
     {
         using var embedder = new Embedder();
-        return PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), embedder);
+        var code = PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), embedder);
+        if (code != 0) return code;
+        var index = CorpusIndex.Shared();
+        index.Refresh(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")), output);
+        PrintLines(output, index, $"{line} {act}".Trim(), embedder, Settings.Positive("CorpusQuotes"));
+        return 0;
     }
 
     /// <summary>Prints each episode the turn recalls under the strategy strategies holds: its id and feeling, his line, the cause,
