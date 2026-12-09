@@ -87,8 +87,11 @@ public sealed partial class OrderCheck(IReplyCheck said, Func<IReadOnlyList<stri
     [GeneratedRegex(@"\b(cut|cuts|remove|removes|delete|deletes|drop|drops|rewrite|refactor|replace|rename|revert|change|changes|fix|fixes|branch)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ChangeWord();
 
-    [GeneratedRegex("\"([^\"]{6,})\"")]
+    [GeneratedRegex("\"([^\"]*)\"")]
     private static partial Regex Quoted();
+
+    /// <summary>The fewest characters, white space collapsed, a quote of his earlier line must hold to count as a basis.</summary>
+    const int QuoteMin = 6;
 
     /// <summary>The states of a chat message the producer received: Typed, Sent, Unsent and Unknown ones may never have reached it.</summary>
     static readonly ChatState[] Received = [ChatState.Delivered, ChatState.Printed, ChatState.Unanswered, ChatState.Refused];
@@ -108,7 +111,7 @@ public sealed partial class OrderCheck(IReplyCheck said, Func<IReadOnlyList<stri
         var newest = lines[^1];
         var earlier = lines.Take(lines.Count - 1).Where(l => Plain(l) != Plain(newest)).Select(Plain).ToList();
         if (IsQuestion(newest) && Plain(task).Contains(Plain(newest), StringComparison.Ordinal) && ChangeWord().IsMatch(task)
-            && !Quoted().Matches(task).Select(m => Plain(m.Groups[1].Value)).Any(q => earlier.Any(l => l.Contains(q, StringComparison.Ordinal))))
+            && !Quoted().Matches(task).Select(m => Plain(m.Groups[1].Value)).Where(q => q.Length >= QuoteMin).Any(q => earlier.Any(l => l.Contains(q, StringComparison.Ordinal))))
             return $"the order is held back: his newest line \"{newest}\" is a question, and the order changes code because of it without quoting an "
                 + "earlier line of his as its basis; answer his question, and ask before changing work (ambiguous-line-ask-before-flip, 11-30 04:28)";
         return said.Refusal(newest, task);

@@ -285,6 +285,23 @@ public sealed class SaidContractTests : IDisposable
     }
 
     [Fact]
+    public void S10_a_short_quote_before_the_basis_does_not_shift_the_quote_pairing()
+    {
+        var rig = new Rig();
+        rig.Transport.P = _ => 0.1;
+        Assert.Null(Ordering(rig, "Move tests out of Unity", "189 EditMode tests?")
+            .Refusal("Cut tests because of \"189 EditMode tests?\". Note \"CI\". Basis: \"Move tests out of Unity\"."));
+    }
+
+    [Fact]
+    public void S10_a_quote_of_white_space_alone_is_no_basis()
+    {
+        var why = Ordering(new Rig(), BuildLog, SaidCase.Newest).Refusal(Order0150 + " Basis: \"      \".");
+        Assert.NotNull(why);
+        Assert.Contains("is a question", why);
+    }
+
+    [Fact]
     public void S10_an_instruction_or_an_order_that_changes_no_code_goes_to_jev_and_out()
     {
         var rig = new Rig();

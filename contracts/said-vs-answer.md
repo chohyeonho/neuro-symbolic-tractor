@@ -59,7 +59,7 @@ time the answer is checked. The case: order 0150 told a consumer to cut the Edit
 - **S10** His newest message is a question when it ends with a question mark. When it is a question, the task holds its
   text, and the task changes code (it says cut, remove, delete, drop, rewrite, refactor, replace, rename, revert, change,
   fix or branch), the order is refused unless the task quotes in double quotes six characters or more of an earlier
-  message of his. A question of his is not an instruction (owner rule ambiguous-line-ask-before-flip, 11-30 04:28).
+  message of his (counted with white space collapsed; quotes pair left to right). A question of his is not an instruction (owner rule ambiguous-line-ask-before-flip, 11-30 04:28).
   Jev is not asked.
 - **S11** Otherwise the task goes through `SaidCheck` with the task in the reply's place: his related lines are recalled
   for his newest message and the task, and the same threshold and failures apply (S1 to S7). A refused order is not
