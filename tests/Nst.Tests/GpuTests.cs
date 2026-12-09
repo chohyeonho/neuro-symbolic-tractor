@@ -29,6 +29,18 @@ public class GpuTests
     }
 
     [Fact]
+    public void Scores_a_sum_that_cancels_to_zero_on_the_gpu_exactly_as_on_the_cpu()
+    {
+        if (Gpu.Shared.Fallback is { } why) Assert.Skip($"this machine scores on the CPU: {why}");
+        // Rounded to a float, 0.3f * 0.2f is 0.060000002f, so the sum is 0 when each product is rounded before it is added, as
+        // on the CPU. A fused multiply-add keeps about 9e-10 of the exact product, a score above zero the Consumer would keep.
+        float[] features = [0f, 1f, 0.2f], weights = [0f, -0.060000002f, 0.3f];
+        var cpu = new Gpu("nst_score_missing").Score(features, weights, Width);
+        Assert.Equal([0f], cpu);
+        Assert.Equal(cpu, Gpu.Shared.Score(features, weights, Width));
+    }
+
+    [Fact]
     public void Scores_the_same_on_the_cpu_when_the_cuda_library_is_missing()
     {
         var gpu = new Gpu("nst_score_missing");
