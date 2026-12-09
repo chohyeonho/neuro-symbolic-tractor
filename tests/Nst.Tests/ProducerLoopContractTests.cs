@@ -215,7 +215,7 @@ public sealed class ProducerLoopContractTests : IDisposable
         var retrieval = new FakeRetrieval();
         foreach (var p in Known) retrieval.Rules[p.Text] = s => s.Equals(Current);
         var judge = new FakeJudge();
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(0, new Loop(retrieval, judge, store, Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Equal([Current], retrieval.Calls.Single().Strategies);
         Assert.Empty(judge.Calls);
@@ -227,7 +227,8 @@ public sealed class ProducerLoopContractTests : IDisposable
     public void C06_zero_problems_count_as_all_solved()
     {
         var judge = new FakeJudge();
-        Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(new StringWriter(), Input([])));
+        using var output = new StringWriter();
+        Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input([])));
         Assert.Empty(judge.Calls);
     }
 
@@ -239,7 +240,7 @@ public sealed class ProducerLoopContractTests : IDisposable
         retrieval.Rules["k2"] = _ => false;
         Assert.Empty(new Producer(retrieval, Step).Propose(Known, Current));
         var judge = new FakeJudge();
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, new Loop(retrieval, judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Empty(judge.Calls);
         Assert.Single(new Store(Dir).Records());
@@ -277,7 +278,7 @@ public sealed class ProducerLoopContractTests : IDisposable
     public void C10_zero_held_out_problems_still_run_the_loop_and_say_so()
     {
         var judge = new FakeJudge { Approves = _ => true };
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input(Known)));
         Assert.Empty(judge.Calls.Single().HeldOut);
         Assert.Equal(Expected[0], new Store(Dir).Strategy());
@@ -294,7 +295,7 @@ public sealed class ProducerLoopContractTests : IDisposable
     {
         var retrieval = World();
         var judge = new FakeJudge { Approves = _ => true };
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, new Loop(retrieval, judge, Seed(Current), Step, Most).Run(output, Input(Known, P(" k1 "))));
         Assert.Empty(retrieval.Calls);
         Assert.Empty(judge.Calls);
@@ -314,7 +315,7 @@ public sealed class ProducerLoopContractTests : IDisposable
         retrieval.Fault = n => n == call ? new InvalidOperationException("the CUDA kernel failed with CUDA error 700") : null;
         var judge = new FakeJudge { Approves = _ => true };
         var loop = new Loop(retrieval, judge, Seed(Current), Step, Most);
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, loop.Run(output, Input(Known, P("h0"))));
         Assert.Contains("CUDA error 700", output.ToString());
         Assert.Contains("the strategy stays", Lines(output)[^1]);
@@ -324,7 +325,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         Assert.Equal(Current, new Store(Dir).Strategy());
 
         retrieval.Fault = _ => null;
-        Assert.Equal(0, loop.Run(new StringWriter(), Input(Known, P("h0"))));
+        using var rerun = new StringWriter();
+        Assert.Equal(0, loop.Run(rerun, Input(Known, P("h0"))));
         Assert.Equal(Expected[0], new Store(Dir).Strategy());
     }
 
@@ -332,7 +334,7 @@ public sealed class ProducerLoopContractTests : IDisposable
     public void C13_a_verifier_that_refuses_every_candidate_records_each_and_keeps_the_strategy()
     {
         var judge = new FakeJudge();
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Equal(Most, judge.Calls.Count);
         var records = new Store(Dir).Records().Skip(1).ToList();
@@ -351,7 +353,7 @@ public sealed class ProducerLoopContractTests : IDisposable
         var store = new Store(file);
         var start = store.Strategy();
         var judge = new FakeJudge();
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, new Loop(World(), judge, store, Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Single(judge.Calls);
         Assert.Contains("the strategy stays", Lines(output)[^1]);
@@ -366,14 +368,15 @@ public sealed class ProducerLoopContractTests : IDisposable
         Directory.CreateDirectory(store.Partial);
         var judge = new FakeJudge { Approves = _ => true };
         var loop = new Loop(World(), judge, store, Step, Most);
-        var output = new StringWriter();
+        using var output = new StringWriter();
         Assert.Equal(1, loop.Run(output, Input(Known, P("h0"))));
         Assert.Single(judge.Calls);
         Assert.Contains("the strategy stays", Lines(output)[^1]);
         Assert.Equal(Current, new Store(Dir).Strategy());
 
         Directory.Delete(store.Partial);
-        Assert.Equal(0, loop.Run(new StringWriter(), Input(Known, P("h0"))));
+        using var rerun = new StringWriter();
+        Assert.Equal(0, loop.Run(rerun, Input(Known, P("h0"))));
         Assert.Equal(Expected[0], new Store(Dir).Strategy());
     }
 
@@ -382,13 +385,15 @@ public sealed class ProducerLoopContractTests : IDisposable
     {
         var store = Seed(Current);
         var dying = new FakeJudge { Approves = _ => true, Then = _ => throw new Died() };
-        Assert.Equal(1, new Loop(World(), dying, store, Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var output = new StringWriter();
+        Assert.Equal(1, new Loop(World(), dying, store, Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Single(dying.Calls);
         Assert.Single(new Store(Dir).Records());
         Assert.Equal(Current, new Store(Dir).Strategy());
 
         var judge = new FakeJudge { Approves = _ => true };
-        Assert.Equal(0, new Loop(World(), judge, new Store(Dir), Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var rerun = new StringWriter();
+        Assert.Equal(0, new Loop(World(), judge, new Store(Dir), Step, Most).Run(rerun, Input(Known, P("h0"))));
         Assert.Equal(Current, judge.Calls.Single().Current);
         Assert.Equal(2, new Store(Dir).Records().Count);
         Assert.Equal(Expected[0], new Store(Dir).Strategy());
@@ -400,7 +405,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         var store = Seed(Current);
         File.WriteAllText(store.Partial.Replace($".{Environment.ProcessId}.partial", ".1.partial", StringComparison.Ordinal), "{\"Weights\": [1");
         var judge = new FakeJudge();
-        Assert.Equal(1, new Loop(World(), judge, store, Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var output = new StringWriter();
+        Assert.Equal(1, new Loop(World(), judge, store, Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.All(judge.Calls, c => Assert.Equal(Current, c.Current));
         Assert.Equal(Current, new Store(Dir).Strategy());
     }
@@ -418,7 +424,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         var grid = Producer.Grid(Step);
         Assert.All(new Producer(World(), Step).Propose(Known, Current), c => Assert.Contains(c, grid));
         var judge = new FakeJudge();
-        new Loop(World(), judge, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0")));
+        using var output = new StringWriter();
+        new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0")));
         Assert.All(judge.Calls, c => Assert.Contains(c.Candidate, grid));
     }
 
@@ -430,7 +437,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         var retrieval = World();
         retrieval.Rules["h0"] = s => s.Weights[Semantic] >= 0.45f;
         var judge = new FakeJudge();
-        new Loop(retrieval, judge, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0"), P("h1")));
+        using var output = new StringWriter();
+        new Loop(retrieval, judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0"), P("h1")));
         Assert.NotEmpty(retrieval.Calls);
         Assert.All(retrieval.Calls, c => Assert.DoesNotContain(c.Problems, t => t.StartsWith('h')));
         Assert.NotEmpty(judge.Calls);
@@ -463,7 +471,8 @@ public sealed class ProducerLoopContractTests : IDisposable
     public void C19_at_most_the_candidate_count_is_judged_in_order()
     {
         var judge = new FakeJudge();
-        new Loop(World(), judge, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0")));
+        using var output = new StringWriter();
+        new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0")));
         Assert.Equal(Expected.Take(Most), judge.Calls.Select(c => c.Candidate));
     }
 
@@ -471,7 +480,8 @@ public sealed class ProducerLoopContractTests : IDisposable
     public void C19_judging_stops_at_the_first_approval()
     {
         var judge = new FakeJudge { Approves = n => n == 2 };
-        Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var output = new StringWriter();
+        Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Equal(Expected.Take(2), judge.Calls.Select(c => c.Candidate));
         Assert.Equal(Expected[1], new Store(Dir).Strategy());
     }
@@ -482,7 +492,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         var judge = new FakeJudge { Approves = n => n == Most };
         // At call n, the n - 1 verdicts before it and the seed are already in the store.
         judge.Then = n => Assert.Equal(n, new Store(Dir).Records().Count);
-        Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var output = new StringWriter();
+        Assert.Equal(0, new Loop(World(), judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0"))));
         var records = new Store(Dir).Records().Skip(1).ToList();
         Assert.Equal(judge.Calls.Select(c => c.Candidate.ToString()), records.Select(Weights));
         Assert.Equal(Enumerable.Range(1, Most), records.Select(r => (int)r["evidence"]!["call"]!));
@@ -492,10 +503,11 @@ public sealed class ProducerLoopContractTests : IDisposable
     [Fact]
     public void C21_an_approved_strategy_is_where_the_next_run_starts()
     {
-        Assert.Equal(0, new Loop(World(), new FakeJudge { Approves = _ => true }, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var first = new StringWriter();
+        Assert.Equal(0, new Loop(World(), new FakeJudge { Approves = _ => true }, Seed(Current), Step, Most).Run(first, Input(Known, P("h0"))));
         Assert.Equal(Expected[0], new Store(Dir).Strategy());
         var retrieval = World();
-        var output = new StringWriter();
+        using var output = new StringWriter();
         new Loop(retrieval, new FakeJudge(), new Store(Dir), Step, Most).Run(output, Input(Known, P("h0")));
         Assert.Equal([Expected[0]], retrieval.Calls[0].Strategies);
         Assert.Contains(Expected[0].ToString(), output.ToString());
@@ -513,7 +525,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         if (fault == "gpu") retrieval.Fault = n => n == 1 ? new InvalidOperationException("the CUDA kernel failed with CUDA error 700") : null;
         if (fault == "judge") judge.Then = _ => throw new InvalidOperationException("the judge broke");
         if (fault == "nothing") retrieval.Rules["k1"] = retrieval.Rules["k2"] = _ => false;
-        Assert.Equal(1, new Loop(retrieval, judge, Seed(Current), Step, Most).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var output = new StringWriter();
+        Assert.Equal(1, new Loop(retrieval, judge, Seed(Current), Step, Most).Run(output, Input(Known, P("h0"))));
         Assert.Equal(Current, new Store(Dir).Strategy());
     }
 
@@ -522,17 +535,17 @@ public sealed class ProducerLoopContractTests : IDisposable
     {
         var all = new FakeRetrieval();
         foreach (var p in Known) all.Rules[p.Text] = _ => true;
-        var solvedOutput = new StringWriter();
+        using var solvedOutput = new StringWriter();
         Assert.Equal(0, new Loop(all, new FakeJudge(), Seed(Current), Step, Most).Run(solvedOutput, Input(Known, P("h0"))));
         Assert.Contains(Current.ToString(), solvedOutput.ToString());
 
-        var approvedOutput = new StringWriter();
+        using var approvedOutput = new StringWriter();
         Assert.Equal(0, new Loop(World(), new FakeJudge { Approves = n => n == 2 }, new Store(Dir), Step, Most).Run(approvedOutput, Input(Known, P("h0"))));
         var lines = Lines(approvedOutput);
         Assert.Contains(lines, l => l.Contains(Expected[0].ToString()) && l.Contains("refused") && l.Contains("{\"call\":1}"));
         Assert.Contains(lines, l => l.Contains(Expected[1].ToString()) && l.Contains("approved") && l.Contains("{\"call\":2}"));
 
-        var refusedOutput = new StringWriter();
+        using var refusedOutput = new StringWriter();
         Assert.Equal(1, new Loop(World(), new FakeJudge(), new Store(Dir), Step, Most).Run(refusedOutput, Input(Known, P("h0"))));
         Assert.Equal(Stays, Lines(refusedOutput)[^1]);
     }
@@ -549,7 +562,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         var retrieval = World();
         retrieval.Rules["k2"] = _ => false;
         retrieval.Rules["h0"] = s => s.Weights[Semantic] >= 0.45f;
-        Assert.Equal(0, Verified(retrieval).Run(new StringWriter(), Input(Known, P("h0"))));
+        using var output = new StringWriter();
+        Assert.Equal(0, Verified(retrieval).Run(output, Input(Known, P("h0"))));
         Assert.Equal(new Strategy(0.5f, 0.5f, 0f), new Store(Dir).Strategy());
     }
 
@@ -561,7 +575,8 @@ public sealed class ProducerLoopContractTests : IDisposable
         retrieval.Rules["h0"] = s => s.Weights[Semantic] >= 0.45f;
         // The current strategy solves h1; the one candidate that solves more known problems does not.
         retrieval.Rules["h1"] = s => s.Weights[Keyword] >= 0.7f;
-        Assert.Equal(1, Verified(retrieval).Run(new StringWriter(), Input(Known, P("h0"), P("h1"))));
+        using var output = new StringWriter();
+        Assert.Equal(1, Verified(retrieval).Run(output, Input(Known, P("h0"), P("h1"))));
         Assert.Equal(Current, new Store(Dir).Strategy());
         var refused = new Store(Dir).Records()[^1];
         Assert.False((bool)refused["approved"]!);
