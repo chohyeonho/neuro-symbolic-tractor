@@ -28,7 +28,6 @@ public sealed class GuardTests : IDisposable
     [InlineData("git status")]
     [InlineData("git add src/nst/Guard.cs && git commit -m 'Guard: deny by default'")]
     [InlineData("dotnet test --project tests/Nst.Tests -c Release")]
-    [InlineData("dotnet run --project src/nst -c Release -- actions --json")]
     [InlineData("rm -rf bin obj")]
     [InlineData("rm -rf {repo}/bin")]
     public void Lets_through_a_call_that_fits_the_allowlist(string call) => Assert.Null(Reason(call));
@@ -115,15 +114,15 @@ public sealed class GuardTests : IDisposable
     /// one word, so the guard would judge one command while PowerShell runs a second one unjudged. The refusal comes from
     /// reading, not from the first command happening to fit no shape.</summary>
     [Theory]
-    [InlineData("dotnet run --project src/nst -c Release -- x\rRemove-Item -Recurse -Force {repo}")]
+    [InlineData("dotnet test --project tests/Nst.Tests\rRemove-Item -Recurse -Force {repo}")]
     [InlineData("git add x\rgit commit -m m")]
     public void Refuses_a_carriage_return_that_PowerShell_reads_as_a_new_statement(string call) => Assert.Contains("U+000D", Reason(call));
 
     /// <summary>Windows PowerShell 5.1 reads --% as stop-parsing even quoted, so the words after it reach the program split
     /// otherwise than the guard read them; dotnet run's {any} slot would take it. Unquoted, its % is not plain.</summary>
     [Theory]
-    [InlineData("dotnet run --project src/nst -c Release -- '--%' 'hello world'")]
-    [InlineData("dotnet run --project src/nst -c Release -- \"--%\" 'hello world'")]
+    [InlineData("git commit -m '--%' 'hello world'")]
+    [InlineData("git commit -m \"--%\" 'hello world'")]
     public void Refuses_the_stop_parsing_token_quoted(string call) => Assert.Contains("--%, after which PowerShell", Reason(call));
 
     /// <summary>PowerShell parts words at a vertical tab, form feed, NUL, NEL or a Unicode line or paragraph separator, where
@@ -213,7 +212,7 @@ public sealed class GuardTests : IDisposable
     [InlineData("dotnet build /flp:logfile=.git/hooks/commit-msg -c Release && git commit -m m")]
     [InlineData("dotnet build src/nst -c Release && git commit -m m")]
     [InlineData("git commit -m m; dotnet test --project tests/Nst.Tests")]
-    [InlineData("git commit -m m | dotnet run --project src/nst -c Release -- actions")]
+    [InlineData("git commit -m m | dotnet test --project tests/Nst.Tests")]
     public void Refuses_a_commit_in_the_same_call_as_a_command_that_can_write_the_hook(string call) => Assert.NotNull(Reason(call));
 
     [Fact]

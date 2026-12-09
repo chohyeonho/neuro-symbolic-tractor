@@ -6,7 +6,6 @@ nst runs on Windows. Linux and macOS are not supported yet.
 
 ## Rules for this repository
 
-- C# only, one-off scripts included.
 - Settings live in one place, `Directory.Build.props`. Every project and every nst action reads them from there.
   `SettingsTests` fails when a setting is written a second time in another file.
 - One test per behavior that no other test guards.
