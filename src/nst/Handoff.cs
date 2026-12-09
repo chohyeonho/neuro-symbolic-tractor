@@ -128,6 +128,25 @@ public sealed class OrderJournal
     public static string Of(string session) =>
         Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".orders.json");
 
+    /// <summary>The order journals of the other sessions, newest written first, each with its session's name: those beside this
+    /// session's and those in the folders directly below, where a session run from a machine file of its own keeps its journal.</summary>
+    public static IEnumerable<(string Session, OrderJournal Journal)> Earlier(string session)
+    {
+        const string end = ".orders.json";
+        var own = Path.GetFullPath(Of(session));
+        var folder = new DirectoryInfo(Path.GetDirectoryName(own)!);
+        List<FileInfo> files;
+        try
+        {
+            files = folder.Exists
+                ? folder.EnumerateDirectories().Prepend(folder).SelectMany(d => { try { return d.GetFiles("*" + end); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; } })
+                    .Where(f => !string.Equals(f.FullName, own, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTimeUtc).ToList()
+                : [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { files = []; }
+        return files.Select(f => (f.Name[..^end.Length], new OrderJournal(f.FullName)));
+    }
+
     /// <summary>Every order in the journal, in id order.</summary>
     public IReadOnlyList<OrderRecord> Records() => Locked(Read);
 
@@ -307,7 +326,27 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     public static int Status(TextWriter output, string id)
     {
         var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
-        return Status(output, new OrderJournal(OrderJournal.Of(session)), id);
+        var (journal, earlier) = Holding(session, id);
+        var code = Status(output, journal, id);
+        if (code == 0) output.WriteLine(earlier is null ? $"session: {session}, this one" : $"session: {earlier}, an earlier one; this session {session} journaled no order {ChatWindow.Line(id)}");
+        return code;
+    }
+
+    /// <summary>The journal that holds order id: this session's when it does, else the newest earlier session's that does, with that
+    /// session's name; this session's, which then says there is none, when no journal holds it.</summary>
+    /// <remarks>This session's order wins an id both hold, so an order the producer journaled is never hidden by an older one.</remarks>
+    static (OrderJournal Journal, string? Earlier) Holding(string session, string id)
+    {
+        var current = new OrderJournal(OrderJournal.Of(session));
+        if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || current.Records().Any(r => r.Id == n)) return (current, null);
+        foreach (var (name, journal) in OrderJournal.Earlier(session))
+            try
+            {
+                if (journal.Records().Any(r => r.Id == n)) return (journal, name);
+            }
+            // An earlier journal that cannot be read holds no order to reach; the next one is tried.
+            catch (InvalidOperationException) { }
+        return (current, null);
     }
 
     [NstAction("consumer-tab", "print the last lines order id's consumer tab shows, as Herdr reads them, so you see what its consumer did without asking the owner to look", 3)]
@@ -410,7 +449,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     public static int Reopen(TextWriter output, string id)
     {
         var machine = Settings.Machine();
-        var journal = Journal();
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        var (journal, earlier) = Holding(session, id);
         if (Find(output, journal, id) is not { } r) return 1;
         var files = AgentFiles.Of(machine);
         if ((r.Session ?? Recorded(files, r)) is not { } consumer)
@@ -419,7 +459,6 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             return 1;
         }
         if (r.Session is null) journal.Put(r with { Session = consumer });
-        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
         var herdr = Herdr.Pinned();
         var panes = new AgentPanes(herdr);
         var label = Label(r);
@@ -432,7 +471,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         try
         {
             var (pane, folder) = panes.Consumer(AgentPanes.NstProgram("agent", AgentPanes.ConsumerTab, consumer), session, r.Folder, label);
-            Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["pane"] = pane, ["folder"] = folder, ["consumer"] = consumer });
+            Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["pane"] = pane, ["folder"] = folder, ["consumer"] = consumer, ["orderOf"] = earlier ?? session });
             return 0;
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
