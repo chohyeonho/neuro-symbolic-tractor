@@ -74,6 +74,9 @@
     <NstSetting Include="HomeWiki" Value=".wiki" />
     <NstSetting Include="TheoryFolders" Value="references;decisions" />
     <NstSetting Include="TheoryLimit" Value="3" />
+    <!-- The list in Home's wiki where the owner decides by ticking one of an item's options, the only way besides a checked new fact
+         that a judgment on that ground changes. -->
+    <NstSetting Include="DecisionList" Value="wiki/정할 일.md" />
     <!-- Recall and search read every text file under Home and the machine file's WorkRoots, leaving out its Output, through an
          index in StoreDir that a bake keeps by file stamp. CorpusQuotes is how many lines of those files one turn recalls and quotes,
          SearchPlaces how many places one search prints. Either starts a bake behind it when the index is older than CorpusFreshMs
