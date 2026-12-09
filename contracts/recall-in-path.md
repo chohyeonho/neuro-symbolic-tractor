@@ -17,8 +17,9 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
 - **R2** The hook never changes the prompt. On success it exits 0 and prints either nothing or exactly one JSON object:
   `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "..."}}`. It never prints a
   `decision`, a `reason` or a prompt of its own. The JSON escapes every character outside ASCII.
-- **R3** The agents' session is the one `nst up` opens for the payload's `cwd`: the machine file's `WorkFolder`, else
-  that `cwd`. Its chat journal, order journal and recall journal sit beside the machine file, named after the session.
+- **R3** The agents' session is the one `nst up` opens for the folder the producer agent started in, which Claude Code
+  gives the hook as `CLAUDE_PROJECT_DIR`, else for the payload's `cwd`: the machine file's `WorkFolder`, else that
+  folder. Its chat journal, order journal and recall journal sit beside the machine file, named after the session.
 
 ## The query
 

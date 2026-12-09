@@ -156,7 +156,8 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         var work = Directory.CreateDirectory(Path.Combine(root, "work")).FullName;
         var line = HisLine("unrelated");
         Assert.Equal((0, ""), Run(work, Payload(line, "s-9", work, Path.Combine(root, "t.jsonl")), "recall-hook"));
-        // R3: the journal of the agents' session nst up opens for the payload's cwd, beside the machine file.
+        // R3: the journal of the agents' session nst up opens for the folder the producer started in, here the payload's cwd
+        // since no CLAUDE_PROJECT_DIR is set, beside the machine file.
         var journal = new RecallJournal(Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl"));
         var row = Assert.Single(journal.Recalls());
         Assert.Equal(("s-9", null, line), (row.Session, row.Prompt, row.Query));
@@ -179,6 +180,18 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         Assert.Equal(1, code);
         Assert.Contains("did not show", said);
         Assert.Empty(journal.Misfits());
+    }
+
+    [Fact]
+    public void R03_a_prompt_after_the_producer_moved_folders_uses_the_session_nst_up_opened()
+    {
+        // The producer started in work, where nst up opened its session, then moved into sub: Claude Code gives the hook the
+        // folder it started in as CLAUDE_PROJECT_DIR and its current folder as the payload's cwd.
+        var work = Directory.CreateDirectory(Path.Combine(root, "work")).FullName;
+        var sub = Directory.CreateDirectory(Path.Combine(work, "sub")).FullName;
+        Assert.Equal((0, ""), RunAs(sub, work, Payload(HisLine("unrelated"), "s-9", sub, Path.Combine(root, "t.jsonl")), "recall-hook"));
+        Assert.Single(new RecallJournal(Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl")).Recalls());
+        Assert.False(File.Exists(Path.Combine(root, ".nst", AgentPanes.SessionName(sub) + ".recall.jsonl")));
     }
 
     [Fact]
@@ -230,8 +243,13 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         Assert.DoesNotContain(new string('a', 298), cut, StringComparison.Ordinal);
     }
 
-    /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home and input on standard input.</summary>
-    (int Code, string Out) Run(string cwd, string input, params string[] args)
+    /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home, no CLAUDE_PROJECT_DIR and input on
+    /// standard input.</summary>
+    (int Code, string Out) Run(string cwd, string input, params string[] args) => RunAs(cwd, null, input, args);
+
+    /// <summary>Runs nst as Run does, with CLAUDE_PROJECT_DIR set to projectDir when given and removed otherwise, so a test run
+    /// inside Claude Code does not inherit the host's.</summary>
+    (int Code, string Out) RunAs(string cwd, string? projectDir, string input, params string[] args)
     {
         var start = new ProcessStartInfo(DotnetHost.Path, [typeof(RecallHook).Assembly.Location, .. args])
         {
@@ -239,6 +257,8 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false),
         };
         start.Environment["HOME"] = start.Environment["USERPROFILE"] = root;
+        if (projectDir is null) start.Environment.Remove("CLAUDE_PROJECT_DIR");
+        else start.Environment["CLAUDE_PROJECT_DIR"] = projectDir;
         using var nst = Process.Start(start)!;
         nst.StandardInput.Write(input);
         nst.StandardInput.Close();

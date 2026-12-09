@@ -195,7 +195,7 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
             detectEncodingFromByteOrderMarks: false))
             payload = input.ReadToEnd();
         using var hook = new RecallHook(new EpisodeStore(), new Store(), () => new Embedder());
-        if (hook.Reply(payload, cwd => PromptJournals.Of(AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), cwd)))) is { } reply)
+        if (hook.Reply(payload, cwd => PromptJournals.Of(AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), AgentFolder(cwd))))) is { } reply)
             NstCappedWriter.WriteWhole(output, reply);
         return 0;
     }
@@ -203,9 +203,12 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
     [NstAction("misfit", "mark a case the recall with that id showed as a wrong fit, so the verifier's problem set holds it")]
     public static int Misfit(TextWriter output, int recall, string caseId)
     {
-        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), AgentFolder(Environment.CurrentDirectory)));
         return MisfitIn(output, recall, caseId, new RecallJournal(RecallJournal.Of(session)), "owner");
     }
+
+    /// <summary>The folder the producer agent started in, which nst up opened its session for: Claude Code's CLAUDE_PROJECT_DIR, else cwd.</summary>
+    static string AgentFolder(string cwd) => Environment.GetEnvironmentVariable("CLAUDE_PROJECT_DIR") is { Length: > 0 } dir ? dir : cwd;
 
     /// <summary>Marks the case of the recall in journal as a wrong fit, by by, and prints that it did or why not.</summary>
     public static int MisfitIn(TextWriter output, long recall, string caseId, RecallJournal journal, string by)
@@ -217,7 +220,7 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
     }
 
     /// <summary>The hook's reply to the UserPromptSubmit payload, or null when no case is recalled; either way the recall is journaled
-    /// in the journals of the payload's cwd. A payload that is not one throws.</summary>
+    /// in the journals of the session journals gives for the payload's cwd. A payload that is not one throws.</summary>
     public string? Reply(string payload, Func<string, PromptJournals> journals)
     {
         if (Settings.Json(payload) is not JsonObject hook) throw new InvalidOperationException("the hook's payload is not a JSON object");
