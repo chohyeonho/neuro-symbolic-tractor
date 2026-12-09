@@ -236,13 +236,21 @@ public sealed partial class Herdr(string exe, int timeoutMs)
 
     /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
     [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]
-    public static int Probe(TextWriter output)
+    public static int Probe(TextWriter output) => Pinned().Probe(output, Environment.CurrentDirectory);
+
+    /// <summary>Opens a session in cwd, prints what its pane shows once its shell has drawn anything, and closes it.</summary>
+    /// <remarks>A pane just opened is blank until its shell draws its prompt, so a read at once printed nothing.</remarks>
+    public int Probe(TextWriter output, string cwd)
     {
-        var herdr = Pinned();
-        var session = herdr.Open(Environment.CurrentDirectory);
-        try { output.Write(herdr.Read(session)); }
-        catch (Exception e) { if (herdr.Abandon(session, e) is { } left) throw left; throw; }
-        herdr.Close(session);
+        var session = Open(cwd);
+        try
+        {
+            var shown = "";
+            Wait.For(ms => (shown = Read(session)).Trim().Length > 0, timeoutMs, $"herdr pane {session.Pane} showed nothing");
+            output.Write(shown.EndsWith('\n') ? shown : shown + "\n");
+        }
+        catch (Exception e) { if (Abandon(session, e) is { } left) throw left; throw; }
+        Close(session);
         return 0;
     }
 
