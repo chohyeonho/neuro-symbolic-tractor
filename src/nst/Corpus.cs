@@ -116,7 +116,7 @@ public static class Corpus
     public const int MaxWord = 32;
 
     /// <summary>Each word of reader's text once: a run of letters or digits, lower-cased, of 2 to MaxWord characters and fewer than
-    /// six digits, since a number that long is an id or a time, never what a line is about.</summary>
+    /// six digits, since a number that long is an id or a time, never what a line is about; a piece of encoded data is no word.</summary>
     public static HashSet<string> Words(TextReader reader)
     {
         var words = new HashSet<string>(StringComparer.Ordinal);
@@ -127,7 +127,7 @@ public static class Corpus
         int length = 0, digits = 0, read;
         void Close()
         {
-            if (length is >= 2 and <= MaxWord && digits < 6) seen.Add(word.AsSpan(0, length));
+            if (length is >= 2 and <= MaxWord && digits < 6 && !Encoded(word.AsSpan(0, length), digits)) seen.Add(word.AsSpan(0, length));
             length = digits = 0;
         }
         while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
@@ -143,6 +143,26 @@ public static class Corpus
             }
         if (length > 0) Close();
         return words;
+    }
+
+    /// <summary>Whether word, lower-cased letters and digits, is a piece of encoded data, such as base64 or a hash, rather than a
+    /// word: only Latin letters and digits, and either mixes the two past eight characters, or has a run of six consonants, or, past
+    /// nine letters, fewer than one vowel in four, as random letters have and words of any language written in them do not.</summary>
+    public static bool Encoded(ReadOnlySpan<char> word, int digits)
+    {
+        int letters = 0, vowels = 0, run = 0;
+        foreach (var c in word)
+        {
+            if (c > 'z') return false;
+            if (c is >= 'a' and <= 'z')
+            {
+                letters++;
+                if (c is 'a' or 'e' or 'i' or 'o' or 'u') { vowels++; run = 0; }
+                else if (c != 'y' && ++run >= 6) return true;
+            }
+            else run = 0;
+        }
+        return (digits > 0 && letters > 0 && word.Length > 8) || (letters >= 10 && vowels * 4 < letters);
     }
 
     /// <summary>The words of text, as Words reads them.</summary>
@@ -163,7 +183,7 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
 
     public IReadOnlyList<string> Roots => roots;
 
-    const int Version = 1;
+    const int Version = 2;
     string Stamps => Path.Combine(dir, "stamps.bin");
     string WordsFile => Path.Combine(dir, "words.bin");
     string Dictionary => Path.Combine(dir, "dictionary.bin");
@@ -284,6 +304,23 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
         return (dictionary, entries);
     }
 
+    /// <summary>The dictionary alone: every word the index holds, at its id; empty when there is no index of this version.</summary>
+    public List<string> Words()
+    {
+        var dictionary = new List<string>();
+        if (!File.Exists(Dictionary)) return dictionary;
+        try
+        {
+            using var d = new BinaryReader(new BufferedStream(File.OpenRead(Dictionary), 1 << 16), Encoding.UTF8);
+            if (d.ReadInt32() != Version) return [];
+            var count = d.ReadInt32();
+            dictionary.Capacity = count;
+            for (var i = 0; i < count; i++) dictionary.Add(d.ReadString());
+        }
+        catch (Exception e) when (e is EndOfStreamException or IOException) { return []; }
+        return dictionary;
+    }
+
     /// <summary>Calls each with every text file's path and the ids of its words, in the order of the index, without holding them all.</summary>
     public void EachText(Action<string, long, ReadOnlySpan<int>> each)
     {
@@ -361,11 +398,12 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
     }
 
     /// <summary>The text files that name the most words of query, at most max of them, each with the query words it names as bits:
-    /// a word counts when the file holds it or its path does. More words first, then the shorter file, since a short file that
-    /// names every word is about them and a long one may only pass them by.</summary>
+    /// a word counts when the file holds it or its path does. More words first, then more of them in the path, since a file named
+    /// by a word is about it, then the shorter file, since a short file that names every word is about them and a long one may
+    /// only pass them by.</summary>
     public IReadOnlyList<(string Path, uint Named)> Candidates(IReadOnlyList<string> query, int max)
     {
-        var (dictionary, _) = Load(withWords: false);
+        var dictionary = Words();
         var bits = new Dictionary<int, uint>();
         for (var id = 0; id < dictionary.Count; id++)
         {
@@ -374,22 +412,24 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
                 if (Corpus.Names(query[q], dictionary[id])) named |= 1u << q;
             if (named != 0) bits[id] = named;
         }
-        var best = new PriorityQueue<(string Path, uint Named), (int Count, long Length)>(Comparer<(int Count, long Length)>.Create((a, b) =>
-            a.Count != b.Count ? a.Count.CompareTo(b.Count) : b.Length.CompareTo(a.Length)));
+        // Ordered so the worst candidate is the least, as the queue hands out its least first.
+        var order = Comparer<(int Count, int ByPath, long Length)>.Create((a, b) =>
+            a.Count != b.Count ? a.Count.CompareTo(b.Count) : a.ByPath != b.ByPath ? a.ByPath.CompareTo(b.ByPath) : b.Length.CompareTo(a.Length));
+        var best = new PriorityQueue<(string Path, uint Named), (int Count, int ByPath, long Length)>(order);
         EachText((path, length, ids) =>
         {
-            uint named = PathBits(path, query);
+            var byPath = PathBits(path, query);
+            var named = byPath;
             foreach (var id in ids)
                 if (bits.TryGetValue(id, out var b)) named |= b;
             if (named == 0) return;
-            var key = (System.Numerics.BitOperations.PopCount(named), length);
+            var key = (System.Numerics.BitOperations.PopCount(named), System.Numerics.BitOperations.PopCount(byPath), length);
             if (best.Count < max) best.Enqueue((path, named), key);
-            else if (best.TryPeek(out _, out var worst) && (key.Item1 > worst.Count || (key.Item1 == worst.Count && length < worst.Length)))
-                best.EnqueueDequeue((path, named), key);
+            else if (best.TryPeek(out _, out var worst) && order.Compare(key, worst) > 0) best.EnqueueDequeue((path, named), key);
         });
-        var list = new List<((string, uint) Item, (int Count, long Length) Key)>();
+        var list = new List<((string, uint) Item, (int, int, long) Key)>();
         while (best.TryDequeue(out var item, out var key)) list.Add((item, key));
-        return [.. list.OrderByDescending(x => x.Key.Count).ThenBy(x => x.Key.Length).Select(x => x.Item)];
+        return [.. list.OrderByDescending(x => x.Key, order).Select(x => x.Item)];
     }
 
     /// <summary>The query words a file's path names, as bits.</summary>
