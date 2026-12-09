@@ -39,7 +39,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         var code = PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), embedder);
         if (code != 0) return code;
         var index = CorpusIndex.Shared();
-        index.Refresh(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")), output);
+        index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
         PrintLines(output, index, $"{line} {act}".Trim(), embedder, Settings.Positive("CorpusQuotes"));
         return 0;
     }
