@@ -33,7 +33,8 @@ public static class RepoActions
     }
 
     [NstAction("push", "push the current commit of the current folder's repository to origin as branch, a branch name", 3)]
-    public static int Push(TextWriter output, string branch) => Program(output, "git", ["push", "origin", "HEAD:" + branch]);
+    /// <remarks>The branch is named in full, refs/heads/, so a push from a detached HEAD, as in a worktree, still makes the branch.</remarks>
+    public static int Push(TextWriter output, string branch) => Program(output, "git", ["push", "origin", "HEAD:refs/heads/" + branch]);
 
     static int Program(TextWriter output, string program, IReadOnlyList<string> args)
     {

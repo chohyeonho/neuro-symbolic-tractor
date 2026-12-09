@@ -133,7 +133,7 @@ fixed in `src/nst/RepoActions.cs`, and an input goes only where git or dotnet re
 | `diff` | `git diff` |
 | `build [project]` | `dotnet build`, or `dotnet build <project>` with the project made a full path that must exist |
 | `commit <message>` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added |
-| `push <branch>` | `git push origin HEAD:<branch>`, never forced |
+| `push <branch>` | `git push origin HEAD:refs/heads/<branch>`, never forced, so a detached HEAD makes the branch too |
 
 Each prints the last lines of what the program said that fit the output caps, since a build or a push says how it ended last.
 
