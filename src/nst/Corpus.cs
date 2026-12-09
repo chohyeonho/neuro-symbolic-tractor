@@ -481,7 +481,7 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
     /// <summary>What a file's path names of query, as Corpus.Named bits.</summary>
     public static ulong PathBits(string path, IReadOnlyList<string> query) => Corpus.Named(Corpus.Words(path), query);
 
-    [NstAction("index", "walk the work roots and index their text files again, reading only the files whose stamp changed")]
+    [NstAction("index", "walk the work roots and index their text files again, reading only the files whose stamp changed", 2)]
     public static int IndexAction(TextWriter output)
     {
         var (files, text, read) = Shared().Bake(output);

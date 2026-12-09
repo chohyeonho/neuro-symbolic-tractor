@@ -126,7 +126,7 @@ public static partial class Search
         catch (ArgumentException e) { throw new InvalidOperationException($"nst search: {pattern} is not a regular expression ({e.Message}); add -F to search for it as fixed text", e); }
     }
 
-    [NstAction("search", "search text files for a regular expression, or fixed text with -F: where is a file or folder, or every work root when left out; options are grep's flags, such as \"-i -C 2 --include=*.md\"")]
+    [NstAction("search", "search text files for a regular expression, or fixed text with -F: where is a file or folder, or every work root when left out; options are grep's flags, such as \"-i -C 2 --include=*.md\"", 2)]
     public static int Find(TextWriter output, string pattern, string where = "", string options = "")
     {
         var o = Parse(options);

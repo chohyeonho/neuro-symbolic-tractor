@@ -32,7 +32,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         return [.. recalled.Take(limit)];
     }
 
-    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, then the lines of the text files under the work roots they recall")]
+    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, then the lines of the text files under the work roots they recall", 2)]
     public static int Print(TextWriter output, string line, string act = "", string feeling = "None")
     {
         using var embedder = new Embedder();

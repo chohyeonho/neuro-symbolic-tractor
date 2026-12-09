@@ -8,7 +8,7 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
 {
     static string ExeName => OperatingSystem.IsWindows() ? "nst.exe" : "nst";
 
-    [NstAction("install", "publish nst as one exe into the folder the settings name and put that folder on the user PATH")]
+    [NstAction("install", "publish nst as one exe into the folder the settings name and put that folder on the user PATH", 8)]
     public static int Run(TextWriter output)
     {
         // The installed nst reads the machine file, so it gets what nst knows, and the owner the lines for what only he knows, first.

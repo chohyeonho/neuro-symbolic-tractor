@@ -49,7 +49,7 @@ public sealed partial class Herdr
     }
 
     /// <summary>Installs the pinned release for this machine, unless the install there still matches its stamp.</summary>
-    [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
+    [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one", 8)]
     public static int Install(TextWriter output) => InstallIn(output, InstallRoot);
 
     /// <summary>Installs the pinned release under root, in a folder named for its version, and prints the exe's path.</summary>
