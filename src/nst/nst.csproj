@@ -24,12 +24,18 @@
              Text="nst: nvcc is not on PATH, so no CUDA library is built and nst scores on the CPU. Install the CUDA 12.6 toolkit to score on the GPU." />
   </Target>
   <!-- nvcc of CUDA 12.6 accepts the MSVC toolsets of Visual Studio 2017 to 2022 only, so it runs inside the developer
-       environment of the toolset NstMsvcToolset names. -->
+       environment of the toolset NstMsvcToolset names, taken from the newest Visual Studio or Build Tools instance that
+       holds it. -->
   <Target Name="NstCuda" DependsOnTargets="NstFindNvcc" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Inputs="$(NstScoreSource)" Outputs="$(NstScoreOut)">
-    <Exec Condition="'$(NstNvccMissing)' == '0'" Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -latest -prerelease -property installationPath"
+    <Exec Condition="'$(NstNvccMissing)' == '0'" Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -products * -prerelease -sort -find &quot;VC\Tools\MSVC\$(NstMsvcToolset).*&quot;"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
-      <Output TaskParameter="ConsoleOutput" PropertyName="NstVisualStudio" />
+      <Output TaskParameter="ConsoleOutput" PropertyName="NstMsvcFound" />
     </Exec>
+    <Error Condition="'$(NstNvccMissing)' == '0' And '$(NstMsvcFound)' == ''"
+           Text="nst: no Visual Studio or Build Tools instance holds the MSVC toolset $(NstMsvcToolset) (NstMsvcToolset), which nvcc of CUDA 12.6 needs. Install that toolset, or remove nvcc from PATH to score on the CPU." />
+    <PropertyGroup Condition="'$(NstNvccMissing)' == '0'">
+      <NstVisualStudio>$([System.IO.Path]::GetFullPath('$(NstMsvcFound.Split(';')[0])\..\..\..\..'))</NstVisualStudio>
+    </PropertyGroup>
     <Exec Condition="'$(NstNvccMissing)' == '0'"
           Command="call &quot;$(NstVisualStudio)\VC\Auxiliary\Build\vcvars64.bat&quot; -vcvars_ver=$(NstMsvcToolset) &gt;nul &amp;&amp; nvcc -shared -O2 -Xcompiler /wd4819 -o &quot;$(NstScoreOut)&quot; &quot;$(NstScoreSource)&quot;" />
   </Target>
