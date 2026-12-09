@@ -62,6 +62,20 @@ public sealed class ConsumerTests(InstalledModel model) : IDisposable
     }
 
     [Fact]
+    public void Ranks_every_piece_by_score_with_its_features_and_retrieves_the_same_ids_by_problem_and_strategy()
+    {
+        var consumer = Over([], limit: 2);
+        var problem = new Problem("The Status of an ERROR and a test", []);
+        var ranked = consumer.Rank(problem, new(0, 1, 0));
+        Assert.Equal(["tests", "english", "comments"], ranked.Select(r => r.Id));
+        Assert.Equal([1f, 0.5f, 0f], ranked.Select(r => r.Keyword));
+        Assert.Equal([1f, 0.5f, 0f], ranked.Select(r => r.Score));
+        Assert.Equal([["tests", "english"]], consumer.Retrieve([problem], [new(0, 1, 0)])[0]);
+        Assert.Equal(["Test text.", "English text."], consumer.Retrieve([problem], [new(0, 1, 0)])[0][0].Select(consumer.Text));
+        Assert.Throws<KeyNotFoundException>(() => consumer.Text("nobody wrote this"));
+    }
+
+    [Fact]
     public void Retrieves_by_keyword_but_needs_semantic_weight_for_a_problem_that_names_none_of_its_keywords()
     {
         using var embedder = new Embedder(model.Home);
