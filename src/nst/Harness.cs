@@ -157,8 +157,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching };
 
     /// <summary>This harness, with its turn check, handing the engine before each line what recalled gives, then what grounds gives.</summary>
-    public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Researching = Researching };
+    /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.
+    public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, Researching = Researching };
 
     /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
     public EngineStarter? Researching { get; init; }
@@ -175,8 +176,13 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// by, such as the theory it touches; empty hands nothing. When it gives text, Weighing follows it.</summary>
     public Func<string, string>? Grounds { get; init; }
 
-    /// <summary>The line that goes under the ground handed with a line, saying how the line is weighed against it.</summary>
-    public const string Weighing = "A judgment that stands on the ground above changes only when the line below names an option or brings a checked new fact; weigh the line by that ground before you act on it.\n";
+    /// <summary>The full path of the list where the owner decides by ticking an option, which Weighing names; empty when not given.</summary>
+    public string Decisions { get; init; } = "";
+
+    /// <summary>The line that goes under the ground handed with a line, saying how the line is weighed against it: a judgment changes
+    /// only on his tick in the list at decisions or on a checked new fact.</summary>
+    public static string Weighing(string decisions) =>
+        $"A judgment that stands on the ground above changes only on his tick of an option in {(decisions.Length > 0 ? decisions : "his decision list")} or on a checked new fact; weigh the line below by that ground before you act on it.\n";
 
     /// <summary>The last answer this harness's session gave, the act a recall reads beside the next line.</summary>
     string lastAct = "";
@@ -197,7 +203,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null, DateTime? at = null, Func<IReadOnlyList<OwnerLine>>? arrived = null)
     {
         var line = at is { } written ? Stamped(text, written) : text;
-        var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing : "";
+        var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing(Decisions) : "";
         var before = (Recalled?.Invoke(text, lastAct) ?? "") + ground;
         var handed = before.Length > 0 ? $"{before}\nThe line:\n{line}" : line;
         var reply = engine.Turn(handed);
