@@ -24,7 +24,9 @@ the full path of an existing result document and refuses any other text. A consu
 turn does not end until its result document's path went to the producer with `nst tell producer`: nst refuses the end once or twice, saying
 so in one line, before it lets the turn end. It refuses the same way the text a consumer leaves in its own tab, unless it is a short
 note for its own memory: within the lines and characters of the setting TabNoteMax, written to no reader, and not restating the request. The producer looks an order up itself with `nst order-status <id>`, which
-prints the order's state, its consumer tab, and its result or why it failed, from the order journal.
+prints the order's state, its consumer tab, and its result or why it failed, from the order journal. When an order is done and
+no open order works in its folder, a folder that is a linked git worktree is removed with `git worktree remove`, its tab
+closed first and its branch kept; one holding files not committed stays, and one line names them.
 
 The clauses below describe the handoff through these parts:
 
