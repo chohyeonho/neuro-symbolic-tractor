@@ -197,22 +197,42 @@ public sealed class AgentPanes(Herdr herdr)
     }
 
     /// <summary>Whether a program in tab of the running session name wrote an nst agent's session record, read by session.</summary>
+    public bool RunsAgent(string name, string tab, Func<long, string?> session) => AgentIn(name, tab, session) is not null;
+
+    /// <summary>The id of the nst agent session a program in tab of the running session name runs, read by session; null when none does.</summary>
     /// <remarks>On Windows Herdr lists only the shell or the engine in the foreground, so the programs below and above those are read too.</remarks>
-    public bool RunsAgent(string name, string tab, Func<long, string?> session)
+    public string? AgentIn(string name, string tab, Func<long, string?> session)
     {
         var foreground = herdr.Panes(name).Where(p => p.Tab == tab).SelectMany(p => herdr.Foreground(name, p.Pane)).ToList();
-        if (foreground.Any(p => session(p) is not null)) return true;
-        return OperatingSystem.IsWindows() && Around(foreground, session);
+        if (foreground.Select(session).FirstOrDefault(id => id is not null) is { } id) return id;
+        return OperatingSystem.IsWindows() ? Around(foreground, session) : null;
     }
 
-    /// <summary>Whether a program below or above the foreground pids wrote a session record, read from one snapshot of every process.</summary>
+    /// <summary>The session id the first program below or above the foreground pids wrote, read from one snapshot of every process.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    static bool Around(IReadOnlyList<long> foreground, Func<long, string?> session)
+    static string? Around(IReadOnlyList<long> foreground, Func<long, string?> session)
     {
         var snapshot = ShellChildren.Snapshot();
         return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born).Concat(ShellChildren.Above(snapshot, p, ShellChildren.Born)))
-            .Any(p => session(p) is not null);
+            .Select(session).FirstOrDefault(id => id is not null);
     }
+
+    /// <summary>A consumer tab nst up stopped with its session, to open again: its label, its folder and the nst agent session it ran,
+    /// or no session when it ran none.</summary>
+    public sealed record Stopped(string Label, string Folder, string? Session);
+
+    /// <summary>Stops the running session name, after reading each consumer tab's label, folder and nst agent session, which it returns
+    /// so they can be opened again resuming those sessions.</summary>
+    /// <remarks>The producer needs no reading: nst agent producer resumes the recorded main by itself.</remarks>
+    public IReadOnlyList<Stopped> Stop(string name, Func<long, string?> session) => Held(name, () =>
+    {
+        var panes = herdr.Panes(name);
+        var consumers = herdr.Tabs(name).Where(t => t.Label is not (ProducerTab or ChatTab) && panes.Any(p => p.Tab == t.Tab))
+            .Select(t => new Stopped(t.Label, herdr.PaneFolder(new(name, ""), panes.First(p => p.Tab == t.Tab).Pane), AgentIn(name, t.Tab, session)))
+            .ToList();
+        herdr.Close(new(name, ""));
+        return (IReadOnlyList<Stopped>)consumers;
+    });
 
     /// <summary>Refuses a program with a control character, which a terminal acts on instead of passing, whatever the shell.</summary>
     static void NoControlCharacter(IReadOnlyList<string> program)
@@ -370,21 +390,31 @@ public sealed class AgentPanes(Herdr herdr)
         var stamp = MachineSetup.StampOf(file, SessionName(folder));
         var running = herdr.Running(SessionName(folder));
         var files = AgentFiles.Of(machine);
+        // Each pane read the machine file when it started, so a session started with another one is stopped here and opened again
+        // below, the producer resuming the recorded main and each consumer its own session, so no line is lost and no hand is asked.
+        var restarted = running && MachineSetup.Older(file, stamp);
+        var stopped = restarted ? panes.Stop(SessionName(folder), files.Session) : [];
+        if (!running || restarted) MachineSetup.Record(file, stamp);
         // A producer tab that runs no nst agent, such as a plain engine started by hand, is replaced by the recorded main.
         var (name, opened) = panes.Reuse(program, folder, (session, tab) => panes.RunsAgent(session, tab, files.Session));
+        var reopened = new List<string>();
+        foreach (var tab in stopped)
+        {
+            if (tab.Session is null) { reopened.Add($"nst: the {tab.Label} tab ran no nst agent, so it was not opened again"); continue; }
+            try { panes.Consumer(NstProgram("agent", ConsumerTab, tab.Session), name, tab.Folder, tab.Label); }
+            catch (InvalidOperationException e) { reopened.Add($"nst: the {tab.Label} tab was not opened again: {e.Message}"); }
+        }
         // With no chat tab, no handoff runs: an order left from before this nst up waits for the producer to look at it, unless its
         // consumer tab still runs, instead of being handed out again by the handoff the new chat tab starts.
         var left = herdr.Tabs(name).Any(t => t.Label == ChatTab) ? []
             : Handoff.Leave(new OrderJournal(OrderJournal.Of(name)), label => herdr.Tabs(name).Any(t => t.Label == label));
-        // Each pane read the machine file when it started, so a session started with another one needs every pane started again.
-        var restart = running ? MachineSetup.Older(file, stamp, name, herdr.Exe) : null;
-        if (!running) MachineSetup.Record(file, stamp);
         panes.Chat(NstProgram("chat"), name, folder, NstProgram("chat-input"));
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal)
         {
             if (wrote.Length > 0) output.WriteLine(wrote);
-            if (restart is not null) output.WriteLine(restart);
+            if (restarted) output.WriteLine($"nst: the agents' session was started with another machine file, so nst started it again: the producer{string.Concat(stopped.Where(t => t.Session is not null).Select(t => ", " + t.Label))}, each resuming its earlier session");
+            foreach (var line in reopened) output.WriteLine(line);
             if (left.Count > 0) output.WriteLine($"nst: orders {string.Join(", ", left)} were left from before this nst up; they wait for the producer, which lists them with orders-left");
             output.Flush();
             return herdr.Attach(name);
@@ -396,7 +426,8 @@ public sealed class AgentPanes(Herdr herdr)
             ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
         };
         if (wrote.Length > 0) reply["wrote"] = wrote;
-        if (restart is not null) reply["restart"] = restart;
+        if (restarted) reply["restarted"] = new JsonArray([.. stopped.Select(t => (JsonNode)t.Label).Prepend(ProducerTab)]);
+        if (reopened.Count > 0) reply["notReopened"] = new JsonArray([.. reopened.Select(l => (JsonNode)l)]);
         if (left.Count > 0) reply["left"] = new JsonArray([.. left.Select(id => (JsonNode)id)]);
         Reply.Write(output, reply);
         return 0;
