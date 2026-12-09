@@ -55,8 +55,10 @@ In every case below, `Loop.Run` returns 1 and does not throw, prints why it stop
 the strategy the store holds as it was. The loop keeps no state between runs, so the next run, once the fault is gone,
 proceeds with no restart and no reset.
 
-- **C12** The GPU fails mid-scoring: the retrieval throws while the loop counts or while the Producer scores. The output
-  names the fault. Nothing is judged and nothing is recorded. A failed CUDA call is not retried on the CPU.
+- **C12** The GPU fails mid-scoring: the retrieval throws while the loop counts, while the Producer scores, or while the
+  Verifier scores a candidate. The output names the fault. A fault while counting or proposing judges and records nothing;
+  a fault while the Verifier scores records that candidate as refused with its evidence, and no later candidate is judged.
+  A failed CUDA call is not retried on the CPU.
 - **C13** The Verifier refuses every candidate: each judged candidate is recorded as refused with its evidence, and the
   output ends with `no candidate passed verification; the strategy stays`.
 - **C14** The store write fails. Recording a verdict that cannot be written stops the loop at once: no later candidate is

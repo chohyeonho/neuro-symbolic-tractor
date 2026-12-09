@@ -617,4 +617,20 @@ public sealed class ProducerLoopContractTests : IDisposable
         Assert.False((bool)refused["approved"]!);
         Assert.Contains("h1", refused["evidence"]!["regressed"]!.AsArray().Select(n => (string)n!));
     }
+
+    [Fact]
+    public void C12_a_gpu_that_fails_while_the_verifier_scores_stops_the_loop()
+    {
+        var retrieval = World();
+        // Call 1 counts, call 2 proposes, call 3 is the Verifier's on the first candidate.
+        retrieval.Fault = n => n == 3 ? new InvalidOperationException("the CUDA kernel failed with CUDA error 700") : null;
+        using var output = new StringWriter();
+        Assert.Equal(1, Verified(retrieval).Run(output, Input(Known, P("h0"))));
+        Assert.Equal(3, retrieval.Calls.Count);
+        Assert.Contains("the strategy stays", Lines(output)[^1]);
+        Assert.Equal(Current, new Store(Dir).Strategy());
+        var records = new Store(Dir).Records();
+        Assert.Equal(2, records.Count);
+        Assert.False((bool)records[^1]["approved"]!);
+    }
 }

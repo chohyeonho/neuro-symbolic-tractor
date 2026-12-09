@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 
 namespace Nst;
 
@@ -74,6 +75,9 @@ public sealed class Loop
             // A verdict is recorded before the next candidate is judged, and one that cannot be recorded stops the loop.
             try { store.Record(candidate, verdict.Approved, verdict.Evidence); }
             catch (Exception e) { return Stop(output, $"the store could not record the verdict on {candidate}: {e.Message}"); }
+            // The Verifier reports a failed retrieval as a refusal; a GPU that failed while judging ends the turn as C12 says.
+            if (verdict.Evidence["failed"] is JsonArray failed && failed.Any(f => (string?)f == "consumer"))
+                return Stop(output, $"the retrieval failed while judging {candidate}");
             if (!verdict.Approved) continue;
             output.WriteLine($"{candidate} is the strategy the next run starts from");
             return 0;
