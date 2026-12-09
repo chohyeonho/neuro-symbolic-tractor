@@ -191,6 +191,7 @@ public sealed class SaidContractTests : IDisposable
         rig.Transport.Reply = _ => reply;
         var why = rig.Refusal()!;
         Assert.NotNull(why);
+        Assert.Contains("it was not checked against his related lines", why);
         Assert.DoesNotContain("secret-body", why);
     }
 
