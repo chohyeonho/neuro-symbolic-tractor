@@ -55,7 +55,8 @@ public sealed partial class EpisodeStore(string dir)
     }
 
     /// <summary>Every episode kept, oldest first.</summary>
-    /// <remarks>A file that cannot be read, is not JSON or holds no episode throws an InvalidOperationException naming it.</remarks>
+    /// <remarks>A file that cannot be read, is not JSON, holds no episode or holds one Add would refuse throws an
+    /// InvalidOperationException naming it.</remarks>
     public IReadOnlyList<Episode> All() => Directory.Exists(dir)
         ? [.. Directory.EnumerateFiles(dir, "*.json").Select(Read).OrderBy(e => e.At).ThenBy(e => e.Id, StringComparer.Ordinal)]
         : [];
@@ -69,7 +70,9 @@ public sealed partial class EpisodeStore(string dir)
         {
             throw new InvalidOperationException($"{file} cannot be read as an episode: {e.Message}", e);
         }
-        return episode ?? throw new InvalidOperationException($"{file} holds no episode");
+        if (episode is null) throw new InvalidOperationException($"{file} holds no episode");
+        if (Refusal(episode) is { } why) throw new InvalidOperationException($"{file} cannot be read as an episode: {why}");
+        return episode;
     }
 
     [NstAction("remember", "keep the episode in the JSON file in the hippocampus, replacing one with its id")]
