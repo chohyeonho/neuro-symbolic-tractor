@@ -1,10 +1,11 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Nst.Tests;
 
 /// <summary>An episode file the hippocampus cannot read fails as one InvalidOperationException naming that file, and an episode
-/// with a part missing is refused with the reason and not kept.</summary>
+/// with a part missing or empty is refused with the reason and not kept.</summary>
 public sealed class EpisodeStoreTests : IDisposable
 {
     /// <summary>This test's own hippocampus, in a fresh folder named by the time it was made, deleted when the test ends.</summary>
@@ -56,6 +57,22 @@ public sealed class EpisodeStoreTests : IDisposable
         var (code, output, kept) = Remember(episode);
         Assert.Equal(1, code);
         Assert.Contains(part, output, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(kept);
+    }
+
+    [Theory]
+    [InlineData("form", "[null]", "has an empty word in his line's form")]
+    [InlineData("form", "[\"\"]", "has an empty word in his line's form")]
+    [InlineData("related", "[null]", "has an empty related id")]
+    [InlineData("related", "[\" \"]", "has an empty related id")]
+    public void An_episode_with_an_empty_cue_or_related_id_is_refused_and_not_kept(string list, string items, string why)
+    {
+        var episode = Seed();
+        (list == "form" ? episode["situation"]!.AsObject() : episode)[list] = JsonNode.Parse(items);
+        var refusal = EpisodeStore.Refusal(episode.Deserialize<Episode>(EpisodeStore.Options));
+        Assert.Equal($"episode 1208-2144-scolding {why}", refusal);
+        var (code, output, kept) = Remember(episode);
+        Assert.Equal((1, refusal + Environment.NewLine), (code, output));
         Assert.Empty(kept);
     }
 }
