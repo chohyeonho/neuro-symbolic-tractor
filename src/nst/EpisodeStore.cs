@@ -13,9 +13,12 @@ public sealed partial class EpisodeStore(string dir)
 
     public string Dir => dir;
 
+    /// <summary>How an episode is written and read; a part left out, such as its time or feeling, fails the read rather than
+    /// reading as year 1 or as None.</summary>
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        RespectRequiredConstructorParameters = true,
         Converters = { new JsonStringEnumConverter() },
     };
 
