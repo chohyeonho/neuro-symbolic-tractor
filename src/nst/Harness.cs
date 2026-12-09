@@ -86,7 +86,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session runs it first");
         text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows");
         text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
-        text.AppendLine("- worker <folder> <task>  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel.");
+        text.AppendLine($"- worker <folder> <task> [research]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus.");
         text.AppendLine();
         text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
         return text.ToString();
@@ -156,10 +156,13 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         passed.Any(c => c.Action == Bare) ? null : "nst refuses to end this turn: nst with no arguments has not run yet; reply with exactly this one line and nothing else\n" + BareCall;
 
     /// <summary>This harness with check as its turn check in place of its own.</summary>
-    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = check };
+    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching };
 
     /// <summary>This harness, with its turn check, handing the engine what recalled gives before each line.</summary>
-    public Harness Remembering(Func<string, string, string> recalled) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled };
+    public Harness Remembering(Func<string, string, string> recalled) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Researching = Researching };
+
+    /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
+    public EngineStarter? Researching { get; init; }
 
     /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
     /// a line saying why refuses the end, and null lets it end.</summary>
@@ -285,10 +288,11 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         if (call.Action == "worker")
         {
             if (workerDepth <= 0) return (1, "a worker cannot start workers of its own; do the task yourself");
-            if (call.Args.Count != 2) return (1, "worker takes two args: the folder and the task");
+            var research = call.Args.Count == 3 && call.Args[2] == AgentPanes.ResearchFlag;
+            if (call.Args.Count != 2 && !research) return (1, $"worker takes two args, the folder and the task, and a third, {AgentPanes.ResearchFlag}, only when the worker only researches");
             var place = Path.GetFullPath(call.Args[0]);
             if (!Directory.Exists(place)) return (1, $"{place} is not a folder");
-            using var engine = start(place);
+            using var engine = (research ? Researching ?? start : start)(place);
             var inner = new Harness(start, runAction, guard, maxRounds, workerDepth - 1);
             return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
         }

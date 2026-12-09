@@ -59,20 +59,26 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>How many times its consumer ended without a result document and was sent back to write one.</summary>
     public int Returns { get; init; }
+
+    /// <summary>Whether the producer said its consumer only researches, so the consumer runs SonnetProgram.</summary>
+    public bool Research { get; init; }
 }
 
-/// <summary>One checked work order: the folder a consumer works in, and its task.</summary>
+/// <summary>One checked work order: the folder a consumer works in, its task, and whether its consumer only researches.</summary>
 public sealed class WorkOrder
 {
-    WorkOrder(string folder, string task) => (Folder, Task) = (folder, task);
+    WorkOrder(string folder, string task, bool research) => (Folder, Task, Research) = (folder, task, research);
 
     /// <summary>The folder's full path, without a trailing separator.</summary>
     public string Folder { get; }
 
     public string Task { get; }
 
-    /// <summary>The order nst order makes of its two arguments; one it cannot take is refused with an InvalidOperationException naming why.</summary>
-    public static WorkOrder Parse(string folder, string task, int taskMax)
+    /// <summary>Whether the consumer only researches, so it runs SonnetProgram.</summary>
+    public bool Research { get; }
+
+    /// <summary>The order nst order makes of its arguments; one it cannot take is refused with an InvalidOperationException naming why.</summary>
+    public static WorkOrder Parse(string folder, string task, int taskMax, bool research = false)
     {
         var full = Refusal(folder) is { } why ? throw new InvalidOperationException(why) : FullFolder(folder);
         task = task.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -88,7 +94,7 @@ public sealed class WorkOrder
         if (string.IsNullOrWhiteSpace(task)) throw new InvalidOperationException("the task is blank; nothing was journaled");
         if (task.Length > taskMax)
             throw new InvalidOperationException($"the task is {task.Length} UTF-16 code units, over the limit of {taskMax}; nothing was journaled");
-        return new(full, task);
+        return new(full, task, research);
     }
 
     /// <summary>Why folder cannot be an order's folder, or null when it can.</summary>
@@ -154,7 +160,7 @@ public sealed class OrderJournal
     public OrderRecord Add(WorkOrder order) => Locked(() =>
     {
         var records = Read();
-        var record = new OrderRecord(records.Count == 0 ? 1 : records[^1].Id + 1, order.Folder, order.Task, OrderState.Queued);
+        var record = new OrderRecord(records.Count == 0 ? 1 : records[^1].Id + 1, order.Folder, order.Task, OrderState.Queued) { Research = order.Research };
         Write(records.Append(record));
         return record;
     });
@@ -231,6 +237,8 @@ public sealed class OrderJournal
         if (r.Session is not null) node["session"] = r.Session;
         if (r.Returns > 0) node["returns"] = r.Returns;
         if (r.Reason is not null) node["reason"] = r.Reason;
+        // Written only when set: a record without it is an order whose consumer runs AgentProgram.
+        if (r.Research) node["research"] = true;
         return node;
     }
 
@@ -259,6 +267,7 @@ public sealed class OrderJournal
             Waited = Field<bool>("waited"),
             Announced = Field<bool>("announced"),
             Reported = Field<bool>("reported"),
+            Research = o["research"] is not null && Field<bool>("research"),
         };
     }
 }
@@ -269,9 +278,10 @@ public interface IConsumerLink : IProducerLink;
 /// <summary>The agents' session as the handoff sees it; any call throws SessionGone once the session is gone.</summary>
 public interface IConsumerTabs
 {
-    /// <summary>Opens a tab labeled label in folder whose consumer agent runs behind the guard.</summary>
+    /// <summary>Opens a tab labeled label in folder whose consumer agent runs behind the guard, on SonnetProgram when research says
+    /// it only researches, else on AgentProgram.</summary>
     /// <remarks>An InvalidOperationException means no tab opened, and none is left open.</remarks>
-    IConsumerLink Open(string folder, string label);
+    IConsumerLink Open(string folder, string label, bool research);
 
     /// <summary>The consumer agent of the open tab labeled label, or null when no such tab is open.</summary>
     IConsumerLink? Find(string label);
@@ -305,15 +315,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task, written as " + OrderShape.Form + "; the consumer can do only what nst's actions allow; the chat tab's handoff hands it on; print its id as JSON", 3)]
-    public static int Order(TextWriter output, string folder, string task)
+    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task, written as " + OrderShape.Form + "; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id as JSON", 3)]
+    public static int Order(TextWriter output, string folder, string task, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         try
         {
             if (OrderShape.Refusal(task) is { } shape) throw new InvalidOperationException(shape);
-            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax);
+            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax, AgentPanes.Researches(research));
             var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
             id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
         }
@@ -509,11 +519,22 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         try
         {
-            var (pane, folder) = panes.Consumer(AgentPanes.NstProgram("agent", AgentPanes.ConsumerTab, consumer), session, r.Folder, label);
+            var (pane, folder) = panes.Consumer(AgentPanes.NstProgram("agent", Role(r), consumer), session, r.Folder, label);
             Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["pane"] = pane, ["folder"] = folder, ["consumer"] = consumer, ["orderOf"] = earlier ?? session });
             return 0;
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+    }
+
+    /// <summary>The nst agent role order r's consumer runs: research for a research order, consumer for any other.</summary>
+    public static string Role(OrderRecord r) => r.Research ? AgentPanes.ResearchRole : AgentPanes.ConsumerTab;
+
+    /// <summary>The nst agent role of the consumer that ran nst agent session in the order journal file: that of the order whose
+    /// consumer it is, or consumer when no order names it or the journal cannot be read.</summary>
+    public static string Role(string file, string session)
+    {
+        try { return new OrderJournal(file).Records().FirstOrDefault(r => r.Session == session) is { } r ? Role(r) : AgentPanes.ConsumerTab; }
+        catch (InvalidOperationException) { return AgentPanes.ConsumerTab; }
     }
 
     /// <summary>The newest nst agent session whose transcript was given order r's task, for an order journaled before sessions were kept.</summary>
@@ -632,7 +653,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     void Open(OrderRecord r)
     {
         IConsumerLink link;
-        try { link = tabs.Open(r.Folder, Label(r)); }
+        try { link = tabs.Open(r.Folder, Label(r), r.Research); }
         catch (InvalidOperationException e) when (e is not SessionGone)
         {
             tabs.Close(Label(r));
@@ -980,7 +1001,7 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     {
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
         var startMs = Settings.Positive("HerdrTimeoutMs");
-        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), files, startMs), orders, limits, TimeProvider.System, new GitWorkFolders()), pane, StepMs);
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), AgentPanes.AgentLaunch(machine, research: true), files, startMs), orders, limits, TimeProvider.System, new GitWorkFolders()), pane, StepMs);
     }
 
     public void Start()

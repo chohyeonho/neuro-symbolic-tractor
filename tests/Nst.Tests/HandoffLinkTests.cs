@@ -112,8 +112,8 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, transcripts) = Agent();
-        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", NstAgent, files, 5000);
-        var link = tabs.Open(work, "consumer-1");
+        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", NstAgent, NstAgent, files, 5000);
+        var link = tabs.Open(work, "consumer-1", research: false);
         Assert.Contains("pane run", Calls(dir));
         Assert.DoesNotContain("tab close", Calls(dir));
         Assert.Same(link, tabs.Find("consumer-1"));
@@ -129,8 +129,8 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, _) = Agent();
-        var tabs = new HerdrConsumerTabs(Session(dir, work, "{\"result\":{\"agents\":[]}}"), "s", NstAgent, files, 300);
-        var e = Assert.Throws<InvalidOperationException>(() => tabs.Open(work, "consumer-1"));
+        var tabs = new HerdrConsumerTabs(Session(dir, work, "{\"result\":{\"agents\":[]}}"), "s", NstAgent, NstAgent, files, 300);
+        var e = Assert.Throws<InvalidOperationException>(() => tabs.Open(work, "consumer-1", research: false));
         Assert.IsNotType<SessionGone>(e);
         Assert.Contains("did not start", e.Message);
         Assert.Contains("tab close", Calls(dir));
@@ -141,7 +141,7 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var dir = Fresh("herdr");
         var (_, files, _) = Agent();
-        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [ProducerOnly] }), "s", NstAgent, files, 300);
+        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [ProducerOnly] }), "s", NstAgent, NstAgent, files, 300);
         Assert.Null(tabs.Find("consumer-1"));
         tabs.Close("consumer-1");
         Assert.DoesNotContain("tab close", Calls(dir));
@@ -152,7 +152,7 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var dir = Fresh("herdr");
         var (_, files, _) = Agent();
-        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [WithConsumer] }), "s", NstAgent, files, 300);
+        var tabs = new HerdrConsumerTabs(HerdrTests.Fake(dir, new() { ["session list"] = [Running], ["tab list"] = [WithConsumer] }), "s", NstAgent, NstAgent, files, 300);
         Assert.NotNull(tabs.Find("consumer-1"));
         tabs.Close("consumer-1");
         Assert.Contains("tab close", Calls(dir));
@@ -164,8 +164,8 @@ public sealed class HandoffLinkTests : IDisposable
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, _) = Agent();
         var herdr = HerdrTests.Fake(dir, new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\",\"running\":false}]}"], ["tab list"] = ["{\"error\":\"no server\"}"] });
-        var tabs = new HerdrConsumerTabs(herdr, "s", NstAgent, files, 300);
-        Assert.Throws<SessionGone>(() => tabs.Open(work, "consumer-1"));
+        var tabs = new HerdrConsumerTabs(herdr, "s", NstAgent, NstAgent, files, 300);
+        Assert.Throws<SessionGone>(() => tabs.Open(work, "consumer-1", research: false));
         Assert.Throws<SessionGone>(() => tabs.Find("consumer-1"));
         Assert.Throws<SessionGone>(() => tabs.Close("consumer-1"));
         Assert.Throws<SessionGone>(() => new HerdrAgent(herdr, "s", "consumer-1", files).Running());
@@ -225,7 +225,7 @@ public sealed class HandoffLinkTests : IDisposable
     /// <summary>Consumer tabs whose every Open throws failure.</summary>
     sealed class FailingTabs(Exception failure) : IConsumerTabs
     {
-        public IConsumerLink Open(string folder, string label) => throw failure;
+        public IConsumerLink Open(string folder, string label, bool research) => throw failure;
 
         public IConsumerLink? Find(string label) => null;
 
@@ -295,7 +295,7 @@ public sealed class HandoffLinkTests : IDisposable
     {
         var (dir, work) = (Fresh("herdr"), Fresh("work"));
         var (machine, files, transcripts) = Agent();
-        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", NstAgent, files, 5000);
+        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", NstAgent, NstAgent, files, 5000);
         var journal = Path.Combine(Fresh("orders"), "s.orders.json");
         new OrderJournal(journal).Add(WorkOrder.Parse(work, "the task", Small.TaskMax));
         bool Prompted()

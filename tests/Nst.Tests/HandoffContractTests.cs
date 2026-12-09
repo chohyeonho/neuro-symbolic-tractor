@@ -917,7 +917,7 @@ sealed class FakeTabs : IConsumerTabs
     /// <summary>Takes the tab away without the handoff closing it, as the owner closing it would.</summary>
     public void Drop(string label) => open.Remove(label);
 
-    public IConsumerLink Open(string folder, string label)
+    public IConsumerLink Open(string folder, string label, bool research)
     {
         Present();
         OnOpen?.Invoke(label);

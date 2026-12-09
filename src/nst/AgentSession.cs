@@ -108,11 +108,14 @@ public static partial class AgentSession
     /// <summary>How long a line waits for the lines pasted with it, so a message of several lines goes to the engine as one.</summary>
     const int PasteMs = 300;
 
-    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role, and a consumer's turn ends only once it reported to the producer through tell; a consumer given resume, a session id, goes on with that session and its earlier lines", 3)]
+    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role, and a consumer's turn ends only once it reported to the producer through tell; role research is a consumer that only researches, run on SonnetProgram, while every other role runs AgentProgram; a consumer given resume, a session id, goes on with that session and its earlier lines", 3)]
     public static int Run(TextWriter output, string role = "", string resume = "")
     {
         var machine = Settings.Machine();
-        if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0)
+        // A research consumer is a consumer in all but its engine.
+        var research = role == AgentPanes.ResearchRole;
+        if (research) role = AgentPanes.ConsumerTab;
+        if (MachineSetup.Engine(machine, sonnet: research) is not { } agent)
         {
             output.WriteLine($"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).");
             return 1;
@@ -164,7 +167,7 @@ public static partial class AgentSession
     /// <summary>Runs the session in this terminal: each message typed, with the lines pasted with it, is one turn of the harness.</summary>
     static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role)
     {
-        var harness = Configured(agent, role == AgentPanes.ConsumerTab);
+        var harness = Configured(role == AgentPanes.ConsumerTab);
         // The producer's engine gets, with each line of the owner's, the episodes that line and its last answer recall.
         if (role == AgentPanes.ProducerTab) harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "");
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
@@ -187,7 +190,7 @@ public static partial class AgentSession
             reader.Start();
             // A new session's engine first runs nst with no arguments, so it holds what nst is before it answers anyone;
             // the opening turn is nst's, not a task, so no turn check applies to it.
-            if (earlier.Count == 0) Open(Configured(agent), engine, folder, record, screen);
+            if (earlier.Count == 0) Open(Configured(), engine, folder, record, screen);
             // An engine that ended cannot answer again, so the session ends with it, and the next nst up opens it anew.
             if (!engine.Alive) return 1;
             Report(screen, "idle");
@@ -303,10 +306,20 @@ public static partial class AgentSession
         return lines.Length <= 6 ? result : string.Join('\n', lines.Take(6)) + $"\n  ... {lines.Length - 6} more lines";
     }
 
-    /// <summary>The harness with this machine's guard and the configured round cap, running nst actions as nst processes.</summary>
-    public static Harness Configured(IReadOnlyList<string> agent, bool consumer = false) =>
-        new(Start(agent), Harness.RunNst, new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"))
-            { TurnCheck = consumer ? (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, NoteMax[0], NoteMax[1]) : null };
+    /// <summary>The harness with this machine's guard and the configured round cap, running nst actions as nst processes; a worker it
+    /// starts runs AgentProgram, or SonnetProgram when it only researches, whatever engine the session itself runs.</summary>
+    /// <remarks>Without AgentProgram it refuses with an InvalidOperationException; every caller has checked it first.</remarks>
+    public static Harness Configured(bool consumer = false)
+    {
+        var machine = Settings.Machine();
+        var (agent, sonnet) = (MachineSetup.Engine(machine, sonnet: false), MachineSetup.Engine(machine, sonnet: true));
+        if (agent is null || sonnet is null) throw new InvalidOperationException($"nst needs AgentProgram in this machine's file ({Settings.Value("MachineFile")})");
+        return new(Start(agent), Harness.RunNst, new Guard(machine, Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"))
+        {
+            Researching = Start(sonnet),
+            TurnCheck = consumer ? (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, NoteMax[0], NoteMax[1]) : null,
+        };
+    }
 
     /// <summary>The most lines and the most characters of a consumer's tab note, from the TabNoteMax setting.</summary>
     static int[] NoteMax => Settings.Value("TabNoteMax").Split(';').Select(v => int.Parse(v.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
@@ -314,14 +327,18 @@ public static partial class AgentSession
     /// <summary>Starts engines of agent, each with nst's system prompt and no tool of its own.</summary>
     public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ClaudeEngine(agent, folder, Harness.SystemPrompt());
 
-    [NstAction("agent-ask", "ask the agent one question in folder through nst's harness, the same engine and tools a session gets, and print each tool call and the answer", 3)]
-    public static int Ask(TextWriter output, string folder, string question)
+    /// <summary>The argument with which the asker says agent-ask judges: writes an order, picks the next act from several reports, or tidies rules or the wiki.</summary>
+    public const string JudgeFlag = "--judge";
+
+    [NstAction("agent-ask", "ask the agent one question in folder through nst's harness, the same tools a session gets, and print each tool call and the answer; it answers and leaves no output, so it runs SonnetProgram, unless judge is --judge, said when it judges: writing an order, picking the next act from several reports, or tidying rules or the wiki, which runs AgentProgram", 3)]
+    public static int Ask(TextWriter output, string folder, string question, string judge = "")
     {
+        if (judge.Length > 0 && judge != JudgeFlag) { output.WriteLine($"nst: judge is {JudgeFlag} when the question judges, or left out; not {judge}"); return 1; }
         var machine = Settings.Machine();
-        if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0) { output.WriteLine("nst needs AgentProgram in this machine's file"); return 1; }
+        if (MachineSetup.Engine(machine, sonnet: judge != JudgeFlag) is not { } agent) { output.WriteLine("nst needs AgentProgram in this machine's file"); return 1; }
         var place = Path.GetFullPath(folder);
         using var engine = Start(agent)(place);
-        var answer = Configured(agent).Ask(engine, question, place, step =>
+        var answer = Configured().Ask(engine, question, place, step =>
         {
             if (step.Call is { } call && step.Text.Length > 0) output.WriteLine(Shown(step.Text));
             else if (step.Call is { } asked) output.WriteLine($"> {asked.Action} {string.Join(' ', asked.Args)}");
