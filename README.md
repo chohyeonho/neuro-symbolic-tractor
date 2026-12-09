@@ -34,12 +34,13 @@ Herdr session with its own server, prints what its pane shows, and closes it.
 ## The agents' session
 
 `nst up` opens the agents' nst session in Herdr with two tabs: `producer`, which runs the producer agent in the agents'
-work folder, and `chat`, which runs `nst chat` there, the chat window that sends each typed message to the producer and
-prints its answer. The work folder is the machine file's `WorkFolder`, else the folder `nst up` runs in. The machine
-file holds it as a list of one path, as every key there is a list:
+home repository, and `chat`, which runs `nst chat` there, the chat window that sends each typed message to the producer and
+prints its answer. The home repository is the machine file's `Home`, else the folder `nst up` runs in. The machine
+file holds it as a list of one path, as every key there is a list. `nst install` fills `Home` with the folder it runs in,
+`Output` with a git-ignored `out` under Home, and `WorkRoots` with Home alone, and prints how to change each:
 
 ```json
-{ "WorkFolder": ["<the folder the agents work in>"] }
+{ "Home": ["<the home repository the agents start in>"] }
 ```
 
 `nst chat` also needs the machine file's `AgentSessionFolder` and `AgentTranscriptFolder`, each a list of one full path:

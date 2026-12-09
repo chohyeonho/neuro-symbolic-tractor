@@ -124,12 +124,13 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
     }
 
     [Fact]
-    public void The_machine_files_work_folder_wins_over_the_folder_nst_runs_in()
+    public void The_machine_files_Home_wins_over_the_folder_nst_runs_in_and_holds_the_paste_folder()
     {
         var work = Directory.CreateDirectory(Temp()).FullName;
-        Assert.Equal(work, AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>> { ["WorkFolder"] = [work] }, root));
-        Assert.Equal(root, AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>>(), root));
-        Assert.Contains("relative", Assert.Throws<InvalidOperationException>(() => AgentPanes.WorkFolder(new Dictionary<string, IReadOnlyList<string>> { ["WorkFolder"] = ["work"] }, root)).Message);
+        Assert.Equal(work, AgentPanes.Home(new Dictionary<string, IReadOnlyList<string>> { ["Home"] = [work] }, root));
+        Assert.Equal(root, AgentPanes.Home(new Dictionary<string, IReadOnlyList<string>>(), root));
+        Assert.Equal(Path.Combine(work, "tmp", "nst-paste"), Paste.Folder(AgentPanes.Home(new Dictionary<string, IReadOnlyList<string>> { ["Home"] = [work] }, root)));
+        Assert.Contains("relative", Assert.Throws<InvalidOperationException>(() => AgentPanes.Home(new Dictionary<string, IReadOnlyList<string>> { ["Home"] = ["work"] }, root)).Message);
     }
 
     [Fact]
@@ -146,7 +147,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         static System.Text.Json.Nodes.JsonArray List(params string[] items) => new([.. items.Select(i => System.Text.Json.Nodes.JsonValue.Create(i))]);
         var keys = new System.Text.Json.Nodes.JsonObject
         {
-            ["AgentProgram"] = List("git", "--version"), ["WorkFolder"] = List(work),
+            ["AgentProgram"] = List("git", "--version"), ["Home"] = List(work),
             ["AgentSessionFolder"] = List(Path.Combine(home, "sessions")), ["AgentTranscriptFolder"] = List(Path.Combine(home, "transcripts")),
             ["ProtectedRepos"] = List(Path.Combine(home, "repo")), ["AiCredit"] = List("credit"), ["WorkRoots"] = List(home),
         };

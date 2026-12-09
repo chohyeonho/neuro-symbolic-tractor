@@ -312,7 +312,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             return 1;
         }
         var machine = Settings.Machine();
-        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
         var (herdr, files) = (Herdr.Pinned(), AgentFiles.Of(machine));
         var link = new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files);
         var journal = new ChatJournal(Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json"));
