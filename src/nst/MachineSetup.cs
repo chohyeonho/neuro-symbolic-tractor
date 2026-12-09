@@ -1,0 +1,106 @@
+using System.Security.Cryptography;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Nst;
+
+/// <summary>The machine file as nst install and nst up find it: the keys nst can know written in, a line to add for each key only
+/// the owner knows, and which machine file a running agents' session was started with.</summary>
+public static class MachineSetup
+{
+    /// <summary>What nst knows itself: the folder where each nst agent session writes the record naming it, and the folder whose
+    /// subfolders hold each session's transcript. nst agent writes both, whatever agent program is its engine.</summary>
+    /// <remarks>nst chat and the handoff read the two folders to follow the producer and the consumers.</remarks>
+    public static readonly IReadOnlyList<(string Key, IReadOnlyList<string> Value)> Known =
+    [
+        ("AgentSessionFolder", ["~/.nst/agents/sessions"]),
+        ("AgentTranscriptFolder", ["~/.nst/agents/transcripts"]),
+        // claude itself is the engine: nst speaks its stream-json, so no program sits between them. Every engine, producer,
+        // consumer and worker, runs Opus at high effort, so no work is done twice after a weaker model's slip.
+        ("AgentProgram", ["claude", "--model", "opus", "--effort", "high"]),
+    ];
+
+    /// <summary>The keys only the owner knows, each with the line that adds it: the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
+    static readonly IReadOnlyList<(string Key, string Line)> Owned =
+    [
+        ("ProtectedRepos", "\"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]"),
+        ("AiCredit", "\"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]"),
+    ];
+
+    /// <summary>The key of the owner's home repository, the one folder every agent starts in and reaches other projects from.</summary>
+    public const string HomeKey = "Home";
+
+    /// <summary>The key of the folder builds and other products go to.</summary>
+    public const string OutputKey = "Output";
+
+    /// <summary>The keys nst fills with a default when they are missing, given the home it takes: Home is the folder nst install
+    /// or nst up runs in, Output a folder out under Home that git ignores, and WorkRoots, what nst may search and read, Home
+    /// alone; each with what its default is.</summary>
+    public static IReadOnlyList<(string Key, IReadOnlyList<string> Value, string Why)> Defaults(string home) =>
+    [
+        (HomeKey, [home], "the folder nst ran in"),
+        (OutputKey, [Path.Combine(home, "out")], "a folder out under Home that git ignores"),
+        (WorkRoots.Key, [home], "Home alone"),
+    ];
+
+    static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Writes into the machine file at file each known key it lacks, keeping every key it has, and prints what it wrote;
+    /// returns false after printing the line to add for each key only the owner knows that it lacks.</summary>
+    /// <remarks>A missing or blank file is taken as an empty one. A file nst cannot read is refused, naming it, and left as it is.</remarks>
+    public static bool Complete(string file, TextWriter output, string? cwd = null)
+    {
+        var blank = !File.Exists(file) || File.ReadAllText(file).Trim().Length == 0;
+        var machine = blank ? new Dictionary<string, IReadOnlyList<string>>() : Settings.Machine(file);
+        var lines = new List<string>();
+        var added = new List<(string Key, IReadOnlyList<string> Value)>();
+        added.AddRange(Known.Where(k => !machine.ContainsKey(k.Key)));
+        // Home first: Output and WorkRoots default to places under the Home the file holds, or the one given now.
+        var home = machine.TryGetValue(HomeKey, out var set) && set.Count == 1 ? Settings.Full(set[0]) : Path.GetFullPath(cwd ?? Environment.CurrentDirectory);
+        var defaulted = Defaults(home).Where(d => !machine.TryGetValue(d.Key, out var v) || v.Count == 0).ToList();
+        added.AddRange(defaulted.Select(d => (d.Key, d.Value)));
+        lines.AddRange(Owned.Where(o => !machine.TryGetValue(o.Key, out var v) || v.Count == 0).Select(o => o.Line));
+        if (added.Count > 0)
+        {
+            var root = blank ? new JsonObject() : (JsonObject)Settings.Json(File.ReadAllText(file))!;
+            foreach (var (key, value) in added) root[key] = new JsonArray([.. value.Select(v => JsonValue.Create(v))]);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            var next = $"{file}.{Guid.NewGuid():N}.partial";
+            File.WriteAllText(next, root.ToJsonString(Indented) + "\n");
+            File.Move(next, file, overwrite: true);
+            var known = added.Where(a => !defaulted.Any(d => d.Key == a.Key)).Select(a => a.Key).ToList();
+            if (known.Count > 0) output.WriteLine($"nst: wrote {string.Join(", ", known)} into this machine's file ({file})");
+            foreach (var (key, value, why) in defaulted)
+                output.WriteLine($"nst: set {key} to {string.Join(", ", value)}, {why}; to change it, edit \"{key}\" in {file}");
+            if (defaulted.Any(d => d.Key == OutputKey)) Ignored(Path.Combine(home, "out"));
+        }
+        if (lines.Count == 0) return true;
+        output.WriteLine($"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:");
+        foreach (var line in lines) output.WriteLine("  " + line);
+        return false;
+    }
+
+    /// <summary>Makes folder, with a .gitignore inside that ignores everything in it, so git leaves the products there alone
+    /// without a change to any file of the repository around it.</summary>
+    static void Ignored(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var ignore = Path.Combine(folder, ".gitignore");
+        if (!File.Exists(ignore)) File.WriteAllText(ignore, "*\n");
+    }
+
+    /// <summary>The file beside the machine file that records the SHA-256 of the machine file the agents' session name was started with.</summary>
+    public static string StampOf(string machineFile, string name) => Path.Combine(Path.GetDirectoryName(machineFile)!, name + ".machine.sha256");
+
+    /// <summary>Records that the agents' session whose stamp file is stamp was started with the machine file as it is now.</summary>
+    public static void Record(string machineFile, string stamp) => File.WriteAllText(stamp, Sha(machineFile) + "\n");
+
+    /// <summary>Whether the running session whose stamp file is stamp was started with a machine file other than the one at machineFile
+    /// now, or before nst recorded which: the signal on which nst up starts every pane of it again.</summary>
+    /// <remarks>Each pane reads the machine file when it starts, so a changed one reaches a pane only when the pane starts again.</remarks>
+    public static bool Older(string machineFile, string stamp) =>
+        (File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : null) != Sha(machineFile);
+
+    static string Sha(string file) => Convert.ToHexStringLower(File.Exists(file) ? SHA256.HashData(File.ReadAllBytes(file)) : SHA256.HashData([]));
+}

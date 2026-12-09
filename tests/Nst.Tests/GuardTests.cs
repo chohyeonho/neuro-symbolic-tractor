@@ -28,10 +28,35 @@ public sealed class GuardTests : IDisposable
     [InlineData("git status")]
     [InlineData("git add src/nst/Guard.cs && git commit -m 'Guard: deny by default'")]
     [InlineData("dotnet test --project tests/Nst.Tests -c Release")]
-    [InlineData("dotnet run --project src/nst -c Release -- actions --json")]
     [InlineData("rm -rf bin obj")]
     [InlineData("rm -rf {repo}/bin")]
     public void Lets_through_a_call_that_fits_the_allowlist(string call) => Assert.Null(Reason(call));
+
+    /// <summary>A consumer opens, updates, reads and comments on its pull request through gh, and gh runs nothing else.</summary>
+    [Theory]
+    [InlineData("gh pr create --draft --base main --title 'fix: the build' --body 'what changed'")]
+    [InlineData("gh pr edit 176 --body 'what changed'")]
+    [InlineData("gh pr view")]
+    [InlineData("gh pr view 176 --json state")]
+    [InlineData("gh pr comment 176 --body 'tests pass'")]
+    public void Lets_gh_create_edit_view_and_comment_on_a_pull_request(string call) => Assert.Null(Reason(call));
+
+    [Theory]
+    [InlineData("gh pr merge 176")]
+    [InlineData("gh pr close 176")]
+    [InlineData("gh pr ready 176")]
+    [InlineData("gh pr reopen 176")]
+    [InlineData("gh pr checkout 176")]
+    [InlineData("gh pr create")]
+    [InlineData("gh pr edit")]
+    [InlineData("gh pr comment")]
+    [InlineData("gh pr")]
+    [InlineData("gh repo delete owner/repo --yes")]
+    [InlineData("gh api -X DELETE repos/owner/repo")]
+    [InlineData("gh issue comment 1 --body x")]
+    [InlineData("gh auth token")]
+    [InlineData("gh --repo owner/repo pr merge 1")]
+    public void Refuses_any_gh_call_but_those_four_pull_request_shapes(string call) => Assert.Contains("fits no shape in Allow.gh", Reason(call));
 
     [Theory]
     [InlineData("git reset --hard")]
@@ -89,15 +114,15 @@ public sealed class GuardTests : IDisposable
     /// one word, so the guard would judge one command while PowerShell runs a second one unjudged. The refusal comes from
     /// reading, not from the first command happening to fit no shape.</summary>
     [Theory]
-    [InlineData("dotnet run --project src/nst -c Release -- x\rRemove-Item -Recurse -Force {repo}")]
+    [InlineData("dotnet test --project tests/Nst.Tests\rRemove-Item -Recurse -Force {repo}")]
     [InlineData("git add x\rgit commit -m m")]
     public void Refuses_a_carriage_return_that_PowerShell_reads_as_a_new_statement(string call) => Assert.Contains("U+000D", Reason(call));
 
     /// <summary>Windows PowerShell 5.1 reads --% as stop-parsing even quoted, so the words after it reach the program split
     /// otherwise than the guard read them; dotnet run's {any} slot would take it. Unquoted, its % is not plain.</summary>
     [Theory]
-    [InlineData("dotnet run --project src/nst -c Release -- '--%' 'hello world'")]
-    [InlineData("dotnet run --project src/nst -c Release -- \"--%\" 'hello world'")]
+    [InlineData("git commit -m '--%' 'hello world'")]
+    [InlineData("git commit -m \"--%\" 'hello world'")]
     public void Refuses_the_stop_parsing_token_quoted(string call) => Assert.Contains("--%, after which PowerShell", Reason(call));
 
     /// <summary>PowerShell parts words at a vertical tab, form feed, NUL, NEL or a Unicode line or paragraph separator, where
@@ -150,6 +175,22 @@ public sealed class GuardTests : IDisposable
     public void Lets_a_delete_inside_a_protected_repository_outside_its_git_folder_run() =>
         Assert.Null(Reason("rm -rf .github bin", cwd: Repo));
 
+    /// <summary>Listing branches and reading the log only read the repository, so they run; a branch change does not.</summary>
+    [Theory]
+    [InlineData("git branch")]
+    [InlineData("git branch -vv")]
+    [InlineData("git branch -a")]
+    [InlineData("git log")]
+    [InlineData("git log --oneline -n 15 --all")]
+    [InlineData("git log -n 5")]
+    public void Lets_listing_branches_and_reading_the_log_run(string call) => Assert.Null(Reason(call));
+
+    [Theory]
+    [InlineData("git branch -D main")]
+    [InlineData("git branch -m main old")]
+    [InlineData("git branch topic")]
+    public void Refuses_a_branch_change(string call) => Assert.Contains("Allow.git", Reason(call));
+
     [Theory]
     [InlineData("curl https://example.com", "Allow.curl")]
     [InlineData("git push -f", "Allow.git")]
@@ -171,7 +212,7 @@ public sealed class GuardTests : IDisposable
     [InlineData("dotnet build /flp:logfile=.git/hooks/commit-msg -c Release && git commit -m m")]
     [InlineData("dotnet build src/nst -c Release && git commit -m m")]
     [InlineData("git commit -m m; dotnet test --project tests/Nst.Tests")]
-    [InlineData("git commit -m m | dotnet run --project src/nst -c Release -- actions")]
+    [InlineData("git commit -m m | dotnet test --project tests/Nst.Tests")]
     public void Refuses_a_commit_in_the_same_call_as_a_command_that_can_write_the_hook(string call) => Assert.NotNull(Reason(call));
 
     [Fact]
@@ -181,30 +222,6 @@ public sealed class GuardTests : IDisposable
     [Fact]
     public void Refuses_every_delete_when_the_machine_file_lists_no_protected_repositories() =>
         Assert.NotNull(Reason("rm -rf bin", listed: false));
-
-    /// <summary>Runs nst's guard-hook as a separate process, as an agent would, with payload on standard input; returns what it printed.</summary>
-    /// <remarks>The hook reads a machine file of this test's own, protecting repo (Repo when null), never this machine's real one. The payload
-    /// goes in as UTF-8, or as raw bytes when given; codePage, when not 0, runs the hook in a console set to that code page.</remarks>
-    (int Code, string Out) Hook(string payload, string? repo = null, int codePage = 0, byte[]? raw = null)
-    {
-        var nst = typeof(Nst.Guard).Assembly.Location;
-        var machine = Path.Combine(root, "machine.json");
-        File.WriteAllText(machine, new JsonObject { ["ProtectedRepos"] = new JsonArray(repo ?? Repo) }.ToJsonString());
-        var start = codePage == 0
-            ? new ProcessStartInfo(DotnetHost.Path, [nst, "guard-hook", machine])
-            // cmd /s drops only the outer quotes, so each quoted path may hold spaces.
-            : new ProcessStartInfo("cmd.exe", $"/d /s /c \"chcp {codePage}>nul & \"{DotnetHost.Path}\" \"{nst}\" guard-hook \"{machine}\"\"") { CreateNoWindow = true };
-        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
-        start.StandardInputEncoding = start.StandardOutputEncoding = new UTF8Encoding(false);
-        using var hook = Process.Start(start)!;
-        if (raw is null) hook.StandardInput.Write(payload);
-        else hook.StandardInput.BaseStream.Write(raw);
-        hook.StandardInput.Close();
-        var output = hook.StandardOutput.ReadToEndAsync();
-        hook.StandardError.ReadToEnd();
-        hook.WaitForExit();
-        return (hook.ExitCode, output.Result);
-    }
 
     [Fact]
     public void Runs_nst_on_the_dotnet_host_running_now_not_the_first_on_path()
@@ -220,98 +237,4 @@ public sealed class GuardTests : IDisposable
         Assert.NotEqual("dotnet", DotnetHost.Path);
     }
 
-    string Payload(string command) => new JsonObject { ["tool_name"] = "Bash", ["cwd"] = root, ["tool_input"] = new JsonObject { ["command"] = command } }.ToJsonString();
-
-    [Fact]
-    public void The_hook_judges_deletes_by_the_machine_file_it_is_given()
-    {
-        var decision = JsonNode.Parse(Hook(Payload($"rm -rf {Repo}")).Out)!["hookSpecificOutput"]!;
-        Assert.Equal("deny", (string)decision["permissionDecision"]!);
-        Assert.Contains(Path.GetFullPath(Repo), (string)decision["permissionDecisionReason"]!);
-    }
-
-    /// <summary>The hook reads its payload as UTF-8 whatever the console's code page, so a cwd outside ASCII stays the folder it names.</summary>
-    /// <remarks>Read with code page 437, the cwd's letter turned into two others, a relative delete then resolved outside the protected
-    /// repository, and the hook let it run. Its reply is ASCII, so the code page cannot rewrite the path the reason names.</remarks>
-    [Fact]
-    public void The_hook_reads_a_cwd_outside_ascii_as_utf8_whatever_the_console_code_page()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "only a Windows console reads standard input by its code page");
-        var repo = Path.Combine(root, "caf\u00e9", "repo").Replace('\\', '/');
-        Directory.CreateDirectory(Path.Combine(repo, ".git"));
-        // An agent writes the letter as UTF-8 bytes, not as a \u escape, which would hide the code page from the hook.
-        var payload = new JsonObject { ["tool_name"] = "Bash", ["cwd"] = repo, ["tool_input"] = new JsonObject { ["command"] = "rm -rf .git" } }
-            .ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-        var (code, output) = Hook(payload, repo, codePage: 437);
-        Assert.Equal(0, code);
-        var decision = JsonNode.Parse(output.Length > 0 ? output : "{}")!["hookSpecificOutput"];
-        Assert.Equal("deny", (string?)decision?["permissionDecision"]);
-        Assert.Contains(Path.GetFullPath(repo), (string?)decision?["permissionDecisionReason"]);
-        Assert.All(output, c => Assert.True(c < 128));
-    }
-
-    /// <summary>A byte-order mark must not swap the strict UTF-8 reader for another decoder; a payload that is not UTF-8 is refused.</summary>
-    [Fact]
-    public void The_hook_refuses_a_utf16_payload_with_a_byte_order_mark()
-    {
-        var (code, output) = Hook("", raw: [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(Payload("git status"))]);
-        Assert.Equal(0, code);
-        var decision = JsonNode.Parse(output.Length > 0 ? output : "{}")!["hookSpecificOutput"];
-        Assert.Equal("deny", (string?)decision?["permissionDecision"]);
-        Assert.Contains("nst guard failed", (string?)decision?["permissionDecisionReason"]);
-    }
-
-    [Theory]
-    [InlineData("git reset --hard", "Allow.git")]
-    [InlineData("not json", "nst guard failed")]
-    public void The_hook_denies_a_refused_or_unreadable_call_with_its_reason(string call, string reason)
-    {
-        var (code, output) = Hook(call == "not json" ? call : Payload(call));
-        Assert.Equal(0, code);
-        var decision = JsonNode.Parse(output)!["hookSpecificOutput"]!;
-        Assert.Equal("deny", (string)decision["permissionDecision"]!);
-        Assert.Contains(reason, (string)decision["permissionDecisionReason"]!);
-    }
-
-    [Fact]
-    public void The_hooks_reason_starts_with_the_lead_a_transcript_reader_knows_the_guard_by() =>
-        Assert.StartsWith(Nst.Guard.DenyLead, (string)JsonNode.Parse(Hook(Payload("git reset --hard")).Out)!["hookSpecificOutput"]!["permissionDecisionReason"]!);
-
-    [Fact]
-    public void The_hook_lets_an_allowed_call_run() => Assert.Equal((0, ""), Hook(Payload("git status")));
-
-    [Fact]
-    public void The_hook_passes_a_tool_call_with_no_command() =>
-        Assert.Null(Guard().HookReason("""{ "tool_name": "Read", "tool_input": { "file_path": "README.md" } }"""));
-
-    [Fact]
-    public void The_hook_judges_a_call_in_the_folder_the_payload_names() =>
-        Assert.NotNull(Guard().HookReason(new JsonObject { ["cwd"] = Path.GetDirectoryName(Repo), ["tool_input"] = new JsonObject { ["command"] = "rm -rf repo" } }.ToJsonString()));
-
-    /// <summary>The agent starts the hook with no shell to parse it, and a hook that does not start or fails refuses the call.</summary>
-    /// <remarks>A missing, moved or half-rebuilt nst gives no verdict; without onFailure block the agent would run the call unjudged.</remarks>
-    [Fact]
-    public void The_hooks_file_runs_nst_in_exec_form_before_every_tool_call_and_blocks_it_when_nst_fails()
-    {
-        var entry = JsonNode.Parse(Nst.Guard.Hooks("C:/nst bin/nst.exe"))!["hooks"]!["PreToolUse"]![0]!;
-        Assert.Equal("*", (string)entry["matcher"]!);
-        var hook = entry["hooks"]![0]!;
-        Assert.Equal("C:/nst bin/nst.exe", (string)hook["command"]!);
-        Assert.Equal(["guard-hook"], hook["args"]!.AsArray().Select(a => (string)a!));
-        Assert.Equal("block", (string)hook["onFailure"]!);
-        var dotnet = JsonNode.Parse(Nst.Guard.Hooks("C:/dotnet/dotnet.exe", "C:/nst/nst.dll"))!["hooks"]!["PreToolUse"]![0]!["hooks"]![0]!;
-        Assert.Equal("C:/dotnet/dotnet.exe", (string)dotnet["command"]!);
-        Assert.Equal(["C:/nst/nst.dll", "guard-hook"], dotnet["args"]!.AsArray().Select(a => (string)a!));
-    }
-
-    [Fact]
-    public void A_consumer_runs_its_program_with_the_guard_arguments_naming_the_hooks_file()
-    {
-        var machine = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--settings", "{hooks}"] };
-        Assert.Equal(["agent", "--fast", "--settings", "C:/h.json"], Nst.Guard.Consumer(["agent", "--fast"], machine, "C:/h.json"));
-    }
-
-    [Fact]
-    public void Refuses_a_consumer_without_guard_arguments() =>
-        Assert.Contains("GuardArguments", Assert.Throws<InvalidOperationException>(() => Nst.Guard.Consumer(["agent"], new Dictionary<string, IReadOnlyList<string>>(), "h.json")).Message);
 }

@@ -17,7 +17,9 @@ public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, 
 }
 
 /// <summary>Where an order got to; Done and Failed end it.</summary>
-public enum OrderState { Queued, Handing, Handed, Done, Failed }
+/// <remarks>Left is an order nst up found open from before it with no consumer tab running it: it waits for the producer, which hands it
+/// again with order-again or ends it with order-cancel; Cancelled is one the producer ended.</remarks>
+public enum OrderState { Queued, Handing, Handed, Done, Failed, Left, Cancelled }
 
 /// <summary>One order in the journal: its id, folder, task and state, and how far the handoff got with it.</summary>
 public sealed record OrderRecord(long Id, string Folder, string Task, OrderState State)
@@ -37,6 +39,12 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
     /// <summary>The result of a Done order.</summary>
     public string? Result { get; init; }
 
+    /// <summary>The path of the result document a Done order's consumer sent the producer.</summary>
+    public string? Report { get; init; }
+
+    /// <summary>The consumer's nst agent session, once the handoff found it, which consumer-reopen resumes.</summary>
+    public string? Session { get; init; }
+
     /// <summary>Why a Failed order failed, or why the last try was spent.</summary>
     public string? Reason { get; init; }
 
@@ -48,6 +56,9 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>Whether its end line was printed.</summary>
     public bool Reported { get; init; }
+
+    /// <summary>How many times its consumer ended without a result document and was sent back to write one.</summary>
+    public int Returns { get; init; }
 }
 
 /// <summary>One checked work order: the folder a consumer works in, and its task.</summary>
@@ -116,6 +127,25 @@ public sealed class OrderJournal
     /// <summary>The order journal file of the agents' session, beside its chat journal in the machine file's folder.</summary>
     public static string Of(string session) =>
         Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".orders.json");
+
+    /// <summary>The order journals of the other sessions, newest written first, each with its session's name: those beside this
+    /// session's and those in the folders directly below, where a session run from a machine file of its own keeps its journal.</summary>
+    public static IEnumerable<(string Session, OrderJournal Journal)> Earlier(string session)
+    {
+        const string end = ".orders.json";
+        var own = Path.GetFullPath(Of(session));
+        var folder = new DirectoryInfo(Path.GetDirectoryName(own)!);
+        List<FileInfo> files;
+        try
+        {
+            files = folder.Exists
+                ? folder.EnumerateDirectories().Prepend(folder).SelectMany(d => { try { return d.GetFiles("*" + end); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; } })
+                    .Where(f => !string.Equals(f.FullName, own, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTimeUtc).ToList()
+                : [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { files = []; }
+        return files.Select(f => (f.Name[..^end.Length], new OrderJournal(f.FullName)));
+    }
 
     /// <summary>Every order in the journal, in id order.</summary>
     public IReadOnlyList<OrderRecord> Records() => Locked(Read);
@@ -197,6 +227,9 @@ public sealed class OrderJournal
         if (r.HandedAt is { } at) node["handedAt"] = at.ToString("O", CultureInfo.InvariantCulture);
         if (r.SendFailedAt is { } failed) node["sendFailedAt"] = failed.ToString("O", CultureInfo.InvariantCulture);
         if (r.Result is not null) node["result"] = r.Result;
+        if (r.Report is not null) node["report"] = r.Report;
+        if (r.Session is not null) node["session"] = r.Session;
+        if (r.Returns > 0) node["returns"] = r.Returns;
         if (r.Reason is not null) node["reason"] = r.Reason;
         return node;
     }
@@ -219,6 +252,9 @@ public sealed class OrderJournal
             HandedAt = Moment("handedAt"),
             SendFailedAt = Moment("sendFailedAt"),
             Result = Optional<string>("result"),
+            Report = Optional<string>("report"),
+            Session = Optional<string>("session"),
+            Returns = o["returns"] is null ? 0 : Field<int>("returns"),
             Reason = Optional<string>("reason"),
             Waited = Field<bool>("waited"),
             Announced = Field<bool>("announced"),
@@ -246,7 +282,7 @@ public interface IConsumerTabs
 
 /// <summary>The handoff: hands each journaled order to a consumer tab and prints, in the chat pane, that it was handed and how it ended.</summary>
 /// <remarks>One thread calls Step; the pane is written only from inside Step.</remarks>
-public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock)
+public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock, IWorkFolders? folders = null)
 {
     /// <summary>The pane closed, so nothing more can be shown.</summary>
     sealed class PaneClosed(IOException e) : Exception(e.Message, e);
@@ -269,19 +305,255 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task; the chat tab's handoff hands it on; print its id as JSON")]
+    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task, written as " + OrderShape.Form + "; the consumer can do only what nst's actions allow; the chat tab's handoff hands it on; print its id as JSON", 3)]
     public static int Order(TextWriter output, string folder, string task)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         try
         {
+            if (OrderShape.Refusal(task) is { } shape) throw new InvalidOperationException(shape);
             var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax);
-            var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+            var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
             id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         Reply.Write(output, new JsonObject { ["id"] = id });
+        return 0;
+    }
+
+    [NstAction("order-status", "print what the order journal holds for order id: its state, its consumer tab, and its result or why it failed; look an order up here yourself before you answer about it; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose journal is then read even when this session holds the same id", 3)]
+    public static int Status(TextWriter output, string id, string session = "")
+    {
+        var here = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        if (Holding(output, here, id, session) is not { } held) return 1;
+        var (journal, earlier, own) = held;
+        var code = Status(output, journal, id);
+        if (code == 0)
+            output.WriteLine(earlier is null ? $"session: {here}, this one"
+                : own ? $"session: {earlier}, an earlier one; this session {here} holds an order {ChatWindow.Line(id)} of its own"
+                : $"session: {earlier}, an earlier one; this session {here} journaled no order {ChatWindow.Line(id)}");
+        return code;
+    }
+
+    /// <summary>The journal that holds order id, with the name of the earlier session it is of, or null for this session's, and
+    /// whether this session holds the id itself. With no session named: this session's when it holds the id, else the newest
+    /// earlier session's that does; this session's, which then says there is none, when no journal holds it. With one named:
+    /// that session's journal, or null, with the reason written, when no journal of that name is found.</summary>
+    /// <remarks>This session's order wins an id both hold unless the earlier session is named, so an order the producer journaled is
+    /// never hidden by an older one, and the older one is still reached.</remarks>
+    static (OrderJournal Journal, string? Earlier, bool Own)? Holding(TextWriter output, string here, string id, string session)
+    {
+        var current = new OrderJournal(OrderJournal.Of(here));
+        var numbered = long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n);
+        var own = numbered && current.Records().Any(r => r.Id == n);
+        var named = session.Trim();
+        if (named.Length == 0 ? !numbered || own : string.Equals(named, here, StringComparison.OrdinalIgnoreCase)) return (current, null, own);
+        (OrderJournal Journal, string Name)? first = null;
+        foreach (var (name, journal) in OrderJournal.Earlier(here))
+        {
+            if (named.Length > 0 && !string.Equals(name, named, StringComparison.OrdinalIgnoreCase)) continue;
+            if (named.Length > 0) first ??= (journal, name);
+            try
+            {
+                if (numbered && journal.Records().Any(r => r.Id == n)) return (journal, name, own);
+            }
+            // An earlier journal that cannot be read holds no order to reach; the next one is tried.
+            catch (InvalidOperationException) { }
+        }
+        if (named.Length == 0) return (current, null, own);
+        // The named session's journal then says itself that it holds no such order.
+        if (first is { } f) return (f.Journal, f.Name, own);
+        output.WriteLine($"nst: no order journal of a session {ChatWindow.Line(named)} is found beside this session's or in the folders directly below; this session is {here}");
+        return null;
+    }
+
+    /// <summary>The label of order id's consumer tab in this session: consumer-id, or, for an order of the earlier session whose id
+    /// this session holds too, consumer-id-session, which names where it is from and is no order's label here.</summary>
+    static string Label(long id, string? earlier, bool own) => earlier is not null && own ? $"consumer-{id}-{earlier}" : $"consumer-{id}";
+
+    [NstAction("consumer-tab", "print the last lines order id's consumer tab shows, as Herdr reads them, so you see what its consumer did without asking the owner to look; session, such as nst-2dcc83ffbe42, names the earlier session of an order consumer-reopen opened again, whose tab is then the one read", 3)]
+    public static int Tab(TextWriter output, string id, string session = "")
+    {
+        var here = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        string? label = null;
+        if (session.Trim().Length > 0 && long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+        {
+            // The same label consumer-reopen gave the tab of that session's order.
+            if (Holding(output, here, id, session) is not { } held) return 1;
+            label = Label(n, held.Earlier, held.Own);
+        }
+        return TabIn(output, id, here, label);
+    }
+
+    /// <summary>Prints the last lines of the tab labelled label in session, or of order id's consumer tab when none is given.</summary>
+    static int TabIn(TextWriter output, string id, string session, string? label)
+    {
+        var herdr = Herdr.Pinned();
+        string? Read(string label) =>
+            herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } tab && herdr.Agents(session).FirstOrDefault(a => a.Tab == tab).Pane is { Length: > 0 } pane
+                ? herdr.Read(new Herdr.Session(session, pane), pane)
+                : null;
+        return Tab(output, id, Read, Math.Min(Settings.Positive("TabReadLines"), Actions.MaxOutputLines - Actions.ReasonLines - 1), Actions.MaxOutputChars - Actions.ReasonChars, label);
+    }
+
+    /// <summary>Prints at most lines of the last lines read gives for order id's consumer tab, and no more characters than chars;
+    /// refused when id is no order id or its tab is not open. The tab is the one labelled tab, or consumer-id when none is given.</summary>
+    public static int Tab(TextWriter output, string id, Func<string, string?> read, int lines, int chars, string? tab = null)
+    {
+        if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+        {
+            output.WriteLine($"nst: consumer-tab takes an order id, not {ChatWindow.Line(id)}");
+            return 1;
+        }
+        var label = tab ?? $"consumer-{n}";
+        if (read(label) is not { } text)
+        {
+            output.WriteLine($"nst: no tab {label} is open; order-status {n} tells how its order ended");
+            return 1;
+        }
+        var all = text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Select(ChatWindow.Escaped).ToArray();
+        // The last lines that fit the caps, so the newest ones are never the ones cut.
+        var kept = new List<string>();
+        var left = chars - 100;
+        for (var i = all.Length - 1; i >= 0 && kept.Count < lines && left - all[i].Length - 1 >= 0; i--)
+        {
+            kept.Insert(0, all[i]);
+            left -= all[i].Length + 1;
+        }
+        output.WriteLine($"{label}: its last {kept.Count} of {all.Length} lines");
+        foreach (var line in kept) output.WriteLine(line);
+        return 0;
+    }
+
+    /// <summary>Marks Left every open order of journal whose consumer tab tabOpen does not find open, so no handoff hands it out by
+    /// itself; returns their ids.</summary>
+    public static IReadOnlyList<long> Leave(OrderJournal journal, Func<string, bool> tabOpen)
+    {
+        var left = new List<long>();
+        foreach (var r in journal.Records())
+            if (r.State is OrderState.Queued or OrderState.Handing or OrderState.Handed && !tabOpen(Label(r)))
+            {
+                journal.Put(r with { State = OrderState.Left, Reason = $"left from before nst up at {DateTime.Now:HH:mm} while {r.State.ToString().ToLowerInvariant()}; it waits for the producer" });
+                left.Add(r.Id);
+            }
+        return left;
+    }
+
+    static OrderJournal Journal() => new(OrderJournal.Of(AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory))));
+
+    [NstAction("orders-left", "list the orders nst up left from an earlier session, which no consumer works on and nst does not hand out by itself; hand one again with order-again or end it with order-cancel", 3)]
+    public static int Left(TextWriter output) => Left(output, Journal());
+
+    /// <summary>Prints each left order of journal, its folder and task on one line.</summary>
+    public static int Left(TextWriter output, OrderJournal journal)
+    {
+        var left = journal.Records().Where(r => r.State == OrderState.Left).ToList();
+        if (left.Count == 0) output.WriteLine("no order is left");
+        foreach (var r in left) output.WriteLine($"order [{r.Id}] in {r.Folder}: {ChatWindow.Line(r.Task)}");
+        return 0;
+    }
+
+    [NstAction("order-again", "hand a left order id out again, as a new try of the same order", 3)]
+    public static int Again(TextWriter output, string id) => Again(output, Journal(), id);
+
+    /// <summary>Queues left order id of journal again from its start; refused for any other order.</summary>
+    public static int Again(TextWriter output, OrderJournal journal, string id)
+    {
+        if (Find(output, journal, id) is not { } r) return 1;
+        if (r.State != OrderState.Left) { output.WriteLine($"nst: order {r.Id} is {r.State}, not left; only a left order is handed again"); return 1; }
+        journal.Put(r with { State = OrderState.Queued, Mark = 0, HandedAt = null, SendFailedAt = null, Announced = false, Reported = false, Waited = false, Reason = null });
+        output.WriteLine($"order [{r.Id}]: queued again; the chat tab's handoff hands it on");
+        return 0;
+    }
+
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done", 3)]
+    public static int Cancel(TextWriter output, string id, string reason) => Cancel(output, Journal(), id, reason);
+
+    /// <summary>Marks order id of journal Cancelled for reason; refused for a done order.</summary>
+    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason)
+    {
+        if (Find(output, journal, id) is not { } r) return 1;
+        if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} is done; a done order is not cancelled"); return 1; }
+        if (reason.Trim().Length == 0) { output.WriteLine("nst: give the reason the order is cancelled"); return 1; }
+        journal.Put(r with { State = OrderState.Cancelled, Reason = ChatWindow.Line(reason), Reported = true });
+        output.WriteLine($"order [{r.Id}]: cancelled: {ChatWindow.Line(reason)}");
+        return 0;
+    }
+
+    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply", 3)]
+    public static int Reopen(TextWriter output, string id, string session = "")
+    {
+        var machine = Settings.Machine();
+        var from = session;
+        session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        if (Holding(output, session, id, from) is not { } held) return 1;
+        var (journal, earlier, own) = held;
+        if (Find(output, journal, id) is not { } r) return 1;
+        var files = AgentFiles.Of(machine);
+        if ((r.Session ?? Recorded(files, r)) is not { } consumer)
+        {
+            output.WriteLine($"nst: order {r.Id} has no recorded consumer session, and no consumer transcript holds its task");
+            return 1;
+        }
+        if (r.Session is null) journal.Put(r with { Session = consumer });
+        var herdr = Herdr.Pinned();
+        var panes = new AgentPanes(herdr);
+        // An earlier session's order whose id this session holds too takes a label of its own, so it never takes that order's tab.
+        var label = Label(r.Id, earlier, own);
+        if (herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } open)
+        {
+            if (panes.RunsAgent(session, open, files.Session)) { output.WriteLine($"nst: {label} is open and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
+            // A tab left with no consumer running in it holds the label, so it closes first.
+            herdr.CloseTab(new(session, ""), open);
+        }
+        try
+        {
+            var (pane, folder) = panes.Consumer(AgentPanes.NstProgram("agent", AgentPanes.ConsumerTab, consumer), session, r.Folder, label);
+            Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["pane"] = pane, ["folder"] = folder, ["consumer"] = consumer, ["orderOf"] = earlier ?? session });
+            return 0;
+        }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+    }
+
+    /// <summary>The newest nst agent session whose transcript was given order r's task, for an order journaled before sessions were kept.</summary>
+    static string? Recorded(AgentFiles files, OrderRecord r)
+    {
+        var folder = Path.Combine(files.Transcripts, "nst");
+        if (!Directory.Exists(folder)) return null;
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.jsonl").OrderByDescending(f => f.LastWriteTimeUtc))
+            try
+            {
+                foreach (var line in File.ReadLines(file.FullName))
+                    if (JsonNode.Parse(line)?["message"] is JsonObject m && m["role"]?.GetValue<string>() == "user"
+                        && m["content"] is JsonValue said && said.TryGetValue<string>(out var text) && text.Contains(r.Task, StringComparison.Ordinal))
+                        return Path.GetFileNameWithoutExtension(file.Name);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        return null;
+    }
+
+    /// <summary>Order id of journal, or null after saying there is none.</summary>
+    static OrderRecord? Find(TextWriter output, OrderJournal journal, string id)
+    {
+        if (long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && journal.Records().FirstOrDefault(r => r.Id == n) is { } r) return r;
+        output.WriteLine($"nst: no order {ChatWindow.Line(id)} in the order journal");
+        return null;
+    }
+
+    /// <summary>Prints order id's record from journal; refused when id names no journaled order.</summary>
+    public static int Status(TextWriter output, OrderJournal journal, string id)
+    {
+        if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || journal.Records().FirstOrDefault(r => r.Id == n) is not { } r)
+        {
+            output.WriteLine($"nst: no order {ChatWindow.Line(id)} in the order journal");
+            return 1;
+        }
+        output.WriteLine($"order [{r.Id}]: {r.State} in {r.Folder}, tab {(r.State == OrderState.Queued ? "not opened yet" : Label(r))}");
+        output.WriteLine("task: " + ChatWindow.Escaped(r.Task));
+        if (r.Report is not null) output.WriteLine("result document: " + ChatWindow.Escaped(r.Report));
+        if (r.Result is not null) output.WriteLine("result: " + ChatWindow.Escaped(r.Result));
+        if (r.Reason is not null) output.WriteLine("reason: " + ChatWindow.Line(r.Reason));
         return 0;
     }
 
@@ -336,6 +608,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 break;
             case OrderState.Handed:
                 Watch(r, null);
+                break;
+            // A left order waits for the producer, and a cancelled one has ended; the handoff hands out neither by itself.
+            case OrderState.Left or OrderState.Cancelled:
                 break;
             default:
                 End(r);
@@ -433,6 +708,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             return;
         }
         links[r.Id] = link;
+        // The consumer's session is kept, so consumer-reopen can resume it after its tab closed.
+        if (r.Session is null && link.Session is { } consumer) r = Put(r with { Session = consumer });
         if (Look(ref r, link)) return;
         if (!link.Running())
         {
@@ -447,13 +724,19 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
     }
 
-    /// <summary>Prints the guard lines in link's transcript after r's mark, and ends r as Done when its result is there; true when it ended.</summary>
+    /// <summary>Prints the guard lines in link's transcript after r's mark, and ends r as Done once a turn of its consumer ended
+    /// having sent the producer an existing result document's path with tell, the order's result; a turn that ended without one
+    /// sends the consumer back to write it, OrderHandTries times, and then fails r. True when r ended.</summary>
+    /// <remarks>A turn that ends before the consumer took the task, such as its opening, is none of the order's.</remarks>
     bool Look(ref OrderRecord r, IConsumerLink link)
     {
         var entries = link.After(r.Mark).ToList();
-        var text = r.Task;
+        var (text, mark) = (r.Task, r.Mark);
         var task = entries.FindIndex(e => e.Role == "user" && ChatWindow.Same(e.Text, text));
         if (task >= 0) r = Put(r with { Mark = entries[task].Position + 1 });
+        // Read on from a task taken before the mark; one not taken yet, or taken only since entries were read, is read next step.
+        else if (!link.After(0).Any(e => e.Role == "user" && e.Position < mark && ChatWindow.Same(e.Text, text))) return false;
+        string? told = null;
         foreach (var e in entries.Skip(task + 1))
         {
             if (e.Role == "denied")
@@ -461,15 +744,35 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 Show($"guard [{r.Id}]: {ChatWindow.Escaped(e.Text)}\n");
                 r = Put(r with { Mark = e.Position + 1 });
             }
-            else if (e.Role == "assistant" && e.EndsTurn)
+            else if (e.Role == "assistant")
             {
-                r = Put(r with { State = OrderState.Done, Result = e.Text, Mark = e.Position + 1 });
-                End(r);
-                return true;
+                if (e.Told is { } line && Tell.Report(line)) told = line;
+                if (!e.EndsTurn) continue;
+                if (told is not null)
+                {
+                    r = Put(r with { State = OrderState.Done, Result = e.Text, Report = told, Mark = e.Position + 1 });
+                    End(r);
+                    return true;
+                }
+                r = Put(r with { Mark = e.Position + 1 });
+                if (r.Returns >= limits.HandTries)
+                {
+                    tabs.Close(Label(r));
+                    Fail(r, $"{Label(r)} ended {r.Returns + 1} times without sending a result document's path, so its tab was closed");
+                    return true;
+                }
+                // The producer hears of it through its input and reports it; the owner is asked nothing.
+                try { link.Send(SendBack); }
+                catch (InvalidOperationException ex) when (ex is not SessionGone) { Show($"nst: order {r.Id}: {Label(r)} could not be sent back: {ChatWindow.Line(ex.Message)}\n"); }
+                r = Put(r with { Returns = r.Returns + 1 });
+                Show($"nst: order {r.Id}: {Label(r)} ended without a result document, so nst sent it back to write one (time {r.Returns} of {limits.HandTries}); its last words: {ChatWindow.Line(e.Text)}\n");
             }
         }
         return false;
     }
+
+    /// <summary>What a consumer that ended without a result document is sent back.</summary>
+    public const string SendBack = "nst: your order is not done: no result document reached the producer. Write your result to a result document, send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
 
     /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.</summary>
     void Exited(OrderRecord r)
@@ -494,6 +797,28 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             ? $"consumer [{r.Id}]:\n{ChatWindow.Escaped(r.Result ?? "")}\n\n"
             : $"nst: order {r.Id}: {ChatWindow.Line(r.Reason ?? "it failed")}\n");
         Put(r with { Reported = true });
+        if (r.State == OrderState.Done) Release(r);
+    }
+
+    /// <summary>Removes the worktree done order r worked in, keeping its branch, once no open order works there; a worktree holding
+    /// files not committed stays, and one line names them.</summary>
+    /// <remarks>Its tab closes first, since a folder a process stands in cannot be removed. A folder that is no linked worktree, such
+    /// as a repository's own checkout, was not made for an order and stays.</remarks>
+    void Release(OrderRecord r)
+    {
+        if (folders is null || orders.Any(o => o.Id != r.Id && o.Folder == r.Folder && o.State is OrderState.Queued or OrderState.Handing or OrderState.Handed)) return;
+        string? kept;
+        try
+        {
+            if (!folders.Linked(r.Folder)) return;
+            tabs.Close(Label(r));
+            var files = folders.Release(r.Folder);
+            kept = files.Count == 0 ? null : "it holds files not committed: " + string.Join(", ", files);
+        }
+        catch (InvalidOperationException e) { kept = ChatWindow.Line(e.Message); }
+        Show(kept is null
+            ? $"order [{r.Id}]: its folder {r.Folder} was removed; its branch stays\n"
+            : $"nst: order {r.Id}: done, but its folder {r.Folder} stays: {kept}\n");
     }
 
     /// <summary>Prints r's handed line once its task reached a consumer, unless it was printed.</summary>
@@ -520,6 +845,109 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         try { pane.Write(text); }
         catch (IOException e) { throw new PaneClosed(e); }
     }
+}
+
+/// <summary>The folders orders work in, as far as the handoff removes them once their work ends.</summary>
+public interface IWorkFolders
+{
+    /// <summary>Whether folder is a linked worktree of a repository, the kind made for an order.</summary>
+    bool Linked(string folder);
+
+    /// <summary>Removes the worktree folder and keeps its branch, and returns no files; when it holds files not committed, keeps it and returns them.</summary>
+    /// <remarks>An InvalidOperationException says why it could not be removed.</remarks>
+    IReadOnlyList<string> Release(string folder);
+}
+
+/// <summary>The work folders as git sees them.</summary>
+public sealed class GitWorkFolders : IWorkFolders
+{
+    public bool Linked(string folder)
+    {
+        var (code, said, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], folder, 30000);
+        var dirs = said.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return code == 0 && dirs.Length == 2 && !string.Equals(Path.GetFullPath(dirs[0]), Path.GetFullPath(dirs[1]), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public IReadOnlyList<string> Release(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
+        if (code != 0) throw new InvalidOperationException($"git status failed: {(said + error).Trim()}");
+        var files = said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(l => l.Length > 3).Select(l => l[3..]).ToList();
+        if (files.Count > 0) return files;
+        // git removes a worktree from the repository's own checkout, beside the common git folder, and leaves its branch.
+        var (_, common, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], folder, 30000);
+        var main = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(common.Trim())))!;
+        // The closed tab's processes may still hold the folder a moment, so the removal is tried a few times.
+        for (var tries = 0; tries < 5; tries++)
+        {
+            (code, said, error) = Proc.Run("git", ["-C", main, "worktree", "remove", folder], main, 60000);
+            if (code == 0) break;
+            Thread.Sleep(1000);
+        }
+        if (code != 0) throw new InvalidOperationException($"git worktree remove failed: {(said + error).Trim()}");
+        return [];
+    }
+}
+
+/// <summary>Where nst chat's handoff writes its lines: a file beside the order journal, so the chat shows only the owner and
+/// the producer, and the producer reads an order through order-status.</summary>
+public sealed class OrderLog(string file) : IChatPane
+{
+    /// <summary>The order log of the agents' session, beside its order journal.</summary>
+    public static string Of(string session) => Path.ChangeExtension(OrderJournal.Of(session), ".log");
+
+    public string? ReadLine() => null;
+
+    public void Write(string text) =>
+        File.AppendAllText(file, $"[{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}] {text}", new UTF8Encoding(false));
+}
+/// <summary>Where nst chat's handoff writes: every line into the order log, and an order that failed typed as one line into the
+/// producer's pane, so the producer hears it and the chat never shows it.</summary>
+/// <remarks>A consumer's answer reaches the producer from the consumer itself, through tell, which its turn cannot end without.</remarks>
+public sealed class ProducerInbox(IChatPane log, Action<string> tell) : IChatPane
+{
+    public string? ReadLine() => null;
+
+    public void Write(string text)
+    {
+        log.Write(text);
+        if (!text.StartsWith("nst: order ", StringComparison.Ordinal)) return;
+        var line = text.TrimEnd('\n');
+        // A producer that is not running misses the line; the order log and order-status still hold it.
+        try { tell(line); }
+        catch (InvalidOperationException e) { log.Write($"nst: the producer was not told ({ChatWindow.Line(e.Message)}): {line}\n"); }
+    }
+}
+
+/// <summary>The one-line channel between the agents of the session, as the handoff uses it: a line typed into another agent's pane, then Enter.</summary>
+public static class Tell
+{
+    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: line is only the full path of an existing result document, typed into its input; any other text is refused", 3)]
+    public static int Run(TextWriter output, string tab, string line)
+    {
+        var machine = Settings.Machine();
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        return Send(output, tab, line, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
+    }
+
+    /// <summary>Sends line to the agent of tab through send; refused for the chat tab and for anything but one line of text.</summary>
+    public static int Send(TextWriter output, string tab, string line, Action<string> send)
+    {
+        if (tab == AgentPanes.ChatTab) { output.WriteLine($"nst: the {AgentPanes.ChatTab} tab is the owner's; tell takes the producer or a consumer tab"); return 1; }
+        // Sessions do not talk to each other, so neither context grows without end: a line between them is only a finished work report.
+        if (!Report(line)) { output.WriteLine(NotReport); return 1; }
+        try { send(line); }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        output.WriteLine($"told {tab}");
+        return 0;
+    }
+
+    /// <summary>Why tell refused a line that is not a report.</summary>
+    public const string NotReport = "nst: tell carries only a work report between sessions: one line that is the full path of an existing result document, with no other words; acknowledgements, agreement and questions are refused";
+
+    /// <summary>Whether line is a report: one line that is nothing but the full path of a file that exists.</summary>
+    public static bool Report(string line) =>
+        line.Length > 0 && !line.Any(char.IsControl) && line == line.Trim() && Path.IsPathFullyQualified(line) && File.Exists(line);
 }
 
 /// <summary>A chat pane whose writes take one lock, so the chat window and the handoff never interleave their text.</summary>
@@ -551,8 +979,8 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     public static HandoffLoop Over(IChatPane pane, Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, AgentFiles files)
     {
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
-        var (hooks, startMs) = (Settings.Full(Settings.Value("GuardHooks")), Settings.Positive("HerdrTimeoutMs"));
-        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, machine, hooks, files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
+        var startMs = Settings.Positive("HerdrTimeoutMs");
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), files, startMs), orders, limits, TimeProvider.System, new GitWorkFolders()), pane, StepMs);
     }
 
     public void Start()

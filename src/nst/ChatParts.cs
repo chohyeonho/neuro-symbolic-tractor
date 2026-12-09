@@ -21,9 +21,9 @@ public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unk
 public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null);
 
 /// <summary>One entry of the producer's transcript: who wrote it, its text, whether it ends the producer's turn, and the
-/// position of the owner's message it answers by the transcript's chain of lines, or null when the chain does not show it.</summary>
+/// position of the owner's message it answers by the transcript's chain of lines, or null when the chain does not show it, and the line a reply sent the producer with tell.</summary>
 /// <remarks>An owner's message has its own position as Owner.</remarks>
-public sealed record TranscriptEntry(long Position, string Role, string Text, bool EndsTurn, long? Owner = null);
+public sealed record TranscriptEntry(long Position, string Role, string Text, bool EndsTurn, long? Owner = null, string? Told = null);
 
 /// <summary>The agents' Herdr session is gone, so no producer call can be made.</summary>
 public sealed class SessionGone(string message) : InvalidOperationException(message);

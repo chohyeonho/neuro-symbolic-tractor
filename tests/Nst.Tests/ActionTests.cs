@@ -142,10 +142,10 @@ public class ActionTests
 
     [Fact]
     public void Lists_every_action_as_json_from_the_model_that_runs_it() =>
-        Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]},"
-            + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
-            + "{\"name\":\"cross\",\"help\":\"print a CR to the writer and an LF to Console.Error some times\",\"parameters\":[{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
-            + "{\"name\":\"spill\",\"help\":\"print lines, then fail with a reason some lines long\",\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false},{\"name\":\"reason\",\"type\":\"string\",\"optional\":true},{\"name\":\"reasonLines\",\"type\":\"int\",\"optional\":true}]}]\n",
+        Assert.Equal("0:[{\"name\":\"say\",\"help\":\"print a word some times\",\"principle\":0,\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":true}]},"
+            + "{\"name\":\"shout\",\"help\":\"print a word some times through a helper that writes to Console\",\"principle\":0,\"parameters\":[{\"name\":\"word\",\"type\":\"string\",\"optional\":false},{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
+            + "{\"name\":\"cross\",\"help\":\"print a CR to the writer and an LF to Console.Error some times\",\"principle\":0,\"parameters\":[{\"name\":\"times\",\"type\":\"int\",\"optional\":false}]},"
+            + "{\"name\":\"spill\",\"help\":\"print lines, then fail with a reason some lines long\",\"principle\":0,\"parameters\":[{\"name\":\"lines\",\"type\":\"int\",\"optional\":false},{\"name\":\"reason\",\"type\":\"string\",\"optional\":true},{\"name\":\"reasonLines\",\"type\":\"int\",\"optional\":true}]}]\n",
             Run("actions", "--json"));
 
     [Theory]
@@ -224,26 +224,30 @@ public class ActionTests
         Assert.Equal("{\"folder\":\"/a&b<c>/café\",\"q\":\"\\\"\"}", Reply.Text(new System.Text.Json.Nodes.JsonObject { ["folder"] = "/a&b<c>/café", ["q"] = "\"" }));
 
     /// <summary>Compiles member as action "a" under a character cap, runs the generated runtime with args, and returns its code and what it printed.</summary>
-    static (int Code, string Printed) Invoke(string member, string chars, params string[] args)
+    static (int Code, string Printed) Invoke(string member, string chars, params string[] args) => InvokeWith(member, chars, null, args);
+
+    /// <summary>As Invoke, with principles as the text of the generator's principles.md and a line cap of 50 when it is not null.</summary>
+    static (int Code, string Printed) InvokeWith(string member, string chars, string? principles, params string[] args)
     {
-        var compilation = Compiled(member, "5", chars, out var diagnostics);
+        var compilation = Compiled(member, principles is null ? "5" : "50", chars, out var diagnostics, principles);
         Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
         using var image = new MemoryStream();
-        Assert.True(compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var emitted = compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         var run = System.Reflection.Assembly.Load(image.ToArray()).GetType("Nst.Actions")!.GetMethod("Run")!;
         using var output = new StringWriter();
         return ((int)run.Invoke(null, [args, output])!, output.ToString());
     }
 
     /// <summary>Runs the generator over a class holding member as action "a", and returns every diagnostic of the result.</summary>
-    static IEnumerable<Diagnostic> Generate(string member, string? lines, string? chars)
+    static IEnumerable<Diagnostic> Generate(string member, string? lines, string? chars, string? principles = null)
     {
-        var output = Compiled(member, lines, chars, out var diagnostics);
+        var output = Compiled(member, lines, chars, out var diagnostics, principles);
         return diagnostics.Concat(output.GetDiagnostics(TestContext.Current.CancellationToken));
     }
 
     /// <summary>The probe compilation of member as action "a" after the generator ran, and the generator's diagnostics.</summary>
-    static Compilation Compiled(string member, string? lines, string? chars, out IEnumerable<Diagnostic> diagnostics)
+    static Compilation Compiled(string member, string? lines, string? chars, out IEnumerable<Diagnostic> diagnostics, string? principles = null)
     {
         var source = $"using System; using System.IO; using Nst; static class C {{ [NstAction(\"a\", \"h\")] {member} }}";
         var compilation = CSharpCompilation.Create("probe", [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
@@ -253,10 +257,48 @@ public class ActionTests
         if (lines is not null) properties["build_property.NstMaxOutputLines"] = lines;
         if (chars is not null) properties["build_property.NstMaxOutputChars"] = chars;
         var options = new Options(properties);
-        CSharpGeneratorDriver.Create([new ActionGenerator().AsSourceGenerator()], optionsProvider: options)
+        CSharpGeneratorDriver.Create([new ActionGenerator().AsSourceGenerator()], principles is null ? null : [new Text("/k/principles.md", principles)], optionsProvider: options)
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generated, TestContext.Current.CancellationToken);
         diagnostics = generated;
         return output;
+    }
+
+    /// <summary>Two principles in the knowledge file's form, the second with a line that runs past its first sentence.</summary>
+    const string TwoPrinciples = "# Knowledge\n\nIntro.\n\n## first\nKeywords: x\nKeep the first. More of it.\n\n## second\nKeywords: y\nRelated: first\nKeep the second.\n";
+
+    /// <summary>What nst with no arguments says nst is and does, above the principle lines.</summary>
+    internal static readonly string[] About =
+    [
+        "nst is the harness that owns the work: its state, its memory and knowledge, its tools and their permissions, and the checks that approve its own improvement.",
+        "Claude Code is only the engine that runs the model; a session does its work through nst.",
+    ];
+
+    [Fact]
+    public void Prints_what_nst_does_then_the_principle_lines_with_no_arguments_and_only_the_commands_for_help()
+    {
+        const string member = "public static int A(TextWriter o) => 0; [NstAction(\"b\", \"hb\", 2)] public static int B(TextWriter o) => 0; "
+            + "[NstAction(\"c\", \"hc\", 1)] public static int Cee(TextWriter o, string x) => 0; [NstAction(\"d\", \"hd\", 2)] public static int D(TextWriter o) => 0;";
+        // The cap is wide enough for the machine file's own principle lines, which stand in place of the English ones when it holds them.
+        var bare = InvokeWith(member, "100000", TwoPrinciples);
+        Assert.Equal((0, string.Concat(About.Select(l => l + "\n")) + string.Concat(PrincipleLines.Shown(["Keep the first.", "Keep the second."]).Select(l => l + "\n")) + "nst help lists the commands.\n"), (bare.Code, bare.Printed.Replace("\r\n", "\n")));
+        const string usage = "usage:\n  nst a  h\n  nst b  hb\n  nst c <x>  hc\n  nst d  hd\n  nst actions --json  every action as JSON\n";
+        var help = InvokeWith(member, "2000", TwoPrinciples, "help");
+        Assert.Equal((0, usage), (help.Code, help.Printed.Replace("\r\n", "\n")));
+        var unknown = InvokeWith(member, "2000", TwoPrinciples, "nope");
+        Assert.Equal((1, usage), (unknown.Code, unknown.Printed.Replace("\r\n", "\n")));
+        Assert.Contains("{\"name\":\"b\",\"help\":\"hb\",\"principle\":2,", InvokeWith(member, "2000", TwoPrinciples, "actions", "--json").Printed);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public void Refuses_an_action_that_names_a_principle_the_knowledge_file_does_not_hold(int principle) =>
+        Assert.Contains("NST006", Generate($"public static int A(TextWriter o) => 0; [NstAction(\"b\", \"h\", {principle})] public static int B(TextWriter o) => 0;", "5", "500", TwoPrinciples).Select(d => d.Id));
+
+    sealed class Text(string path, string text) : AdditionalText
+    {
+        public override string Path => path;
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(CancellationToken cancellationToken = default) => Microsoft.CodeAnalysis.Text.SourceText.From(text);
     }
 
     sealed class Options(Dictionary<string, string> global) : Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider

@@ -302,7 +302,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         return m;
     }
 
-    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and prints their lines here")]
+    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and logs their lines; a consumer's answer goes to the producer through tell, never into the chat", 8)]
     public static int Open(TextWriter output)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -312,7 +312,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             return 1;
         }
         var machine = Settings.Machine();
-        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
         var (herdr, files) = (Herdr.Pinned(), AgentFiles.Of(machine));
         var link = new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files);
         var journal = new ChatJournal(Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json"));
@@ -322,13 +322,19 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         try { if (!one.WaitOne(0)) { output.WriteLine($"nst: another chat window runs for the agents' session {session}"); return 1; } }
         catch (AbandonedMutexException) { }
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
+        using var stopView = new CancellationTokenSource();
         try
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            using var console = ChatConsole.Standard();
-            // The handoff prints its order lines in the same pane, so both write through one lock.
-            var pane = new LockedPane(console);
-            var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
+            // The conversation lives in the session's ledger: this pane draws it, the input pane below (nst chat-input) posts the
+            // owner's lines to it, and the chat window answers into it.
+            var pane = new WindowLedger(WindowLedger.Folder(session));
+            // The view starts on a clear pane, so the line that launched it does not stay above the conversation.
+            output.Write("\x1b[2J\x1b[3J\x1b[H");
+            ChatPanes.View(pane, output, machine.TryGetValue("OwnerName", out var name) && name.Count == 1 ? name[0] : "owner", stopView.Token);
+            // The chat holds only the owner and the producer: the handoff logs its lines and types a failed order into the producer's pane.
+            var inbox = new ProducerInbox(new OrderLog(OrderLog.Of(session)), new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files).Send);
+            var handoff = HandoffLoop.Over(inbox, herdr, session, machine, files);
             handoff.Start();
             try { new ChatWindow(pane, link, journal, limits).Run(); }
             finally { handoff.Stop(); }
@@ -336,6 +342,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
         finally
         {
+            stopView.Cancel();
             (Console.InputEncoding, Console.OutputEncoding) = (inCode, outCode);
             one.ReleaseMutex();
         }

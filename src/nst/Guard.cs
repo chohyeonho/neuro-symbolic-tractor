@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json.Nodes;
 
 namespace Nst;
 
@@ -10,7 +8,7 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
 {
     /// <summary>Prints why the call is refused and fails, or passes it with exit code 0.</summary>
     /// <remarks>Fails closed: a machine file it cannot read, or any error while judging, throws, and the action prints it and fails.</remarks>
-    [NstAction("guard", "judge a shell call run in cwd: run only commands that fit the allowlist in Directory.Build.props")]
+    [NstAction("guard", "judge a shell call run in cwd: run only commands that fit the allowlist in Directory.Build.props", 3)]
     public static int Check(TextWriter output, string command, string cwd = "")
     {
         var guard = new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed);
@@ -83,6 +81,8 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
         "{path}" or "{deleted}" => word[0] is not ('-' or '+' or '@') && !Switch(word) && word.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/' or ':' or '~' or '+' or '@' or '='),
         "{text}" => word[0] != '-',
         "{any}" => true,
+        // Fixed text, then a placeholder, as HEAD:{name}: the word starts with that text and the rest fits the placeholder.
+        _ when token.IndexOf('{') is > 0 and var at && token.EndsWith('}') => word.Length > at && word.StartsWith(token[..at], StringComparison.Ordinal) && Matches(token[at..], word[at..]),
         _ => word == token,
     };
 
@@ -123,89 +123,6 @@ public sealed class Guard(IReadOnlyDictionary<string, IReadOnlyList<string>> mac
 
     static string Folder(string path) => path.TrimEnd('/', '\\') + Path.DirectorySeparatorChar;
 
-    /// <summary>The longest refusal the hook hands the agent, so its reply always fits the output caps.</summary>
-    const int HookReasonMax = 2000;
-
-    /// <summary>The lead of every reason the hook denies a call with, so a consumer's transcript shows which errors are the guard's.</summary>
+    /// <summary>The lead of every reason the guard refuses a call with, so a transcript shows which errors are the guard's.</summary>
     public const string DenyLead = "nst guard: ";
-
-    /// <summary>A consumer agent's PreToolUse hook: prints a deny decision for a tool call whose command the guard refuses.</summary>
-    /// <remarks>An agent runs a call whose hook failed, so this action fails closed itself: any error denies the call and names it.
-    /// machineFile, when given, replaces the MachineFile setting, so a test can hand it a machine file of its own.</remarks>
-    [NstAction("guard-hook", "a consumer agent's PreToolUse hook: read the tool call as JSON on standard input and deny a command the guard refuses")]
-    public static int Hook(TextWriter output, string machineFile = "")
-    {
-        string? reason;
-        try
-        {
-            var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
-            // An agent writes the call as UTF-8; Console.In would decode it by the console's code page, and a cwd outside ASCII would
-            // then name another folder. Strict, and no byte-order mark may swap the decoder, so a byte that is not UTF-8 refuses the call.
-            using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
-                detectEncodingFromByteOrderMarks: false);
-            reason = new Guard(Settings.Machine(Settings.Full(path)), path, CommitHook.Installed).HookReason(input.ReadToEnd());
-        }
-        catch (Exception e) { reason = $"nst guard failed while judging the call ({e.GetType().Name}: {e.Message}), so it refuses it."; }
-        if (reason is null) return 0;
-        // The default encoder escapes every non-ASCII character, so the console code page cannot rewrite the reply.
-        NstCappedWriter.WriteWhole(output, new JsonObject
-        {
-            ["hookSpecificOutput"] = new JsonObject
-            {
-                ["hookEventName"] = "PreToolUse",
-                ["permissionDecision"] = "deny",
-                ["permissionDecisionReason"] = DenyLead + (reason.Length > HookReasonMax ? reason[..HookReasonMax] + "..." : reason),
-            },
-        }.ToJsonString());
-        return 0;
-    }
-
-    /// <summary>Why the tool call in payload is refused: one with a command is a shell call, judged in the payload's cwd; one without runs.</summary>
-    /// <remarks>A payload that is not a JSON object, or a command or cwd that is not a string, throws.</remarks>
-    public string? HookReason(string payload)
-    {
-        var call = JsonNode.Parse(payload)!.AsObject();
-        if (call["tool_input"]?["command"] is not { } command) return null;
-        return Reason(command.GetValue<string>(), call["cwd"]?.GetValue<string>() ?? Environment.CurrentDirectory);
-    }
-
-    /// <summary>The hooks file a consumer agent reads: before every tool call it runs nst, program then its arguments, as guard-hook.</summary>
-    /// <remarks>Exec form, so no shell parses a quoted path; onFailure block refuses the call when nst gives no verdict, because it is
-    /// missing, moved, half-rebuilt or crashed, which the agent would otherwise run unjudged.</remarks>
-    public static string Hooks(params IReadOnlyList<string> program) => Reply.Text(new JsonObject
-    {
-        ["hooks"] = new JsonObject
-        {
-            ["PreToolUse"] = new JsonArray(new JsonObject
-            {
-                ["matcher"] = "*",
-                ["hooks"] = new JsonArray(new JsonObject
-                {
-                    ["type"] = "command",
-                    ["command"] = program[0],
-                    ["args"] = new JsonArray([.. program.Skip(1).Append("guard-hook").Select(a => JsonValue.Create(a))]),
-                    ["onFailure"] = "block",
-                }),
-            }),
-        },
-    });
-
-    /// <summary>The program a consumer tab runs: program, then the machine file's GuardArguments with {hooks} as the hooks file's path.</summary>
-    /// <remarks>Without GuardArguments, or with none naming {hooks}, the consumer would run unguarded, so nst refuses.</remarks>
-    public static IReadOnlyList<string> Consumer(IReadOnlyList<string> program, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks)
-    {
-        if (!machine.TryGetValue("GuardArguments", out var args) || !args.Any(a => a.Contains("{hooks}")))
-            throw new InvalidOperationException($"nst opens no consumer tab without its guard: add GuardArguments to this machine's file ({Settings.Value("MachineFile")}), the arguments that make AgentProgram read a hooks file, with {{hooks}} where its path goes.");
-        return [.. program, .. args.Select(a => a.Replace("{hooks}", hooks))];
-    }
-
-    /// <summary>Writes the hooks file at path unless it already holds text; another nst may be reading it, so it is replaced whole.</summary>
-    public static void Write(string path, string text)
-    {
-        if (File.Exists(path) && File.ReadAllText(path) == text) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + "." + Path.GetRandomFileName();
-        File.WriteAllText(temp, text);
-        File.Move(temp, path, overwrite: true);
-    }
 }

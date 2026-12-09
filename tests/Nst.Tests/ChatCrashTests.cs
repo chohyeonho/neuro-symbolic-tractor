@@ -5,7 +5,7 @@ using Xunit;
 namespace Nst.Tests;
 
 /// <summary>The real nst chat, in the chat tab nst up opens in the pinned Herdr, killed as a process right after its agent prompt
-/// reached the producer and before the producer's transcript holds the message, then opened again by nst up.</summary>
+/// reached the producer, nst agent with a stand-in engine, and before the window saw the answer, then opened again by nst up.</summary>
 [Collection(nameof(PinnedHerdr))]
 public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
 {
@@ -18,29 +18,32 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
 
     static int Ms => Settings.Positive("HerdrTimeoutMs");
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [Fact]
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public void A_chat_window_killed_right_after_agent_prompt_is_not_sent_again_when_nst_up_opens_it_again(bool lands)
+    public void A_chat_window_killed_right_after_agent_prompt_is_not_sent_again_when_nst_up_opens_it_again()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "the chat window runs on Windows only");
         var pinned = installed.Herdr;
         var (home, work, sessions, transcripts, control) = (Folder("home"), Folder("work"), Folder("sessions"), Folder("transcripts"), Folder("control"));
-        var transcript = Path.Combine(Directory.CreateDirectory(Path.Combine(transcripts, "work")).FullName, "s-1.jsonl");
-        File.WriteAllText(transcript, "");
         var got = Path.Combine(control, "got.txt");
-        // A stand-in agent: it names its session, reports itself to Herdr and writes down each prompt it is given. The test,
-        // not it, writes the transcript, so the test decides when the message lands there.
-        var script = Path.Combine(root, "agent.ps1");
+        // The stand-in answers only once go exists, so the window dies before any answer reaches it.
+        var go = Path.Combine(control, "go.txt");
+        // A stand-in engine under nst agent, the producer: it says it has no tool, writes down each message nst hands it and
+        // answers it. nst agent names the session, reports the pane to Herdr and writes the transcript the chat window reads.
+        var script = Path.Combine(root, "engine.ps1");
         File.WriteAllText(script, """
-            param($sessions, $got)
-            Set-Content -LiteralPath (Join-Path $sessions "$PID.json") -Value '{"sessionId":"s-1"}' -Encoding ascii
-            & $env:HERDR_BIN_PATH pane report-agent --source nst-test --agent claude --state idle $env:HERDR_PANE_ID | Out-Null
-            $escape = [string][char]27
+            param($got, $go)
             while ($null -ne ($line = [Console]::In.ReadLine())) {
-                $said = ($line -replace ([regex]::Escape($escape) + '\[[0-9;?]*[~A-Za-z]'), '').Trim()
-                if ($said.Length -gt 0) { [IO.File]::AppendAllText($got, $said + "`n") }
+                $asked = $line | ConvertFrom-Json
+                if ($null -ne $asked.system) { [Console]::Out.WriteLine('{"ready":true,"tools":[]}') }
+                elseif ($null -ne $asked.user -and $asked.user.StartsWith("nst opened this session")) { [Console]::Out.WriteLine('{"reply":"TOOL {\"action\":\"nst\",\"args\":[]}"}') }
+                elseif ($null -ne $asked.user -and $asked.user.StartsWith("RESULT nst ")) { [Console]::Out.WriteLine('{"reply":"ready"}') }
+                elseif ($null -ne $asked.user) {
+                    [IO.File]::AppendAllText($got, $asked.user + "`n")
+                    while (-not (Test-Path -LiteralPath $go)) { Start-Sleep -Milliseconds 100 }
+                    [Console]::Out.WriteLine((@{ reply = "answer: " + $asked.user } | ConvertTo-Json -Compress))
+                }
+                [Console]::Out.Flush()
             }
             """);
         PinIn(pinned, home);
@@ -48,10 +51,14 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
         File.WriteAllText(machine, new JsonObject
         {
-            ["AgentProgram"] = new JsonArray(Claude(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, sessions, got),
-            ["WorkFolder"] = new JsonArray(work),
+            ["AgentProgram"] = new JsonArray(Claude(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, got, go),
+            ["Home"] = new JsonArray(work),
             ["AgentSessionFolder"] = new JsonArray(sessions),
             ["AgentTranscriptFolder"] = new JsonArray(transcripts),
+            // nst up asks for what only the owner knows before it opens the session.
+            ["ProtectedRepos"] = new JsonArray(Path.Combine(home, "repo")),
+            ["AiCredit"] = new JsonArray("credit"),
+            ["WorkRoots"] = new JsonArray(home),
         }.ToJsonString());
         var name = AgentPanes.SessionName(work);
         const string said = "crash check one";
@@ -67,32 +74,28 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
             // The stand-in's append holds the file open for writing; a read then is a sharing violation, which means not written yet.
             Assert.True(Wait.Until(() => { try { return Got().Length > 0; } catch (IOException) { return false; } }, Ms, 50), "the prompt never reached the stand-in producer; the chat tab shows: "
                 + pinned.Read(new(name, chat), chat) + "; the producer tab shows: " + pinned.Read(new(name, ""), pinned.Agents(name)[0].Pane));
-            // agent prompt reached the producer, and its transcript does not hold the message: the window dies here.
+            // agent prompt reached the producer: the window dies here, before it saw the answer.
             window.Kill();
             Assert.True(window.WaitForExit(Ms), "nst chat did not die");
             var journal = Path.Combine(Path.GetDirectoryName(machine)!, name + ".chat.json");
             var tried = Assert.Single(new ChatJournal(journal).Records());
-            Assert.True(tried.State is ChatState.Typed or ChatState.Sent && tried.Mark >= 0, $"the journal holds {tried}");
+            // nst agent writes the message into its transcript as soon as it takes it, so the window may have seen it delivered.
+            Assert.True(tried.State is ChatState.Typed or ChatState.Sent or ChatState.Delivered && tried.Mark >= 0, $"the journal holds {tried}");
+            File.WriteAllText(go, "");
 
             pinned.CloseTab(new(name, ""), pinned.Tabs(name).Single(t => t.Label == AgentPanes.ChatTab).Tab);
             AgentPanesTests.RunNst(home, root, "up");
             chat = ChatPane(pinned, name);
             ChatProcess(pinned, name, chat).Dispose();
             string Shown() => pinned.Read(new(name, chat), chat);
-            if (lands)
-            {
-                // The producer writes the prompt it took a little after the window came back.
-                Thread.Sleep(2000);
-                ChatLinkTests.Append(transcript, ChatLinkTests.Owner(said), ChatLinkTests.Block("m1", "end_turn", "text", "answer: " + said), ChatLinkTests.Bookkeeping());
-                Assert.True(Wait.Until(() => Shown().Contains("answer: " + said), 4 * Ms, 200), "the answer never printed: " + Shown());
-            }
-            else Assert.True(Wait.Until(() => Shown().Contains("nst: message 1: unknown:"), 4 * Ms, 200), "the unknown line never printed: " + Shown());
+            // nst agent wrote the message into the producer's transcript when it took it, so the window, back, finds it there.
+            Assert.True(Wait.Until(() => Shown().Contains("answer: " + said), 4 * Ms, 200), "the answer never printed: " + Shown());
             // Long enough for a resend to have reached the stand-in.
             Thread.Sleep(3000);
             Assert.Equal([said], Got());
             var shown = Shown();
-            Assert.Equal(lands ? 1 : 0, Count(shown, "producer [1]:"));
-            Assert.Equal(lands ? 0 : 1, Count(shown, "nst: message 1: unknown:"));
+            Assert.Equal(1, Count(shown, "producer [1]:"));
+            Assert.Equal(0, Count(shown, "nst: message 1: unknown:"));
         }
         finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
     }

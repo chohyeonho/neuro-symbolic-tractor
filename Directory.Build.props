@@ -17,6 +17,11 @@
     <CompilerVisibleProperty Include="NstMaxOutputLines" />
     <CompilerVisibleProperty Include="NstMaxOutputChars" />
   </ItemGroup>
+  <!-- The GPU build: nvcc of CUDA 12.6 accepts MSVC toolsets of Visual Studio 2017 to 2022 only, so on Windows it builds
+       inside the developer environment of this toolset. -->
+  <PropertyGroup>
+    <NstMsvcToolset>14.44</NstMsvcToolset>
+  </PropertyGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>
     <!-- What only this machine knows lives in this file: the program each agent pane runs, the arguments that hand it the
@@ -25,12 +30,24 @@
     <!-- The guard's allowlist: Allow.<program> lists, split by |, the shapes of that program's calls nst lets run; any other
          call is refused. {name} is a branch or file name, {path} a path no program reads as a switch, {deleted} such a path the call deletes, which may not hold
          a protected repository, {text} a word that is not a flag, {any} any word; ... after one matches one or more words.
-         It holds what the harness and the consumer run today: building and testing nst, running its actions, committing. -->
-    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test --project {path} | test --project {path} -c Release | run --project {path} -c Release -- {any}..." />
-    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch" />
+         It holds what the harness and the consumer run today: building and testing, installing this repository's nst from its own folder (src/nst, no other project), running its actions, committing, and
+         opening, updating, reading and commenting on a pull request; gh runs nothing else, so it neither merges nor closes one. -->
+    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test | test --project {path} | test --project {path} -c Release | run --project src/nst -c Release -- install" />
+    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | log | log -n {text} | log --oneline -n {text} | log --oneline --all | log --oneline -n {text} --all | branch | branch -a | branch -v | branch -vv | branch --list | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch | fetch origin | rebase origin/{name} | push origin HEAD:{name}" />
+    <NstSetting Include="Allow.gh" Value="pr create {any}... | pr edit {any}... | pr view | pr view {any}... | pr comment {any}..." />
     <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
-    <!-- The hooks file nst writes for a consumer agent: before each of its tool calls, the agent runs nst guard-hook. -->
-    <NstSetting Include="GuardHooks" Value="~/.nst/guard-hooks.json" />
+    <!-- The harness: an agent session runs at most EngineMaxRounds rounds of tool calls in one turn, and one tool call at most EngineToolTimeoutMs. -->
+    <NstSetting Include="EngineMaxRounds" Value="60" />
+    <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
+    <!-- A consumer leaves in its own tab only a note for its own memory: TabNoteMax is its most lines, then its most characters. -->
+    <NstSetting Include="TabNoteMax" Value="4;280" />
+    <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
+         a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
+    <NstSetting Include="EarlierChars" Value="120000" />
+    <!-- consumer-tab shows the producer at most TabReadLines of a consumer tab's last lines, within the output caps. -->
+    <NstSetting Include="TabReadLines" Value="40" />
+    <!-- The look tool hands the model a picture of at most PictureMaxBytes, the most one image may be. -->
+    <NstSetting Include="PictureMaxBytes" Value="5000000" />
     <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
     <NstSetting Include="NstProject" Value="$(MSBuildThisFileDirectory)src/nst/nst.csproj" />
     <NstSetting Include="NstBin" Value="~/.nst/bin" />
@@ -61,6 +78,31 @@
     <NstSetting Include="herdr-linux-aarch64" Value="17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c" />
     <NstSetting Include="herdr-macos-x86_64" Value="5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369" />
     <NstSetting Include="herdr-macos-aarch64" Value="fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2" />
+    <!-- The hippocampus: one JSON file per remembered episode, outside this repository, and how many episodes one turn recalls. -->
+    <NstSetting Include="HippocampusDir" Value="~/.nst/hippocampus" />
+    <NstSetting Include="RecallLimit" Value="3" />
+    <!-- Recall and search read every text file under Home and the machine file's WorkRoots, leaving out its Output, through an
+         index in StoreDir that a bake keeps by file stamp. CorpusQuotes is how many lines of those files one turn recalls and quotes,
+         SearchPlaces how many places one search prints. Either starts a bake behind it when the index is older than CorpusFreshMs
+         and answers from the index as it is, so no call waits for a walk. -->
+    <NstSetting Include="CorpusQuotes" Value="5" />
+    <NstSetting Include="SearchPlaces" Value="8" />
+    <NstSetting Include="CorpusFreshMs" Value="600000" />
+    <!-- How many pieces of knowledge the Consumer retrieves for one problem, and the strategy weights (semantic;keyword;relation)
+         it starts from before any verified improvement. -->
+    <NstSetting Include="RetrievalLimit" Value="2" />
+    <NstSetting Include="InitialStrategy" Value="0;1;0" />
+    <!-- The persistent store: the approved strategy and the record of every verdict on a candidate. -->
+    <NstSetting Include="StoreDir" Value="~/.nst/store" />
+    <!-- How long one download of a pinned file may take, such as the embedding model below. -->
+    <NstSetting Include="DownloadTimeoutMs" Value="600000" />
+    <!-- The embedding model for semantic search: multilingual-e5-small as quantized ONNX, and its sentencepiece tokenizer,
+         each pinned to a repository revision and its SHA-256 on 2026-12-04. nst model-install refuses any other bytes. -->
+    <NstSetting Include="EmbedHome" Value="~/.nst/models/multilingual-e5-small" />
+    <NstSetting Include="EmbedModel" Value="https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/onnx/model_quantized.onnx" />
+    <NstSetting Include="EmbedModelSha256" Value="f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193" />
+    <NstSetting Include="EmbedTokenizer" Value="https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/sentencepiece.bpe.model" />
+    <NstSetting Include="EmbedTokenizerSha256" Value="cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865" />
     <AssemblyMetadata Include="@(NstSetting)" />
   </ItemGroup>
 </Project>

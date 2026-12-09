@@ -114,6 +114,52 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Null(Herdr.Repair(dir, asset, pin, () => throw new InvalidOperationException("an intact install is downloaded again")));
     }
 
+    /// <summary>An install an earlier herdr-install placed, stamped with the pin and the exe's own SHA-256 alone, as
+    /// the owner's install of the pinned version is.</summary>
+    string EarlierInstall(string exeText, out string pin)
+    {
+        var exe = OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
+        var home = Directory.CreateDirectory(Path.Combine(Temp(), Settings.Value("HerdrVersion"))).FullName;
+        File.WriteAllText(Path.Combine(home, exe), exeText);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Path.Combine(home, exe), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Directory.CreateDirectory(Path.Combine(home, "conpty"));
+        File.WriteAllText(Path.Combine(home, "conpty", "conpty.dll"), "dll");
+        pin = Sha(Zip(exe, exeText));
+        File.WriteAllText(Path.Combine(home, "herdr.sha256"), $"{pin}\n{Sha(System.Text.Encoding.UTF8.GetBytes(exeText))}\n");
+        return home;
+    }
+
+    [Fact]
+    public void Runs_an_install_an_earlier_herdr_install_stamped_with_the_pin_and_the_exes_hash_alone()
+    {
+        var home = EarlierInstall("exe", out var pin);
+        Assert.True(Herdr.Intact(home, pin));
+        Assert.EndsWith(OperatingSystem.IsWindows() ? "herdr.exe" : "herdr", Herdr.PinnedIn(Path.GetDirectoryName(home)!, ("herdr-test", pin)).Exe);
+        Assert.Null(Herdr.Repair(home, "herdr-test", pin, () => throw new InvalidOperationException("an intact earlier install is downloaded again")));
+        // Another pin is not this install's, whichever stamp it has.
+        Assert.False(Herdr.Intact(home, new string('0', 64)));
+    }
+
+    [Fact]
+    public void Replaces_an_earlier_install_whose_exe_no_longer_has_the_hash_its_stamp_names_and_stamps_every_file()
+    {
+        var exe = OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";
+        var home = EarlierInstall("exe", out _);
+        File.WriteAllText(Path.Combine(home, exe), "damaged");
+        var asset = OperatingSystem.IsWindows() ? Zip((exe, "exe"), ("conpty/conpty.dll", "dll")) : System.Text.Encoding.UTF8.GetBytes("exe");
+        var name = OperatingSystem.IsWindows() ? "herdr-windows-x86_64.zip" : "herdr-linux-x86_64";
+        Assert.False(Herdr.Intact(home, Sha(asset)));
+        Assert.Contains("herdr-install", Assert.Throws<InvalidOperationException>(() => Herdr.PinnedIn(Path.GetDirectoryName(home)!, (name, Sha(asset)))).Message);
+        Assert.Null(Herdr.Repair(home, name, Sha(asset), () => asset));
+        Assert.Equal("exe", File.ReadAllText(Path.Combine(home, exe)));
+        // What herdr-install writes now names every file it placed, so the pin check and the stamp agree on either form.
+        var stamp = File.ReadAllLines(Path.Combine(home, "herdr.sha256"));
+        Assert.Equal(Sha(asset), stamp[0]);
+        Assert.Contains($"{Sha(System.Text.Encoding.UTF8.GetBytes("exe"))} {exe}", stamp);
+        Assert.True(Herdr.Intact(home, Sha(asset)));
+        Assert.Equal(Herdr.PinnedIn(Path.GetDirectoryName(home)!, (name, Sha(asset))).Exe, Path.Combine(home, exe));
+    }
+
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void Gives_an_installed_herdr_that_lost_its_execute_bit_the_bit_back()
@@ -278,6 +324,17 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     }
 
     [Fact]
+    public void Herdr_session_prints_what_the_pane_shows_once_its_shell_drew_it()
+    {
+        using var said = new StringWriter();
+        Assert.Equal(0, installed.Herdr.Probe(said, root));
+        var shown = said.ToString();
+        Assert.NotEqual("", shown.Trim());
+        // PowerShell's prompt, the pane's shell on Windows, names the folder it stands in.
+        if (OperatingSystem.IsWindows()) Assert.Contains(Path.GetFileName(root), shown);
+    }
+
+    [Fact]
     public void Names_the_herdr_call_whose_answer_lacks_a_field()
     {
         var herdr = Fake(Temp(), new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\"}]}"] });
@@ -363,22 +420,6 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
         Assert.Contains("session s did not start", thrown.Message);
         Assert.Contains("server not up yet", thrown.Message);
     }
-
-    [Fact]
-    public void Names_the_url_of_a_failed_download()
-    {
-        // A port just freed has nobody listening on it.
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        var url = $"http://127.0.0.1:{port}/herdr";
-        Assert.Contains(url, Assert.Throws<InvalidOperationException>(() => Herdr.Download(url)).Message);
-    }
-
-    [Fact]
-    public void Names_a_malformed_release_url() =>
-        Assert.Contains("http://[bad/herdr", Assert.Throws<InvalidOperationException>(() => Herdr.Download("http://[bad/herdr")).Message);
 }
 
 /// <summary>The pinned Herdr, installed once into a temp folder for the tests that run it, and deleted after them.</summary>

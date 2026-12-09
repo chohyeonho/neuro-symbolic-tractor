@@ -389,6 +389,29 @@ public sealed class ChatLinkTests : IDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void The_walk_above_an_engine_finds_nst_agent_and_stops_at_a_reused_pid_a_loop_or_a_console_host()
+    {
+        var at = new DateTime(2026, 12, 9, 4, 0, 0);
+        // The shell 10 runs nst agent 20, which runs the engine 30 Herdr shows in the foreground. 10's parent id 5 was reused by a
+        // process that started after it; 40 sits under a console host; 60 and 61 name each other as parents.
+        ProcessEntry[] snapshot =
+        [
+            new(5, 1, "later.exe"), new(10, 5, "powershell.exe"), new(20, 10, "nst.exe"), new(30, 20, "claude.exe"),
+            new(39, 10, "conhost.exe"), new(40, 39, "x.exe"), new(60, 61, "a.exe"), new(61, 60, "b.exe"),
+        ];
+        var born = new Dictionary<long, DateTime>
+        {
+            [5] = at.AddHours(1), [10] = at, [20] = at.AddSeconds(1), [30] = at.AddSeconds(2), [39] = at, [40] = at, [60] = at, [61] = at,
+        };
+        (bool, DateTime?) Born(long id) => born.TryGetValue(id, out var t) ? (true, t) : (false, null);
+        Assert.Equal([20L, 10], ShellChildren.Above(snapshot, 30, Born));
+        Assert.Empty(ShellChildren.Above(snapshot, 40, Born));
+        Assert.Equal([61L], ShellChildren.Above(snapshot, 60, Born));
+        Assert.Empty(ShellChildren.Above(snapshot, 99, Born));
+    }
+
+    [Fact]
     public void Agent_files_name_the_machine_key_they_lack()
     {
         Assert.Contains("AgentSessionFolder", Assert.Throws<InvalidOperationException>(() => AgentFiles.Of(new Dictionary<string, IReadOnlyList<string>>())).Message);

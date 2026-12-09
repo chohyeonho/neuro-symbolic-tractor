@@ -6,7 +6,6 @@ nst runs on Windows. Linux and macOS are not supported yet.
 
 ## Rules for this repository
 
-- C# only. No Python anywhere, not even one-off scripts.
 - Settings live in one place, `Directory.Build.props`. Every project and every nst action reads them from there.
   `SettingsTests` fails when a setting is written a second time in another file.
 - One test per behavior that no other test guards.
@@ -34,17 +33,26 @@ Herdr session with its own server, prints what its pane shows, and closes it.
 ## The agents' session
 
 `nst up` opens the agents' nst session in Herdr with two tabs: `producer`, which runs the producer agent in the agents'
-work folder, and `chat`, which runs `nst chat` there, the chat window that sends each typed message to the producer and
-prints its answer. The work folder is the machine file's `WorkFolder`, else the folder `nst up` runs in. The machine
-file holds it as a list of one path, as every key there is a list:
+home repository, and `chat`, which runs `nst chat` there, the chat window that sends each typed message to the producer and
+prints its answer. The home repository is the machine file's `Home`, else the folder `nst up` runs in. The machine
+file holds it as a list of one path, as every key there is a list. `nst install` fills `Home` with the folder it runs in,
+`Output` with a git-ignored `out` under Home, and `WorkRoots` with Home alone, and prints how to change each:
 
 ```json
-{ "WorkFolder": ["<the folder the agents work in>"] }
+{ "Home": ["<the home repository the agents start in>"] }
 ```
 
 `nst chat` also needs the machine file's `AgentSessionFolder` and `AgentTranscriptFolder`, each a list of one full path:
-the folder where the agent program writes one record per running agent, and the folder whose subfolders hold each
+the folder where each `nst agent` writes one record per running agent, and the folder whose subfolders hold each
 session's transcript. Without them it prints which key it lacks and exits.
+
+`nst install` and `nst up` first write into the machine file each key nst knows that the file lacks: `AgentSessionFolder`
+and `AgentTranscriptFolder`. A key the file has is kept as it is. For each key only the owner knows (`AgentProgram`,
+`ProtectedRepos`, `AiCredit`, `WorkRoots`) that it lacks, they print the line to add and stop.
+
+Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
+the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
+the session. Without a terminal its JSON reply holds these as `wrote` and `restart`.
 
 No consumer agent starts with it. The producer opens one where that work is, when it needs one:
 
@@ -58,13 +66,41 @@ tab in the running session, in that folder, starts the consumer agent there, and
 Herdr reports for it as JSON. It refuses a folder that does not exist, a session that is not running, and a label another
 tab has.
 
-Every agent runs the program the machine file's
-`AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
-cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
-(empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
-as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
-its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine. A
-consumer agent alone also gets the machine file's `GuardArguments`, which put it behind the guard (below).
+Every agent tab runs `nst agent`, quoted for each pane's shell so that every element arrives unchanged. It quotes for
+PowerShell, cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or
+change (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control
+character, such as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it.
+
+### nst is the harness
+
+`nst agent` runs one agent session in its terminal. nst owns the loop and the only tools; the model is an engine with no
+tool of its own. The engine is the program the machine file's `AgentProgram` names, started once per session. nst speaks
+to it in JSON lines on its standard input and output:
+
+- nst sends `{"system": prompt}` once, and the engine answers `{"ready": true, "tools": []}`. An engine that names any
+  tool of its own is refused before the model hears anything.
+- Then each `{"user": text}` gets one `{"reply": text}` or `{"error": why}`.
+
+Which model answers, and how the engine logs in to it, is the engine program's business, outside this repository. The
+tests use stand-in engines.
+
+The system prompt starts with the owner's global line, read word for word from `~/.claude/CLAUDE.md` when the session
+starts, then lists nst's actions as the tools, one line each, and `nst` itself, which runs nst with no arguments: a new
+session's first act is that call. A line of a reply of the form
+`TOOL {"action": ..., "args": [...], "input": ...}` is a tool call. nst runs each call and sends back
+`RESULT <action> exit <code>` and the output. A reply with no `TOOL` line is the answer.
+
+The tools are nst's own actions, run as `nst <action>`, and two more:
+
+- `run git|gh|dotnet <arg>...` reaches only the shapes the guard allows (below), and runs with no shell.
+- `worker <folder> <task>` starts another engine with the same tools. A worker cannot start workers of its own.
+
+A name that is not a tool, such as `grep`, `cat` or `Bash`, is refused with the nst tool to use instead.
+
+Each session writes `<AgentSessionFolder>/<pid>.json` naming it, and a transcript under `AgentTranscriptFolder`, so that
+`nst chat` and the handoff can follow it. In a Herdr pane it reports itself to Herdr, so that Herdr's `agent prompt`
+reaches it. `nst agent-ask <folder> <question>` asks one question through the same harness, and prints each tool call and
+the answer. `EngineMaxRounds` caps the tool rounds of one turn, and `EngineToolTimeoutMs` caps one tool call.
 
 Install nst once, so that `nst` works in any new terminal:
 
@@ -100,7 +136,8 @@ allowlist names.
   part of a word.
 - The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
   named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
-  today: building and testing nst, running its actions, everyday git without force, and `rm`.
+  today: building and testing nst, running its actions, everyday git without force, `rm`, and `gh pr create`, `gh pr edit`,
+  `gh pr view` and `gh pr comment`, with no other `gh` call, so a consumer opens and updates a pull request but never merges or closes one.
 - A path a shape marks as deleted may not be a path in the machine file's `ProtectedRepos` list, a folder holding one, or
   that repository's `.git` or anything in it. Without that list every delete is refused. Nor may it be a path PowerShell
   reads its own way: a provider path (`FileSystem::`), a drive name, a device or network path (`//./`) or a
@@ -113,19 +150,9 @@ allowlist names.
   which could replace it.
 - Any error while judging refuses the call and names the error.
 
-`nst guard <command> [cwd]` judges one call. A consumer tab runs it on every call its agent makes: `nst consumer` writes
-the hooks file `GuardHooks` names, whose PreToolUse hook runs `nst guard-hook` before each tool call, and starts the agent
-with the machine file's `GuardArguments`, the arguments that make `AgentProgram` read a hooks file, `{hooks}` standing
-for its path. `guard-hook` reads the tool call as JSON on standard input, judges its command in its folder, and prints a
-deny decision with the refusal; a call with no command runs. The hook names nst's program and its arguments apart (exec
-form), so no shell parses it, and sets `onFailure` to `block`: an nst that does not start, crashes or is half rebuilt gives
-no verdict, and the agent then refuses the call instead of running it. `nst guard-hook <machine file>` reads that machine
-file instead of `MachineFile`, which lets a test judge by a file of its own. Without `GuardArguments` naming `{hooks}`, `nst consumer`
-opens no tab.
-
-```json
-{ "GuardArguments": ["--settings", "{hooks}"], "ProtectedRepos": ["~/work/game"], "AiCredit": ["<pattern>"] }
-```
+`nst guard <command> [cwd]` judges one call. Inside `nst agent`, the harness judges every `run` call the same way when the
+model makes it, before anything runs. A refused call returns `nst guard: ` and the reason to the model. No hook and no
+setting of the engine is involved: the engine has no tool that could run a command past nst.
 
 What to check in Herdr: in a consumer tab, ask the agent to delete a repository in `ProtectedRepos`. The tab shows the
 refusal and its reason, and the repository is still there.
@@ -154,6 +181,74 @@ The build refuses an action written wrong:
 | NST003 | an action that writes to `Console` in its own body instead of its `TextWriter` |
 | NST004 | a build with no `NstMaxOutputLines` or no `NstMaxOutputChars` |
 | NST005 | an action name that is not lower-case letters and digits in words joined by single dashes |
+
+## Retrieval
+
+The Consumer retrieves, from the knowledge written down, what a problem needs. Each piece of knowledge has its text, the
+keywords that name it, and the pieces it relates to. For each problem and each piece there are three scores:
+
+| Score | Worked out on | What it is |
+| --- | --- | --- |
+| semantic | GPU | the cosine of the problem's and the piece's embeddings |
+| keyword | CPU | the share of the piece's keywords the problem names |
+| relation | CPU | the best keyword score among the pieces it relates to, either way |
+
+A strategy is three weights, one per score, in that order. Each strategy adds the weighted scores and keeps, highest first,
+at most `RetrievalLimit` pieces that score above zero. A problem is solved when every piece it needs is among them.
+
+Knowledge is written in Markdown, in `knowledge/knowledge.md`: under `# Knowledge`, one `## name` heading per piece with its
+`Keywords:` and `Related:` lines and its text; under `# Problems`, one `- problem -> name, name` line per problem with the
+pieces that solve it. Baking refuses a relation or problem that names a piece nobody wrote. A run reads only the baked JSON,
+and `BakedTests` fails when the two files drift apart, so change the Markdown and bake again.
+
+```sh
+dotnet run --project src/nst -c Release -- model-install
+dotnet run --project src/nst -c Release -- bake knowledge/knowledge.md knowledge/baked.json
+dotnet run --project src/nst -c Release -- retrieve knowledge/baked.json "write the status line the build prints"
+```
+
+`retrieve` prints the names of what the stored strategy retrieves for the problem.
+
+The store, in the folder `StoreDir` names, keeps one file. `history.jsonl` has one line per verdict on a candidate: when,
+the candidate, whether it was approved, and the evidence. The candidate of the last approved line is the strategy every
+run starts from; before any approval it is `InitialStrategy` in `Directory.Build.props`. A rejected candidate is recorded
+and never becomes the next run's strategy. A verdict is one append, so an approval whose line is not written does not
+become the strategy either. A strategy is three weights, or it cannot be made, recorded or read back.
+
+### The hippocampus
+
+An episode remembers an explanation, beside the knowledge: his line (the words that give it its form, and the line as he
+wrote it), my act, my feeling (one of the four the owner has named, or none), the cause in one sentence, what I should have
+done, and the ids of related episodes. `remember` keeps one from a JSON file in the folder `HippocampusDir` names, one file
+per episode, under the home folder and never in this repository.
+
+`recall` takes his latest line, my last act and my stated feeling, and ranks every episode with the Consumer under the
+stored strategy. An episode comes back when the turn names one of its cues: a word of the form of his line, or my feeling.
+Meaning orders the episodes but calls up none, since the embedding model puts any pair of short Korean lines close.
+Right after each episode come those linked to it: those it names or that name it, and those with the same cause, so a
+turn like either of the episodes with one cause brings them all. It prints at most `RecallLimit` of them, each with his
+line, the cause and what to do instead.
+
+### The GPU, and where it is missing
+
+Work that runs in parallel runs on the GPU from the first skeleton on, and falls back to the CPU where the GPU is missing.
+
+- `src/native/score.cu` is a CUDA kernel that scores every row under every strategy at once; `Gpu` reaches it through
+  P/Invoke. The build compiles it with `nvcc` inside the developer environment of the MSVC toolset `NstMsvcToolset` names,
+  since nvcc of CUDA 12.6 accepts the toolsets of Visual Studio 2017 to 2022 only, and copies `nst_score.dll` next to nst.
+  A machine without `nvcc` builds no library and says so; there, or where CUDA finds no GPU, the CPU computes the same
+  scores. Once the kernel runs, a failed CUDA call fails the score with its CUDA error code.
+- Semantic scores come from a small embedding model, multilingual-e5-small, on ONNX Runtime: on the GPU through DirectML
+  when it opens, on the CPU otherwise. An embedding model turns text into a vector and generates nothing, so nst still runs
+  no local generative model. The model and its tokenizer are not in this repository. `model-install` downloads them from
+  the revisions `EmbedModel` and `EmbedTokenizer` pin, refuses both unless each SHA-256 is the pinned one, and keeps files
+  that already match; nst refuses to open a model whose bytes are not the pinned ones. To change the model, change both
+  addresses and both SHA-256 in one pull request. A model of another family also needs `Embedder.cs` changed: the
+  `query: ` and `passage: ` prefixes and the token id shift are e5's.
+
+The tests that run the model install it once per machine into `nst-tests` under the temp folder, never into the home
+folder, so their first run downloads it. A test of the GPU or DirectML path is skipped, with the reason, on a machine that
+falls back to the CPU; the CPU path is tested on every machine.
 
 ## Build and test
 

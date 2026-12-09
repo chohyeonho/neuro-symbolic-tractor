@@ -6,5 +6,52 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Nst.Generators/Nst.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
+    <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
+  <!-- The first principles: the action generator reads their lines, which open nst's help, and lists each action under its own. -->
+  <ItemGroup>
+    <AdditionalFiles Include="../../knowledge/principles.md" />
+  </ItemGroup>
+
+  <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs opens, and copied next to nst and to every project that
+       references it. A machine without nvcc builds no library, and nst scores on the CPU there. -->
+  <PropertyGroup>
+    <NstScoreSource>$(MSBuildProjectDirectory)/../native/score.cu</NstScoreSource>
+    <NstScoreOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)nst_score.dll</NstScoreOut>
+    <NstToolsetStampFile>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)nst_score.toolset</NstToolsetStampFile>
+  </PropertyGroup>
+  <Target Name="NstFindNvcc" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="where nvcc" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="NstNvccMissing" />
+    </Exec>
+    <Message Condition="'$(NstNvccMissing)' != '0'" Importance="high"
+             Text="nst: nvcc is not on PATH, so no CUDA library is built and nst scores on the CPU. Install the CUDA 12.6 toolkit to score on the GPU." />
+  </Target>
+  <!-- The toolset is an input of the library: a stamp file holds NstMsvcToolset and changes only when it does, so a
+       toolset change builds the library again instead of keeping the one the old toolset built. -->
+  <Target Name="NstToolsetStamp" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <WriteLinesToFile File="$(NstToolsetStampFile)" Lines="$(NstMsvcToolset)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <!-- nvcc of CUDA 12.6 accepts the MSVC toolsets of Visual Studio 2017 to 2022 only, so it runs inside the developer
+       environment of the toolset NstMsvcToolset names, taken from the newest Visual Studio or Build Tools instance that
+       holds it. -->
+  <Target Name="NstCuda" DependsOnTargets="NstFindNvcc;NstToolsetStamp" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Inputs="$(NstScoreSource);$(NstToolsetStampFile)" Outputs="$(NstScoreOut)">
+    <Exec Condition="'$(NstNvccMissing)' == '0'" Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -products * -prerelease -sort -find &quot;VC\Tools\MSVC\$(NstMsvcToolset).*&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NstMsvcFound" />
+    </Exec>
+    <Error Condition="'$(NstNvccMissing)' == '0' And '$(NstMsvcFound)' == ''"
+           Text="nst: no Visual Studio or Build Tools instance holds the MSVC toolset $(NstMsvcToolset) (NstMsvcToolset), which nvcc of CUDA 12.6 needs. Install that toolset, or remove nvcc from PATH to score on the CPU." />
+    <PropertyGroup Condition="'$(NstNvccMissing)' == '0'">
+      <NstVisualStudio>$([System.IO.Path]::GetFullPath('$(NstMsvcFound.Split(';')[0])\..\..\..\..'))</NstVisualStudio>
+    </PropertyGroup>
+    <Exec Condition="'$(NstNvccMissing)' == '0'"
+          Command="call &quot;$(NstVisualStudio)\VC\Auxiliary\Build\vcvars64.bat&quot; -vcvars_ver=$(NstMsvcToolset) &gt;nul &amp;&amp; nvcc -shared -O2 -Xcompiler /wd4819 -o &quot;$(NstScoreOut)&quot; &quot;$(NstScoreSource)&quot;" />
+  </Target>
+  <Target Name="NstCopyCuda" DependsOnTargets="NstCuda" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <None Include="$(NstScoreOut)" Link="nst_score.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" Condition="Exists('$(NstScoreOut)')" />
+    </ItemGroup>
+  </Target>
 </Project>

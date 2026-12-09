@@ -49,7 +49,7 @@ public sealed partial class Herdr
     }
 
     /// <summary>Installs the pinned release for this machine, unless the install there still matches its stamp.</summary>
-    [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one")]
+    [NstAction("herdr-install", "install the pinned Herdr release, refusing bytes whose SHA-256 is not the pinned one", 8)]
     public static int Install(TextWriter output) => InstallIn(output, InstallRoot);
 
     /// <summary>Installs the pinned release under root, in a folder named for its version, and prints the exe's path.</summary>
@@ -57,19 +57,11 @@ public sealed partial class Herdr
     {
         if (Release is not { } pin) { output.WriteLine(NoPin + ", so nst does not install it."); return 1; }
         var home = HomeIn(root);
-        var refusal = Repair(home, pin.Asset, pin.Sha, () => Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}"));
+        var timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs"));
+        var refusal = Repair(home, pin.Asset, pin.Sha, () => Pin.Download($"{Settings.Value("HerdrReleases")}/v{Version}/{pin.Asset}", timeout));
         if (refusal is not null) { output.WriteLine(refusal); return 1; }
         output.WriteLine(Path.Combine(home, ExeName));
         return 0;
-    }
-
-    /// <summary>The bytes at url, or an InvalidOperationException naming the url when the download fails.</summary>
-    public static byte[] Download(string url)
-    {
-        using var http = new HttpClient();
-        try { return http.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
-        { throw new InvalidOperationException($"downloading {url} failed: {e.Message}", e); }
     }
 
     /// <summary>Leaves an install of the pinned asset that is still intact alone; otherwise downloads the asset and places it,
@@ -89,8 +81,7 @@ public sealed partial class Herdr
     /// an install in use, or a disk that refuses the files. The asset is unpacked beside dir and swapped in whole, so dir is never left half replaced.</summary>
     public static string? Place(byte[] bytes, string asset, string pinned, string dir)
     {
-        var sha = Sha(bytes);
-        if (sha != pinned) return $"refused {asset}: its SHA-256 {sha} is not the pinned one";
+        if (Pin.Refusal(bytes, asset, pinned) is { } refusal) return refusal;
         var partial = $"{dir}.partial-{Guid.NewGuid():N}"; // one per run, so two installs never share it
         try
         {
@@ -157,6 +148,10 @@ public sealed partial class Herdr
         var lines = File.ReadAllText(stamp).Split('\n');
         // The pin, then one "sha path" line per file, the last one ended by a line end too.
         if (lines.Length < 3 || lines[0] != pinned || lines[^1] != "") return false;
+        // herdr-install before the ConPTY files were stamped wrote the pin and the exe's own SHA-256 alone; such an install is
+        // the pinned build while its exe still has that SHA-256, and is checked as that stamp checks it, never downloaded again for it.
+        if (lines is [_, var exeSha, ""] && !exeSha.Contains(' '))
+            return File.Exists(Path.Combine(dir, ExeName)) && Sha(File.ReadAllBytes(Path.Combine(dir, ExeName))) == exeSha;
         var files = lines[1..^1].Select(l => l.Split(' ', 2)).ToList();
         return files.All(f => f.Length == 2) && files.Any(f => f[1] == ExeName)
             // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- each path is one nst wrote into its own stamp

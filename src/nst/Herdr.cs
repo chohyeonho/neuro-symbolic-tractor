@@ -144,6 +144,21 @@ public sealed partial class Herdr(string exe, int timeoutMs)
         return (Field<string>(created, "tab create", "result", "root_pane", "tab_id"), Field<string>(created, "tab create", "result", "root_pane", "pane_id"));
     }
 
+    /// <summary>Splits one of the session's panes top and bottom, the pane keeping share of the height above, and returns the new pane below, in cwd.</summary>
+    public string Split(Session session, string pane, double share, string cwd) =>
+        Field<string>(Json(session.Name, "pane", "split", pane, "--direction", "down", "--ratio", share.ToString(System.Globalization.CultureInfo.InvariantCulture), "--cwd", cwd),
+            "pane split", "result", "pane", "pane_id");
+
+    /// <summary>The pane and tab of each pane of the running session name.</summary>
+    public IReadOnlyList<(string Pane, string Tab)> Panes(string name) =>
+        Field<JsonArray>(Json(name, "pane", "list"), "pane list", "result", "panes")
+            .Select(p => (Field<string>(p, "pane list", "pane_id"), Field<string>(p, "pane list", "tab_id"))).ToList();
+
+    /// <summary>The folder Herdr reports for one pane of the running session name, whatever runs in its foreground.</summary>
+    public string Cwd(string name, string pane) =>
+        Path.TrimEndingDirectorySeparator(Field<string>(Field<JsonArray>(Json(name, "pane", "list"), "pane list", "result", "panes")
+            .First(p => Field<string>(p, "pane list", "pane_id") == pane), "pane list", "cwd"));
+
     /// <summary>The pane and tab of each agent Herdr recognizes in the running session name.</summary>
     public IReadOnlyList<(string Pane, string Tab)> Agents(string name) =>
         Field<JsonArray>(Json(name, "agent", "list"), "agent list", "result", "agents")
@@ -235,14 +250,22 @@ public sealed partial class Herdr(string exe, int timeoutMs)
     }
 
     /// <summary>Opens a session, prints what its pane shows, and closes it.</summary>
-    [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it")]
-    public static int Probe(TextWriter output)
+    [NstAction("herdr-session", "open a Herdr session, print what its pane shows, and close it", 8)]
+    public static int Probe(TextWriter output) => Pinned().Probe(output, Environment.CurrentDirectory);
+
+    /// <summary>Opens a session in cwd, prints what its pane shows once its shell has drawn anything, and closes it.</summary>
+    /// <remarks>A pane just opened is blank until its shell draws its prompt, so a read at once printed nothing.</remarks>
+    public int Probe(TextWriter output, string cwd)
     {
-        var herdr = Pinned();
-        var session = herdr.Open(Environment.CurrentDirectory);
-        try { output.Write(herdr.Read(session)); }
-        catch (Exception e) { if (herdr.Abandon(session, e) is { } left) throw left; throw; }
-        herdr.Close(session);
+        var session = Open(cwd);
+        try
+        {
+            var shown = "";
+            Wait.For(ms => (shown = Read(session)).Trim().Length > 0, timeoutMs, $"herdr pane {session.Pane} showed nothing");
+            output.Write(shown.EndsWith('\n') ? shown : shown + "\n");
+        }
+        catch (Exception e) { if (Abandon(session, e) is { } left) throw left; throw; }
+        Close(session);
         return 0;
     }
 

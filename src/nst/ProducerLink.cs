@@ -56,7 +56,7 @@ public sealed class Transcript(string file)
     /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, what it says
     /// about a stopping reply before it, and the guard's reasons on a denied line.</summary>
     sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null,
-        Says After = Says.Ended, IReadOnlyList<string>? Denied = null);
+        Says After = Says.Ended, IReadOnlyList<string>? Denied = null, string? Told = null);
 
     /// <summary>What a line says about a stopping reply before it: that the turn ended there, nothing yet, or that a Stop hook
     /// blocked the stop and the turn goes on.</summary>
@@ -90,7 +90,7 @@ public sealed class Transcript(string file)
             var line = lines[i];
             if (line.Role == "user") entries.Add(new(i, "user", line.Text, false, i));
             else if (line.Role == "denied") entries.AddRange(line.Denied!.Select(reason => new TranscriptEntry(i, "denied", reason, false, line.Owner)));
-            else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner));
+            else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner, line.Told));
         }
         return entries;
     }
@@ -202,7 +202,7 @@ public sealed class Transcript(string file)
             var said = content is JsonArray blocks ? string.Concat(blocks.Where(b => Text(b?["type"]) == "text").Select(b => Text(b?["text"]) ?? "")) : "";
             // A reply that asks for a tool goes on; any other stop reason ends the turn.
             var stop = Text(message["stop_reason"]);
-            return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use");
+            return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use", Told: content is JsonArray calls ? Told(calls) : null);
         }
         return Other;
     }
@@ -241,6 +241,11 @@ public sealed class Transcript(string file)
         return reasons;
     }
 
+    /// <summary>The line a tell to the producer among blocks carries, or null when none of them is one.</summary>
+    static string? Told(JsonArray blocks) =>
+        blocks.Where(b => Text(b?["type"]) == "tool_use" && Text(b?["name"]) == "tell" && b?["input"]?["args"] is JsonArray { Count: 2 } args && Text(args[0]) == AgentPanes.ProducerTab)
+            .Select(b => Text(b!["input"]!["args"]![1])).LastOrDefault();
+
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }
 
@@ -265,7 +270,8 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
         pane = agent;
         if (agent is null) return false;
         // The agent's process names its session; until it has written that record, it cannot be followed and counts as not running.
-        // On Windows Herdr lists only the shell in the foreground, so the agent is looked for among the programs below it too.
+        // On Windows Herdr lists only one program in the foreground: the shell, so the agent is looked for among the programs below
+        // it too, or the engine nst agent runs, so it is looked for among the programs above that too.
         var foreground = herdr.Foreground(session, agent);
         var found = foreground.Select(files.Session).FirstOrDefault(s => s is not null);
         if (found is null && OperatingSystem.IsWindows()) found = Below(foreground);
@@ -274,12 +280,15 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
         return true;
     });
 
-    /// <summary>The session the first program below the foreground pids names, read from one snapshot of every process.</summary>
+    /// <summary>The session the first program below the foreground pids names, or else the first above them, read from one snapshot
+    /// of every process.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     string? Below(IReadOnlyList<long> foreground)
     {
         var snapshot = ShellChildren.Snapshot();
-        return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born)).Select(files.Session).FirstOrDefault(s => s is not null);
+        return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born))
+            .Concat(foreground.SelectMany(p => ShellChildren.Above(snapshot, p, ShellChildren.Born)))
+            .Select(files.Session).FirstOrDefault(s => s is not null);
     }
 
     public void Send(string text) => Call(herdr, session, () =>
@@ -313,9 +322,9 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
     }
 }
 
-/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, its agent behind the guard.</summary>
+/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, running program, nst agent.</summary>
 /// <remarks>Open waits up to startMs for the agent to run and name its session, so the task is not sent to a pane still starting it.</remarks>
-public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks, AgentFiles files, int startMs)
+public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyList<string> program, AgentFiles files, int startMs)
     : IConsumerTabs
 {
     /// <summary>The link of each tab found or opened, kept so its transcript is not read again from its start.</summary>
@@ -324,7 +333,6 @@ public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyDict
     public IConsumerLink Open(string folder, string label)
     {
         links.Remove(label);
-        var program = AgentPanes.GuardedProgram(machine, hooks);
         var panes = new AgentPanes(herdr);
         HerdrAgent.Call(herdr, session, () => panes.Consumer(program, session, folder, label));
         var link = new HerdrAgent(herdr, session, label, files);

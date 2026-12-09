@@ -1,7 +1,8 @@
 # Contract: the handoff
 
 The owner asks for work in the chat window (contracts/chat-window.md). The producer agent hands that work to a consumer
-agent, and the chat pane shows that it was handed and, when the work ends, its result or why it failed.
+agent. The chat shows only the owner and the producer: the consumer's answer goes into the producer's input, and the
+producer tells the owner in its own words.
 
 ## Scope
 
@@ -11,12 +12,21 @@ in its own pane. The action checks the order, journals it, prints its id as JSON
 
 The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
 consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
-lines for the order in the chat pane. The consumer's transcript is the JSONL record the agent writes for each session,
+lines for the order in its pane. In `nst chat` that pane is the order log, a file beside the order journal, never the
+chat; an order that failed is also typed as one line into the producer's input. The consumer's transcript is the JSONL record the agent writes for each session,
 as for the producer. Like the chat window, the handoff never reads a pane's screen. Every order, and how far it got, is
 kept in the order journal, a JSON file next to the chat journal. A handoff that stops, for any reason, picks up from that
 journal when it starts again.
 
-Telling the producer agent the result is not in this contract. The result goes to the owner, in the chat pane.
+Sessions do not talk to each other; between them goes only a finished work report: one line, typed into the other's
+input through Herdr the way the handoff types the task, with `nst tell <tab> <line>`, which takes a line only when it is
+the full path of an existing result document and refuses any other text. A consumer tab runs `nst agent consumer`, whose
+turn does not end until its result document's path went to the producer with `nst tell producer`: nst refuses the end once or twice, saying
+so in one line, before it lets the turn end. It refuses the same way the text a consumer leaves in its own tab, unless it is a short
+note for its own memory: within the lines and characters of the setting TabNoteMax, written to no reader, and not restating the request. The producer looks an order up itself with `nst order-status <id>`, which
+prints the order's state, its consumer tab, and its result or why it failed, from the order journal. When an order is done and
+no open order works in its folder, a folder that is a linked git worktree is removed with `git worktree remove`, its tab
+closed first and its branch kept; one holding files not committed stays, and one line names them.
 
 The clauses below describe the handoff through these parts:
 
@@ -43,10 +53,15 @@ The consumer tab of order K is labeled `consumer-K`. Its agent runs behind the g
 `nst consumer` does, with the guard's hooks file, and opens no tab without the guard.
 
 In the consumer's transcript, the task is the `user` entry holding its text. The result is the first `assistant` entry
-after the task that ends the consumer's turn. A tool call the guard denied is an entry with role `denied`, whose text is
+after the task that ends the consumer's turn having sent the producer, with `tell`, the full path of an existing result
+document, which the record keeps beside the result. A turn ending before the task was taken, such as a fresh session's opening,
+is none of the order's. A turn that ends without that path is not the result: nst sends the consumer back to write its
+result document and prints an `nst: order K:` line saying so, which reaches the producer's input; after OrderHandTries
+such returns the order is Failed and its tab closed. The owner is asked nothing; the producer reads the consumer's tab
+itself with `nst consumer-tab <id>`, the last lines Herdr shows there, at most TabReadLines and within the output caps. A tool call the guard denied is an entry with role `denied`, whose text is
 the guard's reason.
 
-The handoff prints five kinds of line in the chat pane:
+The handoff prints five kinds of line in its pane:
 
 | Line | When |
 |---|---|
