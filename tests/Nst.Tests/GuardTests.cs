@@ -13,21 +13,24 @@ public sealed class GuardTests : IDisposable
     /// <summary>This test's own folder, deleted when the test ends; the calls run here.</summary>
     readonly string root = Directory.CreateTempSubdirectory("nst-test-").FullName;
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    /// <summary>A folder outside this test's own, holding the projects the machine file names for building and testing.</summary>
+    readonly string built = Directory.CreateTempSubdirectory("nst-built-").FullName.Replace('\\', '/');
+
+    public void Dispose() { Directory.Delete(root, recursive: true); Directory.Delete(built, recursive: true); }
 
     string Repo => Path.Combine(root, "parent", "repo").Replace('\\', '/');
 
     Guard Guard(bool hooked = true, bool listed = true) => new(
-        listed ? new Dictionary<string, IReadOnlyList<string>> { ["ProtectedRepos"] = [Repo] } : [],
+        listed ? new Dictionary<string, IReadOnlyList<string>> { ["ProtectedRepos"] = [Repo], ["BuildProjects"] = [$"{built}/tests/Nst.Tests", $"{built}/src/nst", "C:/Users/x/proj", "C:/Users/x/proj/tests"] } : [],
         "machine.json", _ => hooked);
 
     string? Reason(string call, bool hooked = true, bool listed = true, string? cwd = null) =>
-        Guard(hooked, listed).Reason(call.Replace("{repo}", Repo).Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/')), cwd ?? root);
+        Guard(hooked, listed).Reason(call.Replace("{repo}", Repo).Replace("{built}", built).Replace("{parent}", Path.GetDirectoryName(Repo)!.Replace('\\', '/')), cwd ?? root);
 
     [Theory]
     [InlineData("git status")]
     [InlineData("git add src/nst/Guard.cs && git commit -m 'Guard: deny by default'")]
-    [InlineData("dotnet test --project tests/Nst.Tests -c Release")]
+    [InlineData("dotnet test --project {built}/tests/Nst.Tests -c Release")]
     [InlineData("rm -rf bin obj")]
     [InlineData("rm -rf {repo}/bin")]
     public void Lets_through_a_call_that_fits_the_allowlist(string call) => Assert.Null(Reason(call));
@@ -210,14 +213,14 @@ public sealed class GuardTests : IDisposable
     /// <summary>dotnet runs the workspace's own build, test or program code, which can replace the hook as a delete can remove it.</summary>
     [Theory]
     [InlineData("dotnet build /flp:logfile=.git/hooks/commit-msg -c Release && git commit -m m")]
-    [InlineData("dotnet build src/nst -c Release && git commit -m m")]
-    [InlineData("git commit -m m; dotnet test --project tests/Nst.Tests")]
-    [InlineData("git commit -m m | dotnet test --project tests/Nst.Tests")]
+    [InlineData("dotnet build {built}/src/nst -c Release && git commit -m m")]
+    [InlineData("git commit -m m; dotnet test --project {built}/tests/Nst.Tests")]
+    [InlineData("git commit -m m | dotnet test --project {built}/tests/Nst.Tests")]
     public void Refuses_a_commit_in_the_same_call_as_a_command_that_can_write_the_hook(string call) => Assert.NotNull(Reason(call));
 
     [Fact]
     public void Names_why_a_commit_beside_a_build_is_refused() =>
-        Assert.Contains("dotnet runs the workspace's own code", Reason("dotnet build src/nst -c Release && git commit -m m"));
+        Assert.Contains("dotnet runs the workspace's own code", Reason("dotnet build {built}/src/nst -c Release && git commit -m m"));
 
     [Fact]
     public void Refuses_every_delete_when_the_machine_file_lists_no_protected_repositories() =>
