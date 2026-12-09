@@ -15,6 +15,7 @@
   <PropertyGroup>
     <NstScoreSource>$(MSBuildProjectDirectory)/../native/score.cu</NstScoreSource>
     <NstScoreOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)nst_score.dll</NstScoreOut>
+    <NstToolsetStampFile>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)nst_score.toolset</NstToolsetStampFile>
   </PropertyGroup>
   <Target Name="NstFindNvcc" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
     <Exec Command="where nvcc" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
@@ -23,10 +24,15 @@
     <Message Condition="'$(NstNvccMissing)' != '0'" Importance="high"
              Text="nst: nvcc is not on PATH, so no CUDA library is built and nst scores on the CPU. Install the CUDA 12.6 toolkit to score on the GPU." />
   </Target>
+  <!-- The toolset is an input of the library: a stamp file holds NstMsvcToolset and changes only when it does, so a
+       toolset change builds the library again instead of keeping the one the old toolset built. -->
+  <Target Name="NstToolsetStamp" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <WriteLinesToFile File="$(NstToolsetStampFile)" Lines="$(NstMsvcToolset)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
   <!-- nvcc of CUDA 12.6 accepts the MSVC toolsets of Visual Studio 2017 to 2022 only, so it runs inside the developer
        environment of the toolset NstMsvcToolset names, taken from the newest Visual Studio or Build Tools instance that
        holds it. -->
-  <Target Name="NstCuda" DependsOnTargets="NstFindNvcc" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Inputs="$(NstScoreSource)" Outputs="$(NstScoreOut)">
+  <Target Name="NstCuda" DependsOnTargets="NstFindNvcc;NstToolsetStamp" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Inputs="$(NstScoreSource);$(NstToolsetStampFile)" Outputs="$(NstScoreOut)">
     <Exec Condition="'$(NstNvccMissing)' == '0'" Command="&quot;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -products * -prerelease -sort -find &quot;VC\Tools\MSVC\$(NstMsvcToolset).*&quot;"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="NstMsvcFound" />
