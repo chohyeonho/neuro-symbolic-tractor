@@ -39,12 +39,9 @@ public static class MachineSetup
         return sonnet && machine.TryGetValue(SonnetKey, out var light) && light.Count > 0 ? light : agent;
     }
 
-    /// <summary>The keys only the owner knows, each with the line that adds it: the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
-    static readonly IReadOnlyList<(string Key, string Line)> Owned =
-    [
-        ("ProtectedRepos", "\"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]"),
-        ("AiCredit", "\"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]"),
-    ];
+    /// <summary>The keys only the owner knows, each with the line that adds it; none now, since ProtectedRepos and AiCredit went
+    /// with the shell guard and the commit-msg check, and every other key has a default.</summary>
+    static readonly IReadOnlyList<(string Key, string Line)> Owned = [];
 
     /// <summary>The key of the owner's home repository, the one folder every agent starts in and reaches other projects from.</summary>
     public const string HomeKey = "Home";

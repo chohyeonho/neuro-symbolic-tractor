@@ -225,6 +225,9 @@ public sealed class Transcript(string file)
         return null;
     }
 
+    /// <summary>The lead a guard's refusal began with in a tool result, which a transcript of a consumer the guard ran under may hold.</summary>
+    const string DenyLead = "nst guard: ";
+
     /// <summary>The guard's reason in each error tool result among blocks, from its lead on, dropping what the agent program wrapped before it.</summary>
     static List<string> Denials(JsonArray blocks)
     {
@@ -235,7 +238,7 @@ public sealed class Transcript(string file)
             var said = block["content"] is JsonArray parts
                 ? string.Join("\n", parts.Where(p => Text(p?["type"]) == "text").Select(p => Text(p?["text"]) ?? ""))
                 : Text(block["content"]) ?? "";
-            var at = said.IndexOf(Guard.DenyLead, StringComparison.Ordinal);
+            var at = said.IndexOf(DenyLead, StringComparison.Ordinal);
             if (at >= 0) reasons.Add(said[at..].TrimEnd());
         }
         return reasons;

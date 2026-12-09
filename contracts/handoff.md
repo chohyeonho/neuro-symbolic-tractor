@@ -7,8 +7,10 @@ producer tells the owner in its own words.
 ## Scope
 
 The owner writes in plain words; the chat window has no command of its own for work. The producer agent reads the
-message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <task> [--research]`
-in its own pane, adding `--research` when the consumer only researches and changes nothing. The action checks the order, journals it, prints its id as JSON and returns at once.
+message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <purpose> <fixes> <done> [--research]`
+in its own pane, adding `--research` when the consumer only researches and changes nothing: fixes holds one fix per line, the place it changes then what changes there, and nst writes the task from
+the three inputs as a Purpose line, a `- ` line per fix and a When done line. The action checks the folder and the task's
+length, journals it, prints its id as JSON and returns at once.
 
 The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
 consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
@@ -21,9 +23,8 @@ journal when it starts again.
 Sessions do not talk to each other; between them goes only a finished work report: one line, typed into the other's
 input through Herdr the way the handoff types the task, with `nst tell <tab> <line>`, which takes a line only when it is
 the full path of an existing result document and refuses any other text. A consumer tab runs `nst agent consumer`, whose
-turn does not end until its result document's path went to the producer with `nst tell producer`: nst refuses the end once or twice, saying
-so in one line, before it lets the turn end. It refuses the same way the text a consumer leaves in its own tab, unless it is a short
-note for its own memory: within the lines and characters of the setting TabNoteMax, written to no reader, and not restating the request. The producer looks an order up itself with `nst order-status <id>`, which
+prompt asks it to send its result document's path to the producer with `nst tell producer` when it is done; nst refuses
+neither the end of its turn nor the text it leaves in its own tab. The producer looks an order up itself with `nst order-status <id>`, which
 prints the order's state, its consumer tab, and its result or why it failed, from the order journal. When an order is done and
 no open order works in its folder, a folder that is a linked git worktree is removed with `git worktree remove`, its tab
 closed first and its branch kept; one holding files not committed stays, and one line names them.

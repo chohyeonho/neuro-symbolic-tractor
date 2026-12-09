@@ -108,7 +108,7 @@ public static partial class AgentSession
     /// <summary>How long a line waits for the lines pasted with it, so a message of several lines goes to the engine as one.</summary>
     const int PasteMs = 300;
 
-    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role, and a consumer's turn ends only once it reported to the producer through tell; role research is a consumer that only researches, run on SonnetProgram, while every other role runs AgentProgram; a consumer given resume, a session id, goes on with that session and its earlier lines", 3)]
+    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role; role research is a consumer that only researches, run on SonnetProgram, while every other role runs AgentProgram; a consumer given resume, a session id, goes on with that session and its earlier lines", 3)]
     public static int Run(TextWriter output, string role = "", string resume = "")
     {
         var machine = Settings.Machine();
@@ -167,7 +167,7 @@ public static partial class AgentSession
     /// <summary>Runs the session in this terminal: each message typed, with the lines pasted with it, is one turn of the harness.</summary>
     static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role)
     {
-        var harness = Configured(role == AgentPanes.ConsumerTab);
+        var harness = Configured();
         // The producer's engine gets, with each line of the owner's, the episodes that line and its last answer recall.
         if (role == AgentPanes.ProducerTab) harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "");
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
@@ -332,23 +332,16 @@ public static partial class AgentSession
         return lines.Length <= 6 ? result : string.Join('\n', lines.Take(6)) + $"\n  ... {lines.Length - 6} more lines";
     }
 
-    /// <summary>The harness with this machine's guard and the configured round cap, running nst actions as nst processes; a worker it
-    /// starts runs AgentProgram, or SonnetProgram when it only researches, whatever engine the session itself runs.</summary>
+    /// <summary>The harness with the configured round cap, running nst actions as nst processes; a worker it starts runs
+    /// AgentProgram, or SonnetProgram when it only researches, whatever engine the session itself runs.</summary>
     /// <remarks>Without AgentProgram it refuses with an InvalidOperationException; every caller has checked it first.</remarks>
-    public static Harness Configured(bool consumer = false)
+    public static Harness Configured()
     {
         var machine = Settings.Machine();
         var (agent, sonnet) = (MachineSetup.Engine(machine, sonnet: false), MachineSetup.Engine(machine, sonnet: true));
         if (agent is null || sonnet is null) throw new InvalidOperationException($"nst needs AgentProgram in this machine's file ({Settings.Value("MachineFile")})");
-        return new(Start(agent), Harness.RunNst, new Guard(machine, Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"))
-        {
-            Researching = Start(sonnet),
-            TurnCheck = consumer ? (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, NoteMax[0], NoteMax[1]) : null,
-        };
+        return new(Start(agent), Harness.RunNst, Settings.Positive("EngineMaxRounds")) { Researching = Start(sonnet) };
     }
-
-    /// <summary>The most lines and the most characters of a consumer's tab note, from the TabNoteMax setting.</summary>
-    static int[] NoteMax => Settings.Value("TabNoteMax").Split(';').Select(v => int.Parse(v.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>Starts engines of agent, each with nst's system prompt and no tool of its own.</summary>
     public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ClaudeEngine(agent, folder, Harness.SystemPrompt());
