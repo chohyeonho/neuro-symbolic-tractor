@@ -150,10 +150,11 @@ So a window that dies during or right after the call leaves the message as a sen
 
 - **C16** At most once. Across any mix of the failures above and any number of restarts, the producer's transcript holds
   each accepted message at most once, as one user entry. It holds a Delivered, Printed or Unanswered message once, an
-  Unsent message not at all, and an Unknown message once or not at all. Exactly once is not promised: a send that was
-  tried and that the transcript does not show stays unknown and is never tried again on its own. Within one run, two
-  paths still send a message again, so there the transcript can hold it twice: a failed send that lands after
-  `ChatDeliveryMs` (C11), and a send the transcript has not shown when the producer stops (C14).
+  Unsent message not at all unless one of its failed sends lands after the window's last look for it (C11), and an
+  Unknown message once or not at all. Exactly once is not promised: a send that was tried and that the transcript does
+  not show stays unknown and is never tried again on its own. Within one run, two paths still send a message again, so
+  there the transcript can hold it twice: a failed send that lands after `ChatDeliveryMs` (C11), and a send the
+  transcript has not shown when the producer stops (C14).
 - **C17** Same pane, in order. Every answer prints in the chat pane and nowhere else, after its message, under its id.
   Answers print in the order of their messages, and each answer prints whole once. The order rests on the producer
   answering one turn at a time, so no later message's reply is whole in its transcript while an earlier message's reply
