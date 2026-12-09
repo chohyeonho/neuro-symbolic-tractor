@@ -404,5 +404,6 @@ public sealed class SaidRecallTests(InstalledModel model) : IDisposable
         using var lines = new HippocampusLines(store, new Store(root), () => new Embedder(model.Home));
         Assert.Equal([SaidCase.Shown], lines.For(SaidCase.Newest, SaidCase.Wrong));
         Assert.Equal([SaidCase.Shown], lines.For("How many are there?", SaidCase.Wrong));
+        Assert.Equal([SaidCase.Shown], lines.For(SaidCase.Newest, "I will count them."));
     }
 }
