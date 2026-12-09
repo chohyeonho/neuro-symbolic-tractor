@@ -452,20 +452,32 @@ public sealed class ChatLinkTests : IDisposable
         chat.Put(new ChatRecord(1, "a", ChatState.Typed, -1));
         using var stop = new CancellationTokenSource();
         var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // nst order reads the journal through its own ChatJournal while the window replaces the file. It reads until
-        // the Puts end, and the Puts start only once it has read, so they overlap its reads however the threads run.
+        // nst order reads the journal through its own ChatJournal while the window replaces the file, until the Puts end.
+        var reads = 0;
         var reader = Task.Factory.StartNew(() =>
         {
-            var reads = 0;
-            do { new ChatJournal(file).Records(); reads++; firstRead.TrySetResult(); } while (!stop.IsCancellationRequested);
-            return reads;
+            do { new ChatJournal(file).Records(); Interlocked.Increment(ref reads); firstRead.TrySetResult(); } while (!stop.IsCancellationRequested);
         }, TaskCreationOptions.LongRunning);
         // A reader that fails before its first read ends the wait and fails the test with its error.
         if (await Task.WhenAny(firstRead.Task, reader) == reader) await reader;
-        try { for (var id = 2; id <= 200; id++) chat.Put(new ChatRecord(id, "b", ChatState.Typed, -1)); }
+        // The window keeps writing until the reader has read twenty times since the writes began, so reads fall between
+        // the writes however the threads run.
+        var before = Volatile.Read(ref reads);
+        var lastId = 1;
+        try
+        {
+            while (lastId < 200 || Volatile.Read(ref reads) - before < 20)
+            {
+                // A reader that stopped with an error fails the test with that error.
+                if (reader.IsCompleted) await reader;
+                if (lastId >= 2000) Assert.Fail("the reader did not read 20 times while the window wrote");
+                chat.Put(new ChatRecord(++lastId, "b", ChatState.Typed, -1));
+            }
+        }
         finally { stop.Cancel(); }
-        Assert.True(await reader > 0);
-        Assert.Equal(200, chat.Records().Count);
+        await reader;
+        Assert.True(Volatile.Read(ref reads) - before >= 20);
+        Assert.Equal(lastId, chat.Records().Count);
     }
 
     [Fact]
