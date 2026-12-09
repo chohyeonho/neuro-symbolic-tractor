@@ -43,7 +43,8 @@ public sealed class WindowLedgerTests : IDisposable
         pane.Write("nst: message 2: a reason\n");
         var posted = Posted();
         Assert.Equal(["out", "mark"], posted.Select(m => (string?)m["kind"]));
-        Assert.Equal(["producer [1]", "nst"], posted.Select(m => (string?)m["who"]));
+        // The producer shows by its window word alone, with no message number.
+        Assert.Equal(["\uC0DD\uC0B0", "nst"], posted.Select(m => (string?)m["who"]));
         Assert.Equal(["the answer", "nst: message 2: a reason"], posted.Select(m => (string?)m["text"]));
     }
 }

@@ -97,9 +97,15 @@ public sealed class WindowLedger : IChatPane
         var body = text.ReplaceLineEndings("\n").Trim('\n');
         if (body.Length == 0) return;
         var head = body.IndexOf('\n');
-        if (head > 0 && body[head - 1] == ':') Post("out", body[..(head - 1)], body[(head + 1)..].Trim('\n'));
+        if (head > 0 && body[head - 1] == ':') Post("out", Who(body[..(head - 1)]), body[(head + 1)..].Trim('\n'));
         else Post("mark", "nst", body);
     }
+
+    /// <summary>The producer's word in the window, as skim's input names it.</summary>
+    const string Producer = "생산";
+
+    /// <summary>Who answered, as the window names him: the producer by its word alone, since the time already tells its lines apart.</summary>
+    static string Who(string head) => head.StartsWith(AgentPanes.ProducerTab + " [", StringComparison.Ordinal) ? Producer : head;
 
     /// <summary>Writes one message whole under a name that sorts after every one before it, so the upper pane never reads half of one.</summary>
     void Post(string kind, string who, string text)

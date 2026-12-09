@@ -42,5 +42,7 @@ public sealed class MainSessionTests : IDisposable
         Assert.StartsWith("You are the NST producer main", prompt);
         Assert.All(Actions.About.Concat(Actions.Principles), line => Assert.Contains(line, prompt));
         Assert.DoesNotContain("producer main", Harness.SystemPrompt());
+        Assert.Contains("Call the owner Sam,", Harness.SystemPrompt(AgentPanes.ProducerTab, "Sam"));
+        Assert.DoesNotContain("Call the owner", Harness.SystemPrompt(AgentPanes.ProducerTab));
     }
 }

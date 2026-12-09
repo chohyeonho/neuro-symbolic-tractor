@@ -246,7 +246,7 @@ public interface IConsumerTabs
 
 /// <summary>The handoff: hands each journaled order to a consumer tab and prints, in the chat pane, that it was handed and how it ended.</summary>
 /// <remarks>One thread calls Step; the pane is written only from inside Step.</remarks>
-public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock)
+public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock, IWorkFolders? folders = null)
 {
     /// <summary>The pane closed, so nothing more can be shown.</summary>
     sealed class PaneClosed(IOException e) : Exception(e.Message, e);
@@ -516,6 +516,28 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             ? $"consumer [{r.Id}]:\n{ChatWindow.Escaped(r.Result ?? "")}\n\n"
             : $"nst: order {r.Id}: {ChatWindow.Line(r.Reason ?? "it failed")}\n");
         Put(r with { Reported = true });
+        if (r.State == OrderState.Done) Release(r);
+    }
+
+    /// <summary>Removes the worktree done order r worked in, keeping its branch, once no open order works there; a worktree holding
+    /// files not committed stays, and one line names them.</summary>
+    /// <remarks>Its tab closes first, since a folder a process stands in cannot be removed. A folder that is no linked worktree, such
+    /// as a repository's own checkout, was not made for an order and stays.</remarks>
+    void Release(OrderRecord r)
+    {
+        if (folders is null || orders.Any(o => o.Id != r.Id && o.Folder == r.Folder && o.State is OrderState.Queued or OrderState.Handing or OrderState.Handed)) return;
+        string? kept;
+        try
+        {
+            if (!folders.Linked(r.Folder)) return;
+            tabs.Close(Label(r));
+            var files = folders.Release(r.Folder);
+            kept = files.Count == 0 ? null : "it holds files not committed: " + string.Join(", ", files);
+        }
+        catch (InvalidOperationException e) { kept = ChatWindow.Line(e.Message); }
+        Show(kept is null
+            ? $"order [{r.Id}]: its folder {r.Folder} was removed; its branch stays\n"
+            : $"nst: order {r.Id}: done, but its folder {r.Folder} stays: {kept}\n");
     }
 
     /// <summary>Prints r's handed line once its task reached a consumer, unless it was printed.</summary>
@@ -541,6 +563,48 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     {
         try { pane.Write(text); }
         catch (IOException e) { throw new PaneClosed(e); }
+    }
+}
+
+/// <summary>The folders orders work in, as far as the handoff removes them once their work ends.</summary>
+public interface IWorkFolders
+{
+    /// <summary>Whether folder is a linked worktree of a repository, the kind made for an order.</summary>
+    bool Linked(string folder);
+
+    /// <summary>Removes the worktree folder and keeps its branch, and returns no files; when it holds files not committed, keeps it and returns them.</summary>
+    /// <remarks>An InvalidOperationException says why it could not be removed.</remarks>
+    IReadOnlyList<string> Release(string folder);
+}
+
+/// <summary>The work folders as git sees them.</summary>
+public sealed class GitWorkFolders : IWorkFolders
+{
+    public bool Linked(string folder)
+    {
+        var (code, said, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], folder, 30000);
+        var dirs = said.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return code == 0 && dirs.Length == 2 && !string.Equals(Path.GetFullPath(dirs[0]), Path.GetFullPath(dirs[1]), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public IReadOnlyList<string> Release(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
+        if (code != 0) throw new InvalidOperationException($"git status failed: {(said + error).Trim()}");
+        var files = said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(l => l.Length > 3).Select(l => l[3..]).ToList();
+        if (files.Count > 0) return files;
+        // git removes a worktree from the repository's own checkout, beside the common git folder, and leaves its branch.
+        var (_, common, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], folder, 30000);
+        var main = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(common.Trim())))!;
+        // The closed tab's processes may still hold the folder a moment, so the removal is tried a few times.
+        for (var tries = 0; tries < 5; tries++)
+        {
+            (code, said, error) = Proc.Run("git", ["-C", main, "worktree", "remove", folder], main, 60000);
+            if (code == 0) break;
+            Thread.Sleep(1000);
+        }
+        if (code != 0) throw new InvalidOperationException($"git worktree remove failed: {(said + error).Trim()}");
+        return [];
     }
 }
 
@@ -635,7 +699,7 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     {
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
         var startMs = Settings.Positive("HerdrTimeoutMs");
-        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), files, startMs), orders, limits, TimeProvider.System, new GitWorkFolders()), pane, StepMs);
     }
 
     public void Start()
