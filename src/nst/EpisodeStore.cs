@@ -42,6 +42,8 @@ public sealed partial class EpisodeStore(string dir)
         { Related: null } => $"episode {episode.Id} needs its related ids, even none",
         _ when episode.Related.Any(string.IsNullOrWhiteSpace) => $"episode {episode.Id} has an empty related id",
         { Broke: { } broke } when string.IsNullOrWhiteSpace(broke) => $"episode {episode.Id} names an empty principle line it broke; leave broke out when it broke none",
+        { Corrects: { } corrects } when corrects.Any(string.IsNullOrWhiteSpace) => $"episode {episode.Id} has an empty id among those it corrects",
+        { Corrects: { } corrects } when corrects.Contains(episode.Id) => $"episode {episode.Id} names itself among those it corrects; keeping it under its id already replaces it",
         _ => null,
     };
 
@@ -77,8 +79,18 @@ public sealed partial class EpisodeStore(string dir)
         return episode;
     }
 
-    [NstAction("remember", "keep the episode in the JSON file in the hippocampus, replacing one with its id", 4)]
+    [NstAction("remember", "keep the episode in the JSON file in the hippocampus, replacing one with its id; when it corrects earlier kept episodes, list their ids in its corrects, and recall then brings back only it", 4)]
     public static int Remember(TextWriter output, string file) => RememberIn(output, file, new EpisodeStore());
+
+    /// <summary>Why episode cannot correct what it names among kept, or null when it can: each id it corrects must be an episode
+    /// kept before it, so a mistyped id does not leave the stale episode recalled.</summary>
+    static string? Uncorrectable(Episode episode, IReadOnlyList<Episode> kept) =>
+        (episode.Corrects ?? []).Select(id => kept.FirstOrDefault(e => e.Id == id) switch
+        {
+            null => $"episode {episode.Id} corrects {id}, which the hippocampus does not keep",
+            { } old when old.At >= episode.At => $"episode {episode.Id} corrects {id}, which was kept at {old.At:O}, not before it at {episode.At:O}",
+            _ => null,
+        }).FirstOrDefault(why => why is not null);
 
     /// <summary>Keeps the episode file holds in store and prints its id, or prints why it cannot be kept.</summary>
     public static int RememberIn(TextWriter output, string file, EpisodeStore store)
@@ -87,6 +99,7 @@ public sealed partial class EpisodeStore(string dir)
         try { episode = Settings.Json(File.ReadAllText(file)).Deserialize<Episode>(Options); }
         catch (Exception e) when (e is JsonException or IOException) { output.WriteLine($"{file} is not an episode: {e.Message}"); return 1; }
         if (Refusal(episode) is { } why) { output.WriteLine(why); return 1; }
+        if (Uncorrectable(episode!, store.All()) is { } wrong) { output.WriteLine(wrong); return 1; }
         store.Add(episode!);
         output.WriteLine($"{episode!.Id}: {store.Dir}");
         return 0;

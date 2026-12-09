@@ -40,10 +40,23 @@ public sealed class FeelingConverter : JsonConverter<Feeling>
 public sealed record Situation(string[] Form, string Words);
 
 /// <summary>An explanation remembered beside the knowledge: his line, my act (what I wrote) and feeling, the cause in one sentence,
-/// what I should have done, the related episode ids, and, for a slip he pointed out, the principle line it broke, word for word.
-/// Episodes with the same cause are linked, so recalling one brings the other.</summary>
-public sealed record Episode(string Id, DateTimeOffset At, Situation Situation, string Act, Feeling Feeling, string Cause, string ShouldHaveDone, string[] Related, string? Broke = null)
+/// what I should have done, the related episode ids, for a slip he pointed out the principle line it broke, word for word, and
+/// the ids of the earlier episodes it corrects, which then no longer stand. Episodes with the same cause are linked, so recalling
+/// one brings the other.</summary>
+public sealed record Episode(string Id, DateTimeOffset At, Situation Situation, string Act, Feeling Feeling, string Cause, string ShouldHaveDone, string[] Related, string? Broke = null, string[]? Corrects = null)
 {
+    /// <summary>The episodes still in force, in the order given (oldest first): each one no later episode corrects.</summary>
+    /// <remarks>Only a later episode replaces one, so two that name each other leave the later standing; an episode corrected
+    /// stays out even when the one that corrected it is corrected in turn, since that one was replaced, not withdrawn.</remarks>
+    public static IReadOnlyList<Episode> InForce(IReadOnlyList<Episode> oldestFirst)
+    {
+        var corrected = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = oldestFirst.Count - 1; i >= 0; i--)
+            foreach (var id in oldestFirst[i].Corrects ?? [])
+                if (oldestFirst.Take(i).Any(e => e.Id == id)) corrected.Add(id);
+        return [.. oldestFirst.Where(e => !corrected.Contains(e.Id))];
+    }
+
     /// <summary>The cause as a key: case, spacing and a closing period do not make two causes differ.</summary>
     public string CauseKey => string.Join(' ', Cause.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.');
 
