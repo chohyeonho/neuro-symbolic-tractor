@@ -1,0 +1,242 @@
+using System.Globalization;
+using System.Text;
+
+namespace Nst;
+
+/// <summary>Reading and changing text files: what a session riding only nst needs once search has found the place.</summary>
+/// <remarks>Each action reaches only files under the work roots and the current folder, reads and writes text only, keeps a
+/// file's encoding and line ends, and prints under the trusted output caps; a change prints the file and its changed lines.</remarks>
+public static class FileActions
+{
+    /// <summary>Lines a read may print, the line cap less the line kept for a failure's reason.</summary>
+    public static readonly int MaxLines = Actions.MaxOutputLines - Actions.ReasonLines;
+
+    /// <summary>Characters a read may print, the character cap less those kept for a failure's reason.</summary>
+    public static readonly int MaxChars = Actions.MaxOutputChars - Actions.ReasonChars;
+
+    /// <summary>Lines printed on each side of a single line asked for, as a search hit.</summary>
+    public const int Around = 10;
+
+    /// <summary>The places the actions may touch: the work roots and the current folder.</summary>
+    static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
+
+    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; the whole file when left out")]
+    public static int Read(TextWriter output, string file, string lines = "") => ReadIn(output, Places(), file, lines, MaxLines, MaxChars);
+
+    [NstAction("edit", "replace the one place old text is in a text file with new text; refused when it is missing or there more than once, unless all is --all, which replaces every one")]
+    public static int Edit(TextWriter output, string file, string old, string @new, string all = "") => EditIn(output, Places(), file, old, @new, all);
+
+    [NstAction("write", "write a text file whole from standard input, making its folders; a file that exists keeps its encoding and line ends")]
+    public static int Write(TextWriter output, string file) => WriteIn(output, Places(), file, StandardInput());
+
+    [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite")]
+    public static int Move(TextWriter output, string from, string to, string overwrite = "") => MoveIn(output, Places(), from, to, overwrite);
+
+    /// <summary>Standard input as bytes, never decoded by the console's code page; refused when nothing is piped in, so nst never waits on a keyboard.</summary>
+    static Stream StandardInput() => Console.IsInputRedirected
+        ? Console.OpenStandardInput()
+        : throw new InvalidOperationException("nst write takes the file's text on standard input; pipe it in");
+
+    /// <summary>Prints lines of file, numbered, within maxLines lines and maxChars characters, saying how many lines the caps left out.</summary>
+    public static int ReadIn(TextWriter output, IReadOnlyList<string> places, string file, string lines, int maxLines, int maxChars)
+    {
+        var text = TextFile.Load(Place(places, file)).Text;
+        var all = TextFile.Lines(text);
+        var (from, to) = Range(lines, all.Count);
+        if (all.Count == 0) { output.WriteLine($"{Shown(file)}: the file is empty"); return 0; }
+        if (from > all.Count) throw new InvalidOperationException($"{Shown(file)} has {all.Count} lines; line {from} is past its end");
+        var asked = to;
+        to = Math.Min(to, all.Count);
+        var header = $"{Shown(file)}: lines {from}-{to} of {all.Count}" + (asked > all.Count && lines.Trim() is var spec && spec.Contains('-') && !spec.EndsWith('-') ? $"; the file ends before line {asked}" : "");
+        var newline = output.NewLine.Length;
+        // The header and the note on what was left out each take a line; the note's characters are kept back as well.
+        const int NoteRoom = 200;
+        var (linesLeft, charsLeft) = (maxLines - 2, maxChars - header.Length - newline - NoteRoom);
+        output.WriteLine(header);
+        var width = to.ToString(CultureInfo.InvariantCulture).Length;
+        for (var n = from; n <= to; n++)
+        {
+            var (start, length) = all[n - 1];
+            var line = $"{n.ToString(CultureInfo.InvariantCulture).PadLeft(width)}: {text.AsSpan(start, length)}";
+            if (linesLeft > 0 && line.Length + newline <= charsLeft)
+            {
+                output.WriteLine(line);
+                (linesLeft, charsLeft) = (linesLeft - 1, charsLeft - line.Length - newline);
+                continue;
+            }
+            if (n == from && linesLeft > 0)
+            {
+                // A line longer than the caps would leave nothing printed at all, so its start is printed, cut.
+                var cut = Math.Max(0, charsLeft - newline - 60);
+                if (cut > 0 && char.IsHighSurrogate(line[cut - 1])) cut--;
+                output.WriteLine($"{line[..cut]} [cut: {line.Length - cut} characters of line {n} left out]");
+                n++;
+            }
+            if (n <= to) output.WriteLine($"[{to - n + 1} lines left out by the output cap: {n}-{to}; nst read {Quoted(Shown(file))} {n}-{to} prints them]");
+            break;
+        }
+        return 0;
+    }
+
+    /// <summary>The first and last line lines asks for, in a file of count lines: N-M, N-, N with lines around it, or all.</summary>
+    static (int From, int To) Range(string lines, int count)
+    {
+        static int? Number(string s) => int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : null;
+        var spec = lines.Trim();
+        if (spec.Length == 0) return (1, Math.Max(count, 1));
+        var dash = spec.IndexOf('-');
+        if (dash < 0 && Number(spec) is { } hit) return (Math.Max(1, hit - Around), hit + Around);
+        if (dash > 0 && Number(spec[..dash]) is { } from)
+        {
+            if (dash == spec.Length - 1) return (from, Math.Max(count, from));
+            if (Number(spec[(dash + 1)..]) is { } to && to >= from) return (from, to);
+        }
+        throw new InvalidOperationException($"lines '{lines}' is not N-M with N at most M, N- or N, counting lines from 1");
+    }
+
+    /// <summary>Replaces old with new in file: the one place it is, or every place when all is --all; prints the file and the lines the new text is on.</summary>
+    public static int EditIn(TextWriter output, IReadOnlyList<string> places, string file, string old, string @new, string all = "")
+    {
+        if (all is not ("" or "--all")) throw new InvalidOperationException($"all is --all or left out, not '{all}'");
+        if (old.Length == 0) throw new InvalidOperationException("the old text is empty; give the text to replace");
+        var target = TextFile.Load(Place(places, file));
+        var text = target.Text;
+        // Text typed on a command line ends its lines with LF, so it is first matched with the file's own line end.
+        var (from, to) = (old, @new);
+        if (target.Ending is { } ending && Count(text, TextFile.WithEnding(old, ending)) > 0)
+            (from, to) = (TextFile.WithEnding(old, ending), TextFile.WithEnding(@new, ending));
+        var found = Count(text, from);
+        if (found == 0) throw new InvalidOperationException($"{target.Path}: the old text is not in the file; nothing was changed");
+        if (found > 1 && all.Length == 0)
+            throw new InvalidOperationException($"{target.Path}: the old text is in the file {found} times; give more of it to pick one place, or --all to replace every one; nothing was changed");
+        var changed = new StringBuilder();
+        var starts = new List<int>();
+        var at = 0;
+        for (var i = text.IndexOf(from, StringComparison.Ordinal); i >= 0; i = text.IndexOf(from, at, StringComparison.Ordinal))
+        {
+            changed.Append(text, at, i - at);
+            starts.Add(changed.Length);
+            changed.Append(to);
+            at = i + from.Length;
+        }
+        changed.Append(text, at, text.Length - at);
+        var result = changed.ToString();
+        target.Save(result);
+        var spans = starts.Select(s => (TextFile.LineAt(result, s), TextFile.LineAt(result, s + Math.Max(0, to.Length - 1)))).ToList();
+        output.WriteLine(Fit($"edited {target.Path}: {starts.Count} replacement{(starts.Count == 1 ? "" : "s")}, ", spans));
+        return 0;
+    }
+
+    /// <summary>Writes the UTF-8 text input holds over file, or as a new file with its folders; prints the file and the lines that changed.</summary>
+    public static int WriteIn(TextWriter output, IReadOnlyList<string> places, string file, Stream input)
+    {
+        using var buffer = new MemoryStream();
+        input.CopyTo(buffer);
+        var bytes = buffer.ToArray().AsSpan();
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) bytes = bytes[3..];
+        if (bytes.Contains((byte)0)) throw new InvalidOperationException("standard input holds a NUL byte; nst writes text files only");
+        string text;
+        try { text = TextFile.Utf8.GetString(bytes); }
+        catch (DecoderFallbackException) { throw new InvalidOperationException("standard input is not UTF-8 text; nothing was written"); }
+        var path = Place(places, file);
+        if (File.Exists(path) || Directory.Exists(path))
+        {
+            var target = TextFile.Load(path);
+            if (target.Ending is { } ending) text = TextFile.WithEnding(text, ending);
+            target.Save(text);
+            output.WriteLine($"wrote {path}: {Difference(target.Text, text)}");
+            return 0;
+        }
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, TextFile.Utf8.GetBytes(text));
+        var count = TextFile.Lines(text).Count;
+        output.WriteLine($"wrote {path}: a new file, {(count == 0 ? "empty" : count == 1 ? "line 1" : $"lines 1-{count}")}");
+        return 0;
+    }
+
+    /// <summary>Moves the text file from to to, or into to when it is a folder, making its folders; refused onto a file unless overwrite is --overwrite.</summary>
+    public static int MoveIn(TextWriter output, IReadOnlyList<string> places, string from, string to, string overwrite = "")
+    {
+        if (overwrite is not ("" or "--overwrite")) throw new InvalidOperationException($"overwrite is --overwrite or left out, not '{overwrite}'");
+        var source = TextFile.Load(Place(places, from));
+        var target = Place(places, to);
+        if (Directory.Exists(target)) target = Place(places, System.IO.Path.Combine(target, System.IO.Path.GetFileName(source.Path)));
+        if (string.Equals(source.Path, target, Comparison)) throw new InvalidOperationException($"{source.Path} is already there; nothing was moved");
+        if (File.Exists(target) && overwrite.Length == 0)
+            throw new InvalidOperationException($"{target} already exists; nothing was moved; --overwrite replaces it");
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+        File.Move(source.Path, target, overwrite.Length > 0);
+        var count = TextFile.Lines(source.Text).Count;
+        output.WriteLine($"moved {source.Path} to {target}: {(count == 0 ? "an empty file" : count == 1 ? "line 1" : $"lines 1-{count}")}");
+        return 0;
+    }
+
+    /// <summary>Which lines of after differ from before: after's lines between the lines both begin and end with.</summary>
+    static string Difference(string before, string after)
+    {
+        var (a, b) = (Texts(before), Texts(after));
+        var head = 0;
+        while (head < a.Count && head < b.Count && a[head] == b[head]) head++;
+        var tail = 0;
+        while (tail < a.Count - head && tail < b.Count - head && a[^(tail + 1)] == b[^(tail + 1)]) tail++;
+        var (first, last) = (head + 1, b.Count - tail);
+        if (a.Count == b.Count && head == a.Count) return "no line changed";
+        if (first > last) return $"{a.Count - head - tail} lines removed after line {head}";
+        return first == last ? $"line {first} changed" : $"lines {first}-{last} changed";
+
+        // Each line with its end, so a line end that changes counts as a change.
+        static List<string> Texts(string text)
+        {
+            var lines = TextFile.Lines(text);
+            return [.. lines.Select((l, i) => text[l.Start..(i + 1 < lines.Count ? lines[i + 1].Start : text.Length)])];
+        }
+    }
+
+    /// <summary>head then the line spans, as "line 5" or "lines 5-7, 9", ending with how many were left out if the output cap cannot hold them all.</summary>
+    static string Fit(string head, IReadOnlyList<(int First, int Last)> spans)
+    {
+        var room = MaxChars - 200;
+        var line = new StringBuilder(head).Append(spans.Count == 1 && spans[0].First == spans[0].Last ? "line " : "lines ");
+        for (var i = 0; i < spans.Count; i++)
+        {
+            var (first, last) = spans[i];
+            var span = (i > 0 ? ", " : "") + (first == last ? $"{first}" : $"{first}-{last}");
+            if (line.Length + span.Length > room) return line.Append($" and {spans.Count - i} more places, left out by the output cap").ToString();
+            line.Append(span);
+        }
+        return line.ToString();
+    }
+
+    static int Count(string text, string part)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal)) count++;
+        return count;
+    }
+
+    static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>file as a full path, refused when it is not under one of places, or is a link that leads out of them.</summary>
+    public static string Place(IReadOnlyList<string> places, string file)
+    {
+        if (file.Trim().Length == 0) throw new InvalidOperationException("the file is empty; give a path");
+        var full = System.IO.Path.GetFullPath(file);
+        if (!Within(places, full))
+            throw new InvalidOperationException($"{full} is outside the places nst may touch: {string.Join(", ", places)}");
+        if (new FileInfo(full) is { Exists: true, LinkTarget: not null } info && info.ResolveLinkTarget(returnFinalTarget: true) is { } link && !Within(places, link.FullName))
+            throw new InvalidOperationException($"{full} is a link to {link.FullName}, outside the places nst may touch: {string.Join(", ", places)}");
+        return full;
+    }
+
+    static bool Within(IReadOnlyList<string> places, string full) => places.Any(place =>
+    {
+        var root = System.IO.Path.GetFullPath(place);
+        var trimmed = System.IO.Path.TrimEndingDirectorySeparator(root);
+        return string.Equals(full, trimmed, Comparison)
+            || full.StartsWith(trimmed.EndsWith(System.IO.Path.DirectorySeparatorChar) ? trimmed : trimmed + System.IO.Path.DirectorySeparatorChar, Comparison);
+    });
+
+    static string Shown(string file) => System.IO.Path.GetFullPath(file);
+
+    static string Quoted(string file) => file.Contains(' ') ? $"\"{file}\"" : file;
+}
