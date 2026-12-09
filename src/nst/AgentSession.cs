@@ -121,7 +121,7 @@ public static partial class AgentSession
         var files = AgentFiles.Of(machine);
         // The producer is chat's main: each nst up brings back the same one, recorded beside the machine file.
         var main = role == AgentPanes.ProducerTab
-            ? Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, AgentPanes.SessionName(AgentPanes.WorkFolder(machine, folder)) + ".main.json")
+            ? Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, AgentPanes.SessionName(AgentPanes.Home(machine, folder)) + ".main.json")
             : null;
         var record = main is null ? new SessionRecord(files, Environment.ProcessId) : Main(main, files, Environment.ProcessId);
         return Converse(agent, folder, record, role);
@@ -244,7 +244,7 @@ public static partial class AgentSession
     /// <summary>The chat window of the agents' session folder belongs to, or null when it has none.</summary>
     static WindowLedger? Chat(string folder)
     {
-        var window = WindowLedger.Folder(AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), folder)));
+        var window = WindowLedger.Folder(AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), folder)));
         return Directory.Exists(window) ? new WindowLedger(window) : null;
     }
 

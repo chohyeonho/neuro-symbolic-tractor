@@ -50,6 +50,8 @@
     <NstSetting Include="TabNoteMax" Value="4;280" />
     <!-- consumer-tab shows the producer at most TabReadLines of a consumer tab's last lines, within the output caps. -->
     <NstSetting Include="TabReadLines" Value="40" />
+    <!-- The look tool hands the model a picture of at most PictureMaxBytes, the most one image may be. -->
+    <NstSetting Include="PictureMaxBytes" Value="5000000" />
     <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
     <NstSetting Include="NstProject" Value="$(MSBuildThisFileDirectory)src/nst/nst.csproj" />
     <NstSetting Include="NstBin" Value="~/.nst/bin" />

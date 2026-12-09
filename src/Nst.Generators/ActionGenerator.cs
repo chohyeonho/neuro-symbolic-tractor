@@ -369,7 +369,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             if (args.Length == 0 && Principles.Length > 0)
                             {
                                 foreach (var line in About) output.WriteLine(line);
-                                foreach (var line in Principles) output.WriteLine(line);
+                                foreach (var line in global::Nst.PrincipleLines.Shown(Principles)) output.WriteLine(line);
                                 output.WriteLine(PointerLine);
                                 return 0;
                             }

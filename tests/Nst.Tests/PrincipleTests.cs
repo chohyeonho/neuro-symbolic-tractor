@@ -29,7 +29,8 @@ public sealed class PrincipleTests
     {
         var (code, output) = Nst();
         Assert.Equal(0, code);
-        Assert.Equal([.. ActionTests.About, .. PrincipleLines(), "nst help lists the commands."], output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        // The machine file's own principle lines, when it holds them, stand in place of the English ones.
+        Assert.Equal([.. ActionTests.About, .. global::Nst.PrincipleLines.Shown([.. PrincipleLines()]), "nst help lists the commands."], output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal(8, PrincipleLines().Count());
         Assert.Equal("Choose by thesis, antithesis and synthesis.", PrincipleLines().First());
         Assert.Equal("Put out a first draft and do the rest in parallel; wait only for review of hard-to-undo steps.", PrincipleLines().ElementAt(2));

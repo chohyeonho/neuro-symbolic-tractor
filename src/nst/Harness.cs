@@ -63,7 +63,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             text.AppendLine("You start holding only this prompt; when the owner names a word, a project or a fact, look it up then yourself, with search and read in the work roots, in their word dictionary first, reading only the lines you need; never ask him for a path or a fact you can find. In Korean call a consumer \"\uC18C\uBE44\", and write plain text with no markdown marks such as **.");
             foreach (var line in Actions.About) text.AppendLine(line);
             text.AppendLine("The principles you work by:");
-            foreach (var line in Actions.Principles) text.AppendLine(line);
+            foreach (var line in PrincipleLines.Shown(Actions.Principles)) text.AppendLine(line);
             text.AppendLine();
         }
         else if (role == AgentPanes.ConsumerTab)
@@ -83,6 +83,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
         text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session runs it first");
         text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows; no shell, no other program");
+        text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
         text.AppendLine("- worker <folder> <task>  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel.");
         text.AppendLine();
         text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
@@ -101,6 +102,49 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
 
     /// <summary>The message nst opens a new session with, so the engine's first act is to run nst with no arguments.</summary>
     public const string FirstAct = "nst opened this session. Your first act is to run nst with no arguments: reply with exactly this one line and nothing else\n" + BareCall + "\nthen, after its RESULT, answer in one short line that you are ready.";
+
+    /// <summary>The tool that hands the model a picture to see.</summary>
+    public const string Look = "look";
+
+    /// <summary>The places a picture may be looked at in: the work roots and the current folder, as for read.</summary>
+    public Func<IReadOnlyList<string>> PicturePlaces { get; init; } = FileActions.Places;
+
+    /// <summary>The pictures looked at in this round, which go to the engine with the round's results.</summary>
+    readonly List<Picture> looked = [];
+
+    IReadOnlyList<Picture> Seen()
+    {
+        lock (looked)
+        {
+            var seen = looked.ToList();
+            looked.Clear();
+            return seen;
+        }
+    }
+
+    (int Code, string Text) Looked(ToolCall call)
+    {
+        if (call.Args.Count != 1) return (1, $"{Look} takes one arg: the picture file's full path");
+        var (code, text, picture) = Picture(call.Args[0], PicturePlaces(), Settings.Positive("PictureMaxBytes"));
+        if (picture is not null) lock (looked) looked.Add(picture);
+        return (code, text);
+    }
+
+    /// <summary>The picture in file, a PNG, JPEG, GIF or WebP of at most max bytes in one of places, with the line its RESULT says;
+    /// any other file is refused, naming why, with no picture.</summary>
+    public static (int Code, string Text, Picture? Picture) Picture(string file, IReadOnlyList<string> places, int max)
+    {
+        string full;
+        try { full = FileActions.Place(places, file); }
+        catch (InvalidOperationException e) { return (1, e.Message, null); }
+        if (!File.Exists(full)) return (1, $"{full} is no file", null);
+        var length = new FileInfo(full).Length;
+        if (length > max) return (1, $"{full} is {length} bytes, more than the {max} a picture may be", null);
+        var bytes = File.ReadAllBytes(full);
+        return Image.MediaType(bytes) is { } type
+            ? (0, $"{full}: {type}, {bytes.Length} bytes; the picture comes with this message", new Picture(type, bytes))
+            : (1, $"{full} is no PNG, JPEG, GIF or WebP picture", null);
+    }
 
     /// <summary>The tool line that runs nst with no arguments.</summary>
     public const string BareCall = "TOOL {\"action\":\"" + Bare + "\",\"args\":[]}";
@@ -182,7 +226,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             for (var i = 0; i < calls.Count; i++) if (calls[i].Action != "worker") results[i] = Result(calls[i], folder, show);
             for (var i = 0; i < calls.Count; i++) if (results[i].StartsWith($"RESULT {calls[i].Action} exit 0", StringComparison.Ordinal)) passed.Add(calls[i]);
             var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
-            reply = engine.Turn(back);
+            reply = engine.Turn(back, Seen());
         }
         var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";
         show?.Invoke(new(null, stopped));
@@ -236,6 +280,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
         }
         if (call.Action == "run") return RunProgram(call.Args, folder);
+        if (call.Action == Look) return Looked(call);
         if (call.Action == Bare) return call.Args.Count == 0 ? runAction(call, folder) : (1, $"{Bare} as a tool takes no args: it is nst with no arguments; for an action call it by its name");
         if (ActionNames().Contains(call.Action)) return runAction(call, folder);
         return (1, Instead.TryGetValue(call.Action, out var use)

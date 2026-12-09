@@ -239,13 +239,21 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
     /// <summary>A file as the index keeps it: its stamp, whether it is text, and its words as sorted ids into the dictionary.</summary>
     public sealed record Entry(string Path, long Length, long Ticks, bool Text, int[] Words);
 
+    /// <summary>The file naming the roots the index was last baked over, one a line.</summary>
+    string RootsFile => Path.Combine(dir, "roots.txt");
+
+    string RootsText => string.Concat(roots.Select(r => Path.GetFullPath(r) + "\n"));
+
+    bool SameRoots() => File.Exists(RootsFile) && string.Equals(File.ReadAllText(RootsFile), RootsText, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>When the index was last baked, or null when it never was.</summary>
     public DateTime? Baked => File.Exists(Stamps) ? File.GetLastWriteTimeUtc(Stamps) : null;
 
-    /// <summary>Bakes the index when it is missing or older than fresh, printing to progress how the bake goes.</summary>
+    /// <summary>Bakes the index when it is missing, older than fresh, or baked over other roots than these, printing to progress how the bake goes.</summary>
+    /// <remarks>A bake walks only these roots, so it drops every entry outside them.</remarks>
     public void Refresh(TimeSpan fresh, TextWriter progress)
     {
-        if (Baked is { } at && DateTime.UtcNow - at < fresh) return;
+        if (Baked is { } at && DateTime.UtcNow - at < fresh && SameRoots()) return;
         Bake(progress);
     }
 
@@ -289,6 +297,7 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
         foreach (var (word, id) in ids) words[id] = word;
         var sorted = entries.OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToList();
         Write(words, sorted);
+        File.WriteAllText(RootsFile, RootsText);
         return (sorted.Count, sorted.Count(e => e.Text), read);
     }
 

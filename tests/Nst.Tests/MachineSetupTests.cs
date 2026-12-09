@@ -15,7 +15,6 @@ public sealed class MachineSetupTests : IDisposable
     const string AgentProgramLine = "  \"AgentProgram\": [\"<the engine program nst agent runs>\", \"<each of its arguments>\"]";
     const string ProtectedReposLine = "  \"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]";
     const string AiCreditLine = "  \"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]";
-    const string WorkRootsLine = "  \"WorkRoots\": [\"<folder>\", \"<another folder>\"]";
 
     static IReadOnlyList<string> Lines(string said) => said.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
 
@@ -27,22 +26,32 @@ public sealed class MachineSetupTests : IDisposable
     {
         var file = Path.Combine(root, "machine.json");
         if (text is not null) File.WriteAllText(file, text);
+        var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
+        var output = Path.Combine(home, "out");
         using var said = new StringWriter();
-        Assert.False(MachineSetup.Complete(file, said));
+        Assert.False(MachineSetup.Complete(file, said, home));
         var machine = Settings.Machine(file);
         Assert.Equal(["~/.nst/agents/sessions"], machine["AgentSessionFolder"]);
         Assert.Equal(["~/.nst/agents/transcripts"], machine["AgentTranscriptFolder"]);
-        Assert.Equal(2, machine.Count);
+        // Home is the folder nst ran in, Output a folder out under it that git ignores, and WorkRoots Home alone.
+        Assert.Equal([home], machine["Home"]);
+        Assert.Equal([output], machine["Output"]);
+        Assert.Equal([home], machine["WorkRoots"]);
+        Assert.Equal("*\n", File.ReadAllText(Path.Combine(output, ".gitignore")));
+        Assert.Equal(5, machine.Count);
         Assert.Equal(
             [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder into this machine's file ({file})",
+                $"nst: set Home to {home}, the folder nst ran in; to change it, edit \"Home\" in {file}",
+                $"nst: set Output to {output}, a folder out under Home that git ignores; to change it, edit \"Output\" in {file}",
+                $"nst: set WorkRoots to {home}, Home alone; to change it, edit \"WorkRoots\" in {file}",
                 $"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
-                AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine],
+                AgentProgramLine, ProtectedReposLine, AiCreditLine],
             Lines(said.ToString()));
         // Each line, added as it is given, makes the file whole.
-        var whole = File.ReadAllText(file).TrimEnd().TrimEnd('}').TrimEnd() + ",\n" + string.Join(",\n", [AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine]) + "\n}\n";
+        var whole = File.ReadAllText(file).TrimEnd().TrimEnd('}').TrimEnd() + ",\n" + string.Join(",\n", [AgentProgramLine, ProtectedReposLine, AiCreditLine]) + "\n}\n";
         File.WriteAllText(file, whole);
         using var again = new StringWriter();
-        Assert.True(MachineSetup.Complete(file, again));
+        Assert.True(MachineSetup.Complete(file, again, home));
         Assert.Equal("", again.ToString());
         Assert.Equal(whole, File.ReadAllText(file));
     }
@@ -53,14 +62,18 @@ public sealed class MachineSetupTests : IDisposable
         var file = Path.Combine(root, "machine.json");
         File.WriteAllText(file, """{ "AgentProgram": ["C:/tools/claude.exe", "--permission-mode", "bypassPermissions"], "AgentSessionFolder": ["D:/sessions"], "ProtectedRepos": ["~/work"], "AiCredit": ["x"], "WorkRoots": ["~/work"] }""");
         using var said = new StringWriter();
-        Assert.True(MachineSetup.Complete(file, said));
+        Assert.True(MachineSetup.Complete(file, said, root));
         var machine = Settings.Machine(file);
         Assert.Equal(["C:/tools/claude.exe", "--permission-mode", "bypassPermissions"], machine["AgentProgram"]);
         Assert.Equal(["D:/sessions"], machine["AgentSessionFolder"]);
         Assert.Equal(["~/.nst/agents/transcripts"], machine["AgentTranscriptFolder"]);
-        Assert.Equal(["AgentProgram", "AgentSessionFolder", "ProtectedRepos", "AiCredit", "WorkRoots", "AgentTranscriptFolder"],
+        Assert.Equal(["~/work"], machine["WorkRoots"]);
+        Assert.Equal(["AgentProgram", "AgentSessionFolder", "ProtectedRepos", "AiCredit", "WorkRoots", "AgentTranscriptFolder", "Home", "Output"],
             ((JsonObject)Settings.Json(File.ReadAllText(file))!).Select(k => k.Key));
-        Assert.Equal([$"nst: wrote AgentTranscriptFolder into this machine's file ({file})"], Lines(said.ToString()));
+        Assert.Equal([$"nst: wrote AgentTranscriptFolder into this machine's file ({file})",
+                $"nst: set Home to {root}, the folder nst ran in; to change it, edit \"Home\" in {file}",
+                $"nst: set Output to {Path.Combine(root, "out")}, a folder out under Home that git ignores; to change it, edit \"Output\" in {file}"],
+            Lines(said.ToString()));
     }
 
     [Fact]
@@ -96,12 +109,16 @@ public sealed class MachineSetupTests : IDisposable
         File.WriteAllText(file, "");
         var (code, said) = Run(root, action);
         Assert.Equal(1, code);
+        var home = Path.GetFullPath(root);
         Assert.Equal(
             [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder into this machine's file ({file})",
+                $"nst: set Home to {home}, the folder nst ran in; to change it, edit \"Home\" in {file}",
+                $"nst: set Output to {Path.Combine(home, "out")}, a folder out under Home that git ignores; to change it, edit \"Output\" in {file}",
+                $"nst: set WorkRoots to {home}, Home alone; to change it, edit \"WorkRoots\" in {file}",
                 $"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
-                AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine],
+                AgentProgramLine, ProtectedReposLine, AiCreditLine],
             Lines(said));
-        Assert.Equal(["AgentSessionFolder", "AgentTranscriptFolder"], Settings.Machine(file).Keys);
+        Assert.Equal(["AgentSessionFolder", "AgentTranscriptFolder", "Home", "Output", "WorkRoots"], Settings.Machine(file).Keys);
         // Nothing past the refusal ran: no nst was published, and no session was recorded.
         Assert.False(Directory.Exists(AgentPanesTests.InHome(root, "NstBin")));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(file)!, "*.machine.sha256"));

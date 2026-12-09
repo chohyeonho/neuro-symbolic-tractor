@@ -287,7 +287,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         try
         {
             var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax);
-            var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+            var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
             id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
@@ -298,14 +298,14 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     [NstAction("order-status", "print what the order journal holds for order id: its state, its consumer tab, and its result or why it failed; look an order up here yourself before you answer about it", 3)]
     public static int Status(TextWriter output, string id)
     {
-        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
         return Status(output, new OrderJournal(OrderJournal.Of(session)), id);
     }
 
     [NstAction("consumer-tab", "print the last lines order id's consumer tab shows, as Herdr reads them, so you see what its consumer did without asking the owner to look", 3)]
     public static int Tab(TextWriter output, string id)
     {
-        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
         var herdr = Herdr.Pinned();
         string? Read(string label) =>
             herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } tab && herdr.Agents(session).FirstOrDefault(a => a.Tab == tab).Pane is { Length: > 0 } pane
@@ -723,7 +723,7 @@ public static class Tell
     public static int Run(TextWriter output, string tab, string line)
     {
         var machine = Settings.Machine();
-        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
         return Send(output, tab, line, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
     }
 
