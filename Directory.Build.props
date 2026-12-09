@@ -41,6 +41,9 @@
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
     <!-- A consumer leaves in its own tab only a note for its own memory: TabNoteMax is its most lines, then its most characters. -->
     <NstSetting Include="TabNoteMax" Value="4;280" />
+    <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
+         a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
+    <NstSetting Include="EarlierChars" Value="120000" />
     <!-- consumer-tab shows the producer at most TabReadLines of a consumer tab's last lines, within the output caps. -->
     <NstSetting Include="TabReadLines" Value="40" />
     <!-- The look tool hands the model a picture of at most PictureMaxBytes, the most one image may be. -->

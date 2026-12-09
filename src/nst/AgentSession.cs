@@ -131,6 +131,26 @@ public static partial class AgentSession
     /// <summary>How many earlier lines a resumed session shows on its screen.</summary>
     const int EarlierMax = 40;
 
+    /// <summary>The session's earlier lines as the engine gets them when claude holds no session of its id: the newest lines whose
+    /// text fits in max characters, oldest first, under a line saying what they are; empty when there are none.</summary>
+    /// <remarks>nst keeps every session's transcript, so a session an earlier engine ran goes on holding its work, not blank.</remarks>
+    public static string Carried(IReadOnlyList<(string Who, string Text)> earlier, int max)
+    {
+        var kept = new List<string>();
+        var used = 0;
+        foreach (var (who, text) in earlier.Reverse())
+        {
+            var line = $"{(who == "owner" ? "message" : "your answer")}: {text}\n";
+            if (used + line.Length > max) break;
+            kept.Add(line);
+            used += line.Length;
+        }
+        if (kept.Count == 0) return "";
+        kept.Reverse();
+        var cut = kept.Count < earlier.Count ? $" (the newest {kept.Count} of {earlier.Count})" : "";
+        return $"nst opened this session again in a new engine. Its earlier lines{cut}, oldest first:\n{string.Concat(kept)}\nThe message now:\n";
+    }
+
     /// <summary>The main's session record: the session file main names, resumed with its earlier lines, or a new one that main then names.</summary>
     /// <remarks>The file changes only when the main is replaced, as when the transcript of the session it names is gone.</remarks>
     public static SessionRecord Main(string main, AgentFiles files, int pid)
@@ -152,11 +172,14 @@ public static partial class AgentSession
             using var screen = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             using var keys = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             screen.WriteLine($"nst agent in {folder}: session {record.Id}; type a message and press Enter.");
-            // A resumed session shows its earlier lines here; its engine goes on in the claude session of the same id, which holds them.
-            var earlier = record.Earlier().TakeLast(EarlierMax).ToList();
+            // A resumed session shows its earlier lines here; its engine goes on in the claude session of the same id, which holds them,
+            // or, when claude holds none, gets them from nst's transcript with its first message.
+            var all = record.Earlier();
+            var earlier = all.TakeLast(EarlierMax).ToList();
             foreach (var (who, said) in earlier) screen.WriteLine($"{who}: {said}");
             // The session's own engine learns its role; workers it starts get the plain prompt.
-            using var engine = new ClaudeEngine(agent, folder, Harness.SystemPrompt(role, Settings.Machine().TryGetValue("OwnerName", out var owner) && owner.Count == 1 ? owner[0] : null), record.Id);
+            using var engine = new ClaudeEngine(agent, folder, Harness.SystemPrompt(role, Settings.Machine().TryGetValue("OwnerName", out var owner) && owner.Count == 1 ? owner[0] : null), record.Id,
+                Carried(all, Settings.Positive("EarlierChars")));
             var lines = new BlockingCollection<string>();
             var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
             reader.Start();

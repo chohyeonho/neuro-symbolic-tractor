@@ -54,13 +54,20 @@ public sealed class ClaudeEngine : IEngine
 
     public bool Alive => !process.HasExited;
 
+    /// <summary>The earlier lines that go with the first message, for a session claude does not hold; null once sent or when none.</summary>
+    string? carried;
+
     /// <summary>Starts claude, as program names it, in folder with system as its system prompt, in the session given; a session claude
-    /// already holds goes on with its earlier lines, and any other id starts a new session under that id.</summary>
-    public ClaudeEngine(IReadOnlyList<string> program, string folder, string system, string? session = null)
+    /// already holds goes on with its earlier lines, and any other id starts a new session under that id, which gets earlier, the
+    /// session's lines as nst kept them, with its first message.</summary>
+    public ClaudeEngine(IReadOnlyList<string> program, string folder, string system, string? session = null, string? earlier = null)
     {
         if (program.Count == 0) throw new InvalidOperationException($"nst needs AgentProgram, claude and any model flags, in this machine's file ({Settings.Value("MachineFile")})");
         Session = session is not null && Guid.TryParse(session, out var id) ? id.ToString() : Guid.NewGuid().ToString();
-        var args = Command(program, system, Session, Holds(Session));
+        var holds = Holds(Session);
+        // A session claude does not hold, such as one an earlier engine ran, starts blank in claude, so nst's own lines of it go first.
+        carried = holds || string.IsNullOrWhiteSpace(earlier) ? null : earlier;
+        var args = Command(program, system, Session, holds);
         var start = new ProcessStartInfo(program[0], args)
         {
             WorkingDirectory = folder,
@@ -106,6 +113,7 @@ public sealed class ClaudeEngine : IEngine
     /// <remarks>claude names its tools in the init event it sends with the first turn; an init naming any stops the engine.</remarks>
     public string Turn(string text, IReadOnlyList<Picture> pictures)
     {
+        if (carried is not null) (text, carried) = (carried + text, null);
         JsonNode content = pictures.Count == 0 ? JsonValue.Create(text)
             : new JsonArray([new JsonObject { ["type"] = "text", ["text"] = text }, .. pictures.Select(p => (JsonNode)new JsonObject
             {
