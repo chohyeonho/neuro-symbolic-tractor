@@ -13,7 +13,7 @@ public sealed class HandoffLinkTests : IDisposable
     public void The_longest_task_fits_a_windows_command_line_even_with_every_character_quoted()
     {
         var limits = HandoffLimits.Configured();
-        Assert.True(limits.ConsumerMax > 0 && limits.HandTries > 0 && limits.ResultMs > 0);
+        Assert.True(limits.ConsumerMax > 0 && limits.HandTries > 0 && limits.ResultMs > 0 && limits.DeliveryMs > 0);
         // A task travels in a herdr call as a chat message does: the exe's path, the session and pane, and the text.
         Assert.True(2 * limits.TaskMax + 1000 < 32767);
     }
@@ -241,7 +241,7 @@ public sealed class HandoffLinkTests : IDisposable
         public void Close(string label) { }
     }
 
-    static readonly HandoffLimits Small = new(100, 1, 2, 60_000);
+    static readonly HandoffLimits Small = new(100, 1, 2, 60_000, 1_000);
 
     /// <summary>Replaces file whole, as the journal does, so the loop never reads it half written.</summary>
     static void Replace(string file, string text)

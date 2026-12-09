@@ -322,7 +322,7 @@ public sealed class ChatLinkTests : IDisposable
         new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
         Assert.Equal("producer [1]:\nworking on it\n\nfirst\nsecond done\n\nproducer [2]:\nworking on it\n\nagain done\n\n", pane.Shown.ToString());
         Assert.All(new ChatJournal(Path.Combine(root, "chat.json")).Records(), r => Assert.Equal(ChatState.Printed, r.State));
-        var handoff = new Handoff(pane, new FakeTabs(), orders, new(4000, 2, 1, 60_000), TimeProvider.System);
+        var handoff = new Handoff(pane, new FakeTabs(), orders, new(4000, 2, 1, 60_000, 200), TimeProvider.System);
         for (var i = 0; i < 50 && handoff.Step(); i++) { }
         Assert.Equal([(OrderState.Done, "done: act on: first second"), (OrderState.Done, "done: act on: again")], orders.Records().Select(r => (r.State, r.Result)));
     }

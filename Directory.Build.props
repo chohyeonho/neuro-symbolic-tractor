@@ -50,7 +50,8 @@
     <NstSetting Include="ChatSendTries" Value="5" />
     <!-- The handoff, which hands nst order's work orders to consumer tabs. A task travels in a herdr call as a chat message
          does, so OrderTaskMax keeps that call under a Windows command line for the same reason. At most ConsumerMax orders
-         are out with consumers at once; an order is tried OrderHandTries times, and its consumer has OrderResultMs to finish. -->
+         are out with consumers at once; an order is tried OrderHandTries times, and its consumer has OrderResultMs to finish.
+         A failed send of a task is looked for in the consumer's transcript for ChatDeliveryMs, as a chat message is. -->
     <NstSetting Include="OrderTaskMax" Value="14000" />
     <NstSetting Include="ConsumerMax" Value="4" />
     <NstSetting Include="OrderHandTries" Value="4" />

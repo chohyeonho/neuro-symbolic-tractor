@@ -6,12 +6,14 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>The handoff's limits: the longest task, the orders out with consumers at once, the tries to hand one order, and a consumer's time for its result.</summary>
-public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, int ResultMs)
+/// <summary>The handoff's limits: the longest task, the orders out with consumers at once, the tries to hand one order, a consumer's time for its result,
+/// and how long a failed send is looked for in the consumer's transcript.</summary>
+public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, int ResultMs, int DeliveryMs)
 {
-    /// <summary>The limits Directory.Build.props sets.</summary>
+    /// <summary>The limits Directory.Build.props sets; the delivery wait is the chat window's, for the same reason as its C11.</summary>
     public static HandoffLimits Configured() =>
-        new(Settings.Positive("OrderTaskMax"), Settings.Positive("ConsumerMax"), Settings.Positive("OrderHandTries"), Settings.Positive("OrderResultMs"));
+        new(Settings.Positive("OrderTaskMax"), Settings.Positive("ConsumerMax"), Settings.Positive("OrderHandTries"), Settings.Positive("OrderResultMs"),
+            Settings.Positive("ChatDeliveryMs"));
 }
 
 /// <summary>Where an order got to; Done and Failed end it.</summary>
@@ -28,6 +30,9 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>When the task reached the consumer; the result time runs from here.</summary>
     public DateTimeOffset? HandedAt { get; init; }
+
+    /// <summary>When this try's send failed; until the delivery wait from here is over, the transcript decides whether the consumer has the task.</summary>
+    public DateTimeOffset? SendFailedAt { get; init; }
 
     /// <summary>The result of a Done order.</summary>
     public string? Result { get; init; }
@@ -190,6 +195,7 @@ public sealed class OrderJournal
             ["waited"] = r.Waited, ["announced"] = r.Announced, ["reported"] = r.Reported,
         };
         if (r.HandedAt is { } at) node["handedAt"] = at.ToString("O", CultureInfo.InvariantCulture);
+        if (r.SendFailedAt is { } failed) node["sendFailedAt"] = failed.ToString("O", CultureInfo.InvariantCulture);
         if (r.Result is not null) node["result"] = r.Result;
         if (r.Reason is not null) node["reason"] = r.Reason;
         return node;
@@ -204,12 +210,14 @@ public sealed class OrderJournal
         var state = Field<string>("state");
         if (!Enum.TryParse<OrderState>(state, out var parsed) || !Enum.IsDefined(parsed) || parsed.ToString() != state)
             throw new InvalidOperationException($"an order has the unknown state {state}");
-        var at = Optional<string>("handedAt");
+        DateTimeOffset? Moment(string key) => Optional<string>(key) is { } at
+            ? DateTimeOffset.ParseExact(at, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null;
         return new(Field<long>("id"), Field<string>("folder"), Field<string>("task"), parsed)
         {
             Tries = Field<int>("tries"),
             Mark = Field<long>("mark"),
-            HandedAt = at is null ? null : DateTimeOffset.ParseExact(at, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            HandedAt = Moment("handedAt"),
+            SendFailedAt = Moment("sendFailedAt"),
             Result = Optional<string>("result"),
             Reason = Optional<string>("reason"),
             Waited = Field<bool>("waited"),
@@ -308,13 +316,18 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 break;
             case OrderState.Queued:
                 before = r;
-                Open(Put(r with { State = OrderState.Handing, Tries = r.Tries + 1, Mark = 0 }));
+                Open(Put(r with { State = OrderState.Handing, Tries = r.Tries + 1, Mark = 0, SendFailedAt = null }));
                 break;
             case OrderState.Handing:
                 before = r;
-                if (tabs.Find(Label(r)) is { } link) Send(r, link);
+                if (tabs.Find(Label(r)) is { } link)
+                {
+                    // While a failed send's delivery wait runs, the task is not sent again.
+                    if (r.SendFailedAt is { } failed) Deliver(r, link, failed);
+                    else Send(r, link);
+                }
                 else if (r.Tries >= limits.HandTries) Fail(r, Spent(r.Reason ?? "the handoff stopped during it"));
-                else Open(Put(r with { Tries = r.Tries + 1, Mark = 0 }));
+                else Open(Put(r with { Tries = r.Tries + 1, Mark = 0, SendFailedAt = null }));
                 break;
             case OrderState.Handed:
                 Watch(r, null);
@@ -349,7 +362,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         Send(r, link);
     }
 
-    /// <summary>Hands r's task to link unless its transcript holds it already; a send that did not arrive spends the try.</summary>
+    /// <summary>Hands r's task to link unless its transcript holds it already; a send that fails starts the delivery wait.</summary>
     void Send(OrderRecord r, IConsumerLink link)
     {
         if (Holds(r, link) is { } held) { Handed(r, link, held); return; }
@@ -358,13 +371,23 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         try { link.Send(r.Task); }
         catch (InvalidOperationException e) when (e is not SessionGone)
         {
-            // A failed send may still have been queued, so the transcript decides whether the consumer has the task.
-            if (Holds(r, link) is { } queued) { Handed(r, link, queued); return; }
-            tabs.Close(Label(r));
-            Spend(r, e.Message);
+            // A failed send may still have been queued, so the transcript decides whether the consumer has the task; the wait is
+            // journaled and read on in later steps, so it holds up no other order and survives a restart.
+            Put(r with { SendFailedAt = clock.GetUtcNow(), Reason = ChatWindow.Line(e.Message) });
+            before = null;
             return;
         }
         Handed(r, link, Holds(r, link));
+    }
+
+    /// <summary>Reads link's transcript for the task of r's send that failed at failed: Handed once it shows there, the tab closed and the try
+    /// spent once DeliveryMs has passed without it, and left as it is before that.</summary>
+    void Deliver(OrderRecord r, IConsumerLink link, DateTimeOffset failed)
+    {
+        if (Holds(r, link) is { } queued) { Handed(r, link, queued); return; }
+        if (clock.GetUtcNow() - failed < TimeSpan.FromMilliseconds(limits.DeliveryMs)) { before = null; return; }
+        tabs.Close(Label(r));
+        Spend(r, r.Reason ?? "the send failed");
     }
 
     /// <summary>Where r's task is in link's transcript after r's mark, or null when it is not there.</summary>
@@ -373,7 +396,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
 
     void Handed(OrderRecord r, IConsumerLink link, long? task)
     {
-        r = Put(r with { State = OrderState.Handed, HandedAt = clock.GetUtcNow(), Mark = task + 1 ?? r.Mark });
+        r = Put(r with { State = OrderState.Handed, HandedAt = clock.GetUtcNow(), Mark = task + 1 ?? r.Mark, SendFailedAt = null });
         before = null;
         Watch(r, link);
     }
@@ -381,6 +404,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     void Spend(OrderRecord r, string why)
     {
         before = null;
+        r = r with { SendFailedAt = null };
         if (r.Tries >= limits.HandTries) Fail(r, Spent(why));
         else Put(r with { State = OrderState.Queued, Reason = ChatWindow.Line(why) });
     }

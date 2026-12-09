@@ -20,7 +20,7 @@ public sealed class HandoffContractTests : IDisposable
     /// <summary>The folder orders name unless a test gives another.</summary>
     string Work => Path.Combine(root, "work");
 
-    static readonly HandoffLimits Limits = new(TaskMax: 4000, ConsumerMax: 2, HandTries: 3, ResultMs: 60_000);
+    static readonly HandoffLimits Limits = new(TaskMax: 4000, ConsumerMax: 2, HandTries: 3, ResultMs: 60_000, DeliveryMs: 5_000);
 
     /// <summary>Text from Unicode code points, since this repository holds no Hangul.</summary>
     static string Text(params int[] points) => string.Concat(points.Select(char.ConvertFromUtf32));
@@ -378,7 +378,15 @@ public sealed class HandoffContractTests : IDisposable
         var tabs = new FakeTabs { Make = _ => { var c = new FakeConsumer { FailSends = first ? 1 : 0 }; first = false; return c; } };
         var pane = new FakePane();
         Queue("fix");
-        Drain(Make(pane, tabs));
+        var handoff = Make(pane, tabs);
+        Assert.True(handoff.Step());
+        clock.Advance(Limits.DeliveryMs - 1);
+        Assert.True(handoff.Step());
+        Assert.Empty(tabs.Closes);
+        Assert.Single(tabs.Opens);
+        Assert.Equal(["fix"], tabs.Consumer("consumer-1").Sends);
+        clock.Advance(1);
+        Drain(handoff);
         Assert.Equal(2, tabs.Opens.Count);
         Assert.Contains("consumer-1", tabs.Closes);
         Assert.Equal(1, tabs.Delivered("fix"));
@@ -392,6 +400,21 @@ public sealed class HandoffContractTests : IDisposable
         var pane = new FakePane();
         Queue("fix");
         Drain(Make(pane, tabs));
+        Assert.Single(tabs.Opens);
+        Assert.Equal(["fix"], tabs.Consumer("consumer-1").Sends);
+        Assert.Equal(1, tabs.Delivered("fix"));
+        Assert.Equal(Handed(1, Work) + Result(1, "done: fix"), pane.Shown.ToString());
+    }
+
+    [Fact]
+    public void C12_a_failed_send_that_lands_a_moment_later_is_handed_and_not_sent_again()
+    {
+        var first = true;
+        var tabs = new FakeTabs { Make = _ => { var c = new FakeConsumer { FailSends = first ? 1 : 0, QueueFailed = true, QueueAfterReads = 2 }; first = false; return c; } };
+        var pane = new FakePane();
+        Queue("fix");
+        Drain(Make(pane, tabs));
+        Assert.DoesNotContain("consumer-1", tabs.Closes);
         Assert.Single(tabs.Opens);
         Assert.Equal(["fix"], tabs.Consumer("consumer-1").Sends);
         Assert.Equal(1, tabs.Delivered("fix"));
@@ -684,6 +707,8 @@ public sealed class HandoffContractTests : IDisposable
         Drain(Make(before, tabs));
         tabs.Gone = false;
         if (step == "timeout") clock.Advance(Limits.ResultMs + 1);
+        // The failed send's delivery wait runs on across the restart, and is over by now.
+        if (step == "send") clock.Advance(Limits.DeliveryMs);
         var after = new FakePane();
         Drain(Make(after, tabs));
         return (before.Shown.ToString() + after.Shown, Journal(), tabs);
@@ -798,6 +823,12 @@ sealed class FakeConsumer : IConsumerLink
     /// <summary>A failing send still reaches the transcript.</summary>
     public bool QueueFailed { get; set; }
 
+    /// <summary>A queued failing send reaches the transcript only at this many-th transcript read after it; 0 is at once.</summary>
+    public int QueueAfterReads { get; set; }
+
+    /// <summary>The text of a queued failing send not in the transcript yet, and the reads it still waits for.</summary>
+    (string Text, int Reads)? landing;
+
     /// <summary>The consumer takes the task, then exits before any result.</summary>
     public bool ExitOnSend { get; set; }
 
@@ -826,7 +857,8 @@ sealed class FakeConsumer : IConsumerLink
         if (FailSends > 0)
         {
             FailSends--;
-            if (QueueFailed) Record(text);
+            if (QueueFailed && QueueAfterReads > 0) landing = (text, QueueAfterReads);
+            else if (QueueFailed) Record(text);
             throw new InvalidOperationException("herdr agent prompt: exit 1 timeout");
         }
         Record(text);
@@ -856,6 +888,11 @@ sealed class FakeConsumer : IConsumerLink
     public IReadOnlyList<TranscriptEntry> After(long position)
     {
         Present();
+        if (landing is var (text, reads))
+        {
+            landing = reads > 1 ? (text, reads - 1) : null;
+            if (reads <= 1) Record(text);
+        }
         if (Busy) transcript.Add(new(transcript.Count, "assistant", "still working", false));
         return transcript.Skip((int)position).ToList();
     }

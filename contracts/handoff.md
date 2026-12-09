@@ -37,6 +37,7 @@ The clauses below describe the handoff through these parts:
 | `ConsumerMax` | how many orders may be out with consumers at once |
 | `OrderHandTries` | how many times the handoff tries to hand one order |
 | `OrderResultMs` | how long a consumer has, from the moment it was handed the task, to finish |
+| `ChatDeliveryMs` | how long a failed send is looked for in the consumer's transcript (C12); the chat window's setting |
 
 The consumer tab of order K is labeled `consumer-K`. Its agent runs behind the guard: `IConsumerTabs.Open` starts it as
 `nst consumer` does, with the guard's hooks file, and opens no tab without the guard.
@@ -68,8 +69,8 @@ An order's state in the journal is one of:
 | Failed | the order ended without a result; the reason is kept |
 
 Done and Failed end the order. Queued, Handing and Handed are open. Beside its state, a record keeps how many tries were
-made, the transcript position read so far, when the task was handed, and whether its handed line, its waits line and its
-end line were printed.
+made, the transcript position read so far, when the task was handed, when the try's send failed, and whether its handed
+line, its waits line and its end line were printed.
 
 ## Supported environment
 
@@ -121,8 +122,10 @@ end line were printed.
 - **C12** The consumer tab fails to open, or the task cannot be sent.
   - `IConsumerTabs.Open` refuses with an InvalidOperationException and leaves no tab open. The handoff closes the label
     once more, and the try is spent.
-  - A send that fails may still have been queued. The handoff reads the consumer's transcript: if the task is there, the
-    order is Handed and the task is not sent again. Otherwise the handoff closes the tab, and the try is spent.
+  - A send that fails may still have been queued. The handoff reads the consumer's transcript for up to `ChatDeliveryMs`,
+    as the chat window does (its C11): if the task shows, the order is Handed and the task is not sent again. Otherwise
+    the handoff closes the tab, and the try is spent. The moment the send failed is journaled, so the wait holds up no
+    other order and a restart gives it no more time; while it runs, the task is not sent again.
   - A spent try prints nothing. The next `Step` tries again, in a fresh tab of the same label.
   - After `OrderHandTries` spent tries, the order is Failed. One failure line names the tries and the last reason. No
     consumer tab of the order stays open, and no consumer ever got its task.
