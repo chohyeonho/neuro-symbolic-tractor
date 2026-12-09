@@ -32,11 +32,15 @@ public class SettingsTests
     [Fact]
     public void A_count_written_as_a_word_on_a_line_that_names_its_setting_is_a_second_copy()
     {
-        var source = XDocument.Load(Path.Combine(Repo.Root, Source));
-        // The word is built from the setting, so this file holds no copy of it.
-        var limit = int.Parse(source.Descendants("NstSetting").Single(s => (string?)s.Attribute("Include") == "RetrievalLimit").Attribute("Value")!.Value);
-        Assert.Contains(Twice(source, [("README.md", $"Retrieval keeps at most {Numbers[limit]} pieces.")]),
-            t => t.StartsWith("README.md restates RetrievalLimit", StringComparison.Ordinal));
+        // A setting of its own, not a live one: the test holds whatever value the live settings take, and its lines copy none
+        // of them, as the same lines would if they named a live setting at its live value.
+        var source = XDocument.Parse("""
+            <Project><ItemGroup>
+              <NstSetting Include="GammaLimit" Value="2" />
+            </ItemGroup></Project>
+            """);
+        Assert.Equal(["README.md restates GammaLimit: Gamma keeps at most two pieces."],
+            Twice(source, [("README.md", "Gamma keeps at most two pieces.")]));
     }
 
     [Fact]
