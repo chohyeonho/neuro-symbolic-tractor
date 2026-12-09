@@ -142,13 +142,21 @@ public sealed class ChatJournal(string file)
 
     static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
+    /// <summary>How many times Put tries to move the new file over the journal, and how long it waits between tries.</summary>
+    const int MoveTries = 20, MoveWaitMs = 10;
+
     /// <summary>Every message in the journal, in id order.</summary>
     public IReadOnlyList<ChatRecord> Records()
     {
         if (!File.Exists(file)) return [];
         try
         {
-            if ((Settings.Json(File.ReadAllText(file, Utf8)) as JsonObject)?["messages"] is not JsonArray messages)
+            // Shared for writing and delete, so a reader in another process (nst order) does not block Put's replace of the file.
+            string text;
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream, Utf8))
+                text = reader.ReadToEnd();
+            if ((Settings.Json(text) as JsonObject)?["messages"] is not JsonArray messages)
                 throw new InvalidOperationException("it holds no messages list");
             return messages.Select(Record).OrderBy(r => r.Id).ToList();
         }
@@ -173,7 +181,12 @@ public sealed class ChatJournal(string file)
                 stream.Write(Utf8.GetBytes(text));
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(next, file, overwrite: true);
+            // Another process (nst order) may be reading the journal for a moment; Windows refuses to replace an open file.
+            for (var tries = 1; ; tries++)
+            {
+                try { File.Move(next, file, overwrite: true); break; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < MoveTries) { Thread.Sleep(MoveWaitMs); }
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -430,6 +430,34 @@ public sealed class ChatLinkTests : IDisposable
     }
 
     [Fact]
+    public void A_journal_held_open_for_reading_for_a_moment_does_not_fail_the_next_put()
+    {
+        var file = Path.Combine(root, "chat.json");
+        var chat = new ChatJournal(file);
+        chat.Put(new ChatRecord(1, "a", ChatState.Typed, -1));
+        var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var release = new Timer(_ => held.Dispose(), null, 100, Timeout.Infinite);
+        try { chat.Put(new ChatRecord(2, "b", ChatState.Typed, -1)); }
+        finally { held.Dispose(); }
+        Assert.Equal([1L, 2L], chat.Records().Select(r => r.Id));
+    }
+
+    [Fact]
+    public void A_journal_another_process_reads_while_the_window_writes_it_takes_every_put()
+    {
+        var file = Path.Combine(root, "chat.json");
+        var chat = new ChatJournal(file);
+        chat.Put(new ChatRecord(1, "a", ChatState.Typed, -1));
+        using var stop = new CancellationTokenSource();
+        // nst order reads the journal through its own ChatJournal while the window replaces the file.
+        var reader = Task.Run(() => { var reads = 0; while (!stop.IsCancellationRequested) { new ChatJournal(file).Records(); reads++; } return reads; });
+        try { for (var id = 2; id <= 200; id++) chat.Put(new ChatRecord(id, "b", ChatState.Typed, -1)); }
+        finally { stop.Cancel(); }
+        Assert.True(reader.GetAwaiter().GetResult() > 0);
+        Assert.Equal(200, chat.Records().Count);
+    }
+
+    [Fact]
     public void The_longest_message_fits_a_windows_command_line_even_with_every_character_quoted()
     {
         var limits = ChatLimits.Configured();
