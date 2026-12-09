@@ -286,6 +286,45 @@ public sealed class HandoffLinkTests : IDisposable
         Assert.True(loop.Ended(0));
     }
 
+    /// <summary>What a consumer agent writes in its transcript for a task it finishes: the task, a step and its result, and its
+    /// finishing line, which ends its turn.</summary>
+    const string Finished = """
+        {"type":"user","message":{"role":"user","content":"the task"}}
+        {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Shell","input":{"command":"dotnet test"}}]}}
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"passed 12"}]}}
+        {"type":"assistant","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done: commit abc1234 pushed; the result file is C:/work/result.md"}]}}
+        {"type":"system","subtype":"stop_hook_summary"}
+
+        """;
+
+    [Fact]
+    public void The_chat_pane_shows_the_finishing_line_a_fake_consumer_writes_after_the_handoff_prompts_it()
+    {
+        var (dir, work) = (Fresh("herdr"), Fresh("work"));
+        var (machine, files, transcripts) = Agent();
+        var tabs = new HerdrConsumerTabs(Session(dir, work, ConsumerAgent), "s", machine, Path.Combine(root, "hooks.json"), files, 5000);
+        var journal = Path.Combine(Fresh("orders"), "s.orders.json");
+        new OrderJournal(journal).Add(WorkOrder.Parse(work, "the task", Small.TaskMax));
+        bool Prompted()
+        {
+            try { return Calls(dir).Contains("agent prompt"); }
+            catch (IOException) { return false; }
+        }
+        // The fake consumer: once herdr was asked to prompt its pane, it works the task and finishes, as the agent program writes it.
+        var consumer = Task.Run(() =>
+        {
+            if (Wait.Until(Prompted, 30000)) File.WriteAllText(Path.Combine(transcripts, "s-1.jsonl"), Finished.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
+        }, TestContext.Current.CancellationToken);
+        var pane = new SlowPane();
+        var loop = Loop(pane, tabs, journal);
+        loop.Start();
+        try { Assert.True(Wait.Until(() => pane.Shown.Contains("consumer [1]:"), 30000), pane.Shown); }
+        finally { loop.Stop(); }
+        consumer.Wait(TestContext.Current.CancellationToken);
+        Assert.Equal($"order [1]: handed to consumer-1 in {work}\nconsumer [1]:\nDone: commit abc1234 pushed; the result file is C:/work/result.md\n\n", pane.Shown);
+        Assert.Equal((OrderState.Done, true), new OrderJournal(journal).Records().Select(r => (r.State, r.Reported)).Single());
+    }
+
     [Fact]
     public void The_loop_ends_by_itself_once_its_handoff_stops_for_a_session_that_is_gone()
     {
