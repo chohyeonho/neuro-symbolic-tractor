@@ -90,9 +90,9 @@ public sealed partial class Consumer : IRetrieval
     /// <summary>The text of the knowledge with this id; an id nobody wrote throws.</summary>
     public string Text(string id) => knowledge[index[id]].Text;
 
-    /// <summary>Whether each strategy solves each problem: every id that solves it is among what it retrieved.</summary>
+    /// <summary>Whether each strategy solves each problem: every id that solves it is among what it retrieved, and no misfit id is.</summary>
     public bool[][] Solved(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
-        [.. Retrieve(problems, strategies).Select(s => s.Select((ids, p) => problems[p].Relevant.All(ids.Contains)).ToArray())];
+        [.. Retrieve(problems, strategies).Select(s => s.Select((ids, p) => problems[p].SolvedBy(ids)).ToArray())];
 
     [NstAction("retrieve", "retrieve the knowledge a problem needs from the baked knowledge file, under the stored strategy")]
     public static int Retrieve(TextWriter output, string baked, string problem)

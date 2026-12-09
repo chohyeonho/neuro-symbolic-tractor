@@ -7,8 +7,12 @@ namespace Nst;
 /// <summary>A piece of knowledge: its text, the keywords that name it, and the ids of the knowledge it relates to.</summary>
 public sealed record Knowledge(string Id, string Text, string[] Keywords, string[] Related);
 
-/// <summary>A problem and the ids of the knowledge that solves it.</summary>
-public sealed record Problem(string Text, string[] Relevant);
+/// <summary>A problem, the ids of the knowledge that solves it, and the ids of cases once shown for it and marked a wrong fit.</summary>
+public sealed record Problem(string Text, string[] Relevant, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Misfits = null)
+{
+    /// <summary>Whether what a strategy retrieved solves the problem: every relevant id is among ids, and no misfit id is.</summary>
+    public bool SolvedBy(IReadOnlyCollection<string> ids) => Relevant.All(ids.Contains) && !(Misfits ?? []).Any(ids.Contains);
+}
 
 /// <summary>What I felt: one of the four feelings the owner has named for me, or none when I named none at the time.</summary>
 /// <remarks>A feeling is filled only from what I said then or what he named, never guessed afterwards.</remarks>

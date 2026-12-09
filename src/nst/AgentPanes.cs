@@ -319,22 +319,53 @@ public sealed class AgentPanes(Herdr herdr)
         return program;
     }
 
-    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
+    /// <summary>The settings file nst up hands the producer agent of session: beside the machine file, named after the session, as its journals are.</summary>
+    public static string ProducerSettings(string session, string machineFile) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(machineFile))!, session + ".producer-settings.json");
+
+    /// <summary>The arguments that make the producer agent read its settings file, for a machine file without GuardArguments.</summary>
+    public static readonly IReadOnlyList<string> ProducerSettingsArguments = ["--settings", "{hooks}"];
+
+    /// <summary>The program the producer's tab runs: program, then the machine file's GuardArguments, or ProducerSettingsArguments
+    /// without any, with {hooks} as settings, the producer's settings file; null when the GuardArguments name no {hooks}, since
+    /// the agent then reads no settings file of nst's.</summary>
+    public static IReadOnlyList<string>? ProducerProgram(IReadOnlyList<string> program, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string settings) =>
+        Guard.Arguments(machine.ContainsKey("GuardArguments") ? machine : new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ProducerSettingsArguments }, settings)
+            is { } args ? [.. program, .. args] : null;
+
+    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab, its recall hook in its session's settings, and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
     public static int Launch(TextWriter output)
     {
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is not { } program) return 1;
         var herdr = Herdr.Pinned();
         var folder = WorkFolder(machine, Environment.CurrentDirectory);
+        // The recall hook goes into a settings file of this session alone, which the producer reads beside his own settings.
+        string? settings = ProducerSettings(SessionName(folder), Settings.Full(Settings.Value("MachineFile")));
+        if (ProducerProgram(program, machine, settings) is { } producer)
+        {
+            try { RecallHook.Register(settings, CommitHook.NstProgram()); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException($"nst opens no producer tab without its recall hook, and the producer's settings file {settings} cannot be written: {e.Message}", e);
+            }
+            program = producer;
+        }
+        else
+        {
+            settings = null;
+            if (InTerminal) output.WriteLine($"nst: the producer runs without nst recall-hook: the GuardArguments in this machine's file ({Settings.Value("MachineFile")}) name no {{hooks}}, where the path of the settings file AgentProgram reads goes.");
+        }
         var panes = new AgentPanes(herdr);
         var (name, opened) = panes.Reuse(program, folder);
         panes.Chat(NstProgram("chat"), name, folder);
-        // Without a terminal to attach, the caller gets the session and the line that attaches to it.
+        // Without a terminal to attach, the caller gets the session, the producer's settings file, and the line that attaches to it.
         if (InTerminal) return herdr.Attach(name);
         Reply.Write(output, new JsonObject
         {
             ["session"] = name,
             ["opened"] = opened is not null,
+            ["producerSettings"] = settings,
             ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
         });
         return 0;

@@ -116,8 +116,8 @@ public sealed class Verifier
             var retrieved = retrieval.Retrieve(problems, [current, candidate]);
             if (retrieved is not [var was, var now] || was.Length != problems.Count || now.Length != problems.Count)
                 throw new InvalidOperationException("the retrieval did not answer one list per strategy and problem");
-            bool[] before = [.. problems.Select((p, i) => p.Relevant.All(was[i].Contains))];
-            bool[] after = [.. problems.Select((p, i) => p.Relevant.All(now[i].Contains))];
+            bool[] before = [.. problems.Select((p, i) => p.SolvedBy(was[i]))];
+            bool[] after = [.. problems.Select((p, i) => p.SolvedBy(now[i]))];
             var gained = Enumerable.Range(0, problems.Count).Where(p => after[p] && !before[p])
                 .Select(p => new JevCase(problems[p].Text, [.. now[p].Select(retrieval.Text)])).ToList();
             return new(before, after, gained);

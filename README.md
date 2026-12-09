@@ -62,9 +62,14 @@ Every agent runs the program the machine file's
 `AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
 cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
 (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
-as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
-its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine. A
-consumer agent alone also gets the machine file's `GuardArguments`, which put it behind the guard (below).
+as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. Beyond the settings
+files below, nst adds no argument of its own, so whatever the agents need, such as the permission mode they run in, is
+part of that list on each machine. A
+consumer agent also gets the machine file's `GuardArguments`, which put it behind the guard (below). The producer agent
+gets them too, with `{hooks}` standing for its session's settings file `<session>.producer-settings.json` beside the
+machine file, where `nst up` registers `nst recall-hook` as its one UserPromptSubmit hook
+(`contracts/recall-in-path.md` R10). A machine file without `GuardArguments` still gives the producer
+`--settings <that file>`, as `["--settings","{hooks}"]` would. His own settings and his machine file are never written.
 
 Install nst once, so that `nst` works in any new terminal:
 
