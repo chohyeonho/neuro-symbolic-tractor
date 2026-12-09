@@ -25,18 +25,51 @@ public sealed class StoreTests : IDisposable
         Assert.Equal(new Strategy(0.6f, 0.3f, 0.1f), new Store(Dir).Strategy());
         Assert.Equal([(false, "0.5;0.5;0"), (true, "0.6;0.3;0.1")], new Store(Dir).Records().Select(r =>
             ((bool)r["approved"]!, string.Join(';', r["candidate"]!["Weights"]!.AsArray().Select(w => ((float)w!).ToString(CultureInfo.InvariantCulture))))));
+        // The verdict lines are the only copy of the approved strategy.
+        Assert.Equal(["history.jsonl"], Directory.GetFiles(Dir).Select(Path.GetFileName));
     }
 
     [Fact]
-    public void A_write_that_stops_halfway_leaves_the_last_approved_strategy_whole()
+    public void An_approval_whose_verdict_line_cannot_be_written_does_not_become_the_strategy()
     {
         var store = new Store(Dir);
         store.Record(new(0.6f, 0.3f, 0.1f), approved: true, []);
-        // A folder where the new strategy is written aside makes that write fail before the active file is touched.
-        Directory.CreateDirectory(store.Partial);
-        Assert.Throws<UnauthorizedAccessException>(() => store.Record(new(1, 0, 0), approved: true, []));
+        // A reader that shares the file only for reading makes the append fail.
+        using (new FileStream(Path.Combine(Dir, "history.jsonl"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Throws<IOException>(() => store.Record(new(1, 0, 0), approved: true, []));
         Assert.Equal(new Strategy(0.6f, 0.3f, 0.1f), new Store(Dir).Strategy());
-        // Nor is the candidate whose write failed recorded as approved.
         Assert.Single(new Store(Dir).Records());
+    }
+
+    [Fact]
+    public void A_strategy_that_is_not_Width_weights_is_refused_and_nothing_is_written()
+    {
+        var store = new Store(Dir);
+        store.Record(new(0.6f, 0.3f, 0.1f), approved: true, []);
+        var refused = Record.Exception(() => store.Record(new Strategy(1f, 0f), approved: true, []));
+        // A two-weight approval once stored made every later read of the strategy throw.
+        Assert.Equal(new Strategy(0.6f, 0.3f, 0.1f), new Store(Dir).Strategy());
+        Assert.Single(new Store(Dir).Records());
+        Assert.IsType<ArgumentException>(refused);
+    }
+
+    [Fact]
+    public void A_hand_written_approved_line_that_is_not_Width_weights_fails_naming_the_file()
+    {
+        Directory.CreateDirectory(Dir);
+        var history = Path.Combine(Dir, "history.jsonl");
+        File.WriteAllText(history, """{"at":"2026-12-09T00:00:00Z","candidate":{"Weights":[1,0]},"approved":true,"evidence":{}}""" + "\n");
+        Assert.Contains(history, Assert.Throws<InvalidOperationException>(() => new Store(Dir).Strategy()).Message);
+    }
+
+    [Fact]
+    public void One_evidence_object_recorded_twice_is_kept_on_both_lines_and_stays_the_callers()
+    {
+        var store = new Store(Dir);
+        var evidence = new JsonObject { ["solved"] = 4 };
+        store.Record(new(0.5f, 0.5f, 0), approved: false, evidence);
+        store.Record(new(0.6f, 0.3f, 0.1f), approved: true, evidence);
+        Assert.Equal([4, 4], new Store(Dir).Records().Select(r => (int)r["evidence"]!["solved"]!));
+        Assert.Null(evidence.Parent);
     }
 }
