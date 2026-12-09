@@ -75,8 +75,10 @@ public sealed record Baked(Knowledge[] Knowledge, Problem[] Problems)
             else if (section == "Problems" && line.StartsWith("- ", StringComparison.Ordinal))
             {
                 var arrow = line.LastIndexOf(" -> ", StringComparison.Ordinal);
-                if (arrow < 0) throw new FormatException($"a problem needs ' -> ' and the ids that solve it: {line}");
-                problems.Add(new(line[2..arrow].Trim(), Items(line[(arrow + 4)..])));
+                string[] relevant = arrow < 0 ? [] : Items(line[(arrow + 4)..]);
+                // A problem no id solves would count as solved under every strategy.
+                if (relevant.Length == 0) throw new FormatException($"a problem needs ' -> ' and the ids that solve it: {line}");
+                problems.Add(new(line[2..arrow].Trim(), relevant));
             }
         }
         Close();
