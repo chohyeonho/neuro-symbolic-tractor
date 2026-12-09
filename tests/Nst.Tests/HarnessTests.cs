@@ -168,4 +168,23 @@ public sealed class HarnessTests
         new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5).Ask(engine, "go", root);
         Assert.StartsWith("RESULT refused\nnst could not read the tool line", engine.Sent[1]);
     }
+
+    [Fact]
+    public void A_consumer_turn_that_ends_with_only_local_text_is_refused_and_one_that_tells_the_producer_passes()
+    {
+        var told = new List<string>();
+        (int, string) Run(ToolCall call, string folder) { told.Add(string.Join(' ', call.Args)); return (0, "told producer"); }
+        Harness Consumer() => new(_ => throw new InvalidOperationException(), Run, Guard(), 5) { TurnCheck = Harness.ToldProducer };
+        // Local text only: nst sends the refusal back, and the model then tells the producer before it ends.
+        var local = new Scripted("fixed it, all done", """TOOL {"action":"tell","args":["producer","C:/work/order-1.result.md"]}""", "told the producer");
+        Assert.Equal("told the producer", Consumer().Ask(local, "fix it", root));
+        Assert.StartsWith("nst refuses to end this turn", local.Sent[1]);
+        Assert.Contains("\"tell\"", local.Sent[1]);
+        Assert.Equal(["producer C:/work/order-1.result.md"], told);
+        // A turn that told the producer ends at its answer, with no refusal.
+        var sent = new Scripted("""TOOL {"action":"tell","args":["producer","C:/work/order-1.result.md"]}""", "done");
+        Assert.Equal("done", Consumer().Ask(sent, "fix it", root));
+        Assert.Equal(2, sent.Sent.Count);
+        Assert.DoesNotContain(sent.Sent, s => s.StartsWith("nst refuses", StringComparison.Ordinal));
+    }
 }

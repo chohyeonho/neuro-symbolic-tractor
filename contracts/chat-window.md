@@ -6,7 +6,10 @@ producer's answer prints in the same pane.
 ## Scope
 
 `nst up` opens a second tab, `chat`, in the workspace of the session's first tab, which is `producer`'s unless the owner
-moved it. The tab runs `nst chat`, which is the chat window. The window reads what the owner types and sends each message
+moved it. The tab runs `nst chat`, which is the chat window. On a machine whose file names skim (the `Skim` key), the tab
+splits as the owner's window does: the upper pane shows the conversation with skim's window view, and the lower pane runs
+skim's window input, both over a window folder beside the machine file; `WindowLedger` is then the `IChatPane`, taking
+the owner's lines from that folder and posting the window's output into it. The window reads what the owner types and sends each message
 to the producer agent's pane. It then reads the producer's answer from the producer's transcript, which is the JSONL
 record the agent writes for each session. It never reads the answer from the producer pane's screen. The answer is
 everything the producer replies until its turn ends. A stop that a Stop hook blocks does not end the turn, so the reply

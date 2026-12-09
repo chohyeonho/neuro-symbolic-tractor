@@ -85,8 +85,8 @@ public static partial class AgentSession
     /// <summary>How long a line waits for the lines pasted with it, so a message of several lines goes to the engine as one.</summary>
     const int PasteMs = 300;
 
-    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn", 3)]
-    public static int Run(TextWriter output)
+    [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; as role consumer, a turn ends only once its answer went to the producer through tell", 3)]
+    public static int Run(TextWriter output, string role = "")
     {
         var machine = Settings.Machine();
         if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0)
@@ -96,13 +96,13 @@ public static partial class AgentSession
         }
         var folder = Environment.CurrentDirectory;
         var record = new SessionRecord(AgentFiles.Of(machine), Environment.ProcessId);
-        return Converse(agent, folder, record);
+        return Converse(agent, folder, record, role == AgentPanes.ConsumerTab);
     }
 
     /// <summary>Runs the session in this terminal: each message typed, with the lines pasted with it, is one turn of the harness.</summary>
-    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record)
+    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, bool consumer)
     {
-        var harness = Configured(agent);
+        var harness = Configured(agent, consumer);
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {
@@ -178,8 +178,9 @@ public static partial class AgentSession
     }
 
     /// <summary>The harness with this machine's guard and the configured round cap, running nst actions as nst processes.</summary>
-    public static Harness Configured(IReadOnlyList<string> agent) =>
-        new(Start(agent), Harness.RunNst, new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"));
+    public static Harness Configured(IReadOnlyList<string> agent, bool consumer = false) =>
+        new(Start(agent), Harness.RunNst, new Guard(Settings.Machine(), Settings.Value("MachineFile"), CommitHook.Installed), Settings.Positive("EngineMaxRounds"))
+            { TurnCheck = consumer ? Harness.ToldProducer : null };
 
     /// <summary>Starts engines of agent, each with nst's system prompt and no tool of its own.</summary>
     public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ProcessEngine(agent, folder, Harness.SystemPrompt());
