@@ -302,7 +302,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         return m;
     }
 
-    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and prints their lines here")]
+    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and prints their lines here", 8)]
     public static int Open(TextWriter output)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }

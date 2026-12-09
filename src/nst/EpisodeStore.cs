@@ -76,7 +76,7 @@ public sealed partial class EpisodeStore(string dir)
         return episode;
     }
 
-    [NstAction("remember", "keep the episode in the JSON file in the hippocampus, replacing one with its id")]
+    [NstAction("remember", "keep the episode in the JSON file in the hippocampus, replacing one with its id", 4)]
     public static int Remember(TextWriter output, string file) => RememberIn(output, file, new EpisodeStore());
 
     /// <summary>Keeps the episode file holds in store and prints its id, or prints why it cannot be kept.</summary>

@@ -31,7 +31,7 @@ public sealed class Embedder : ITextEmbedder, IDisposable
     /// <summary>Why the model runs on the CPU, or null when it runs on the GPU.</summary>
     public string? Fallback { get; }
 
-    [NstAction("model-install", "install the pinned embedding model and its tokenizer, refusing bytes whose SHA-256 is not the pinned one")]
+    [NstAction("model-install", "install the pinned embedding model and its tokenizer, refusing bytes whose SHA-256 is not the pinned one", 8)]
     public static int Install(TextWriter output)
     {
         var timeout = TimeSpan.FromMilliseconds(Settings.Positive("DownloadTimeoutMs"));

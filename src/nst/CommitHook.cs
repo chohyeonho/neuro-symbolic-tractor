@@ -20,7 +20,7 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
     }
 
     /// <remarks>Fails closed: a machine file it cannot read throws, and the action prints it and fails, which stops the commit.</remarks>
-    [NstAction("commit-msg", "check the commit message file git hands its commit-msg hook for AI credit lines")]
+    [NstAction("commit-msg", "check the commit message file git hands its commit-msg hook for AI credit lines", 5)]
     public static int Check(TextWriter output, string file, string machineFile = "")
     {
         var path = machineFile.Length > 0 ? machineFile : Settings.Value("MachineFile");
@@ -29,7 +29,7 @@ public sealed class CommitHook(IReadOnlyDictionary<string, IReadOnlyList<string>
         return 1;
     }
 
-    [NstAction("commit-hook", "install nst's commit-msg hook into the git repository of the current folder")]
+    [NstAction("commit-hook", "install nst's commit-msg hook into the git repository of the current folder", 5)]
     public static int Install(TextWriter output)
     {
         if (Hooks(Environment.CurrentDirectory) is not { } hooks) { output.WriteLine("The current folder is not in a git repository."); return 1; }

@@ -319,7 +319,7 @@ public sealed class AgentPanes(Herdr herdr)
         return program;
     }
 
-    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
+    [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach", 8)]
     public static int Launch(TextWriter output)
     {
         // On a first run the machine file gets what nst knows, and the owner the lines for what only he knows.
@@ -360,7 +360,7 @@ public sealed class AgentPanes(Herdr herdr)
         return 0;
     }
 
-    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, its agent behind nst guard-hook, and print the tab, its pane and its folder as JSON")]
+    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, its agent behind nst guard-hook, and print the tab, its pane and its folder as JSON", 3)]
     public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab)
     {
         var machine = Settings.Machine();

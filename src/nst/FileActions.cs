@@ -20,16 +20,16 @@ public static class FileActions
     /// <summary>The places the actions may touch: the work roots and the current folder.</summary>
     static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
 
-    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; the whole file when left out")]
+    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; the whole file when left out", 6)]
     public static int Read(TextWriter output, string file, string lines = "") => ReadIn(output, Places(), file, lines, MaxLines, MaxChars);
 
-    [NstAction("edit", "replace the one place old text is in a text file with new text; refused when it is missing or there more than once, unless all is --all, which replaces every one")]
+    [NstAction("edit", "replace the one place old text is in a text file with new text; refused when it is missing or there more than once, unless all is --all, which replaces every one", 4)]
     public static int Edit(TextWriter output, string file, string old, string @new, string all = "") => EditIn(output, Places(), file, old, @new, all);
 
-    [NstAction("write", "write a text file whole from standard input, making its folders; a file that exists keeps its encoding and line ends")]
+    [NstAction("write", "write a text file whole from standard input, making its folders; a file that exists keeps its encoding and line ends", 6)]
     public static int Write(TextWriter output, string file) => WriteIn(output, Places(), file, StandardInput());
 
-    [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite")]
+    [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite", 4)]
     public static int Move(TextWriter output, string from, string to, string overwrite = "") => MoveIn(output, Places(), from, to, overwrite);
 
     /// <summary>Standard input as bytes, never decoded by the console's code page; refused when nothing is piped in, so nst never waits on a keyboard.</summary>

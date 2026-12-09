@@ -9,6 +9,10 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
+  <!-- The first principles: the action generator reads their lines, which open nst's help, and lists each action under its own. -->
+  <ItemGroup>
+    <AdditionalFiles Include="../../knowledge/principles.md" />
+  </ItemGroup>
 
   <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs opens, and copied next to nst and to every project that
        references it. A machine without nvcc builds no library, and nst scores on the CPU there. -->
