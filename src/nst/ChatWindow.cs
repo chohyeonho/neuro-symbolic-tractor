@@ -4,7 +4,8 @@ using System.Text;
 namespace Nst;
 
 /// <summary>The chat window: sends each message typed in the pane to the producer and prints the answer in the same pane.</summary>
-public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits)
+/// <remarks>time gives the time each message is typed at; the system clock when none is given.</remarks>
+public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits, IReplyCheck? check = null, TimeProvider? time = null)
 {
     /// <summary>A line the pane gave, or why a line could not be read.</summary>
     sealed record Typed(string? Line, string? Unreadable);
@@ -50,14 +51,16 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             {
                 var records = journal.Records();
                 if (records.Count > 0) nextId = records.Max(r => r.Id) + 1;
-                open.AddRange(records.Where(r => r.State is ChatState.Typed or ChatState.Sent or ChatState.Delivered));
+                open.AddRange(records.Where(r => r.State is ChatState.Typed or ChatState.Sent or ChatState.Delivered || Owed(r) && r.State == ChatState.Refused));
                 Read();
                 while (true)
                 {
                     if (open.Count > 0)
                     {
-                        if (!Process(open[0])) return;
-                        open.RemoveAt(0);
+                        // Late may queue a held-back message ahead of this one, so this one is removed by itself.
+                        var m = open[0];
+                        if (!Process(m)) return;
+                        open.Remove(m);
                     }
                     else if (!Take(StepMs))
                     {
@@ -108,7 +111,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         try { message = input.Feed(item.Line!); }
         catch (InvalidOperationException e) { Say(null, e.Message); return true; }
         if (message is null) return true;
-        var record = new ChatRecord(nextId++, message, ChatState.Typed, -1);
+        var record = new ChatRecord(nextId++, message, ChatState.Typed, -1, At: (time ?? TimeProvider.System).GetLocalNow());
         journal.Put(record);
         open.Add(record);
         return true;
@@ -141,11 +144,13 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             }
             m = Put(m with { State = ChatState.Delivered });
         }
-        var deliver = m.State == ChatState.Typed;
+        var deliver = m.State is ChatState.Typed or ChatState.Refused;
         while (true)
         {
             if (deliver)
             {
+                // A held-back message is asked again only once every earlier one is answered, so lines close oldest first.
+                if (m.State == ChatState.Refused && !EarlierAnswered(m)) { late.Add(m); return true; }
                 if (Deliver(m) is not { } d) return false;
                 if (d.State is ChatState.Unsent or ChatState.Unanswered) return true;
                 m = d;
@@ -185,7 +190,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
                 return Put(m with { State = ChatState.Unanswered, Reason = reason });
             }
             m = Put(m with { Mark = producer.End(), Session = producer.Session });
-            try { producer.Send(m.Text); }
+            try { producer.Send(Outgoing(m)); }
             catch (InvalidOperationException e) when (e is not SessionGone)
             {
                 failures++;
@@ -199,7 +204,8 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
     }
 
-    /// <summary>Waits for m's answer and prints it; null once m ended or waited its limit, or m again when it must be delivered anew.</summary>
+    /// <summary>Waits for m's answer and prints it; null once m ended or waited its limit, or m again when it must be delivered anew
+    /// or its answer was held back and the producer is to be asked again.</summary>
     ChatRecord? Answer(ChatRecord m)
     {
         var until = Now + limits.AnswerMs;
@@ -210,12 +216,12 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             var (seen, answer) = Look(m);
             if (seen && m.State != ChatState.Delivered) m = Put(m with { State = ChatState.Delivered });
             // Earlier answers are read again after this one was read, so one written before it prints before it.
-            if (answer is not null) { Late(); Print(m, answer); return null; }
+            if (answer is not null) { Late(); return Print(m, answer); }
             if (!producer.Running())
             {
                 (seen, answer) = Look(m);
                 if (seen && m.State != ChatState.Delivered) m = Put(m with { State = ChatState.Delivered });
-                if (answer is not null) { Late(); Print(m, answer); return null; }
+                if (answer is not null) { Late(); return Print(m, answer); }
                 // Before the transcript holds it, the producer never took it; after, it did and must not get it twice.
                 if (!seen) return m;
                 var reason = "the producer stopped after the message reached it and before it answered; it is not sent again";
@@ -269,10 +275,62 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
     }
 
-    void Print(ChatRecord m, string answer)
+    /// <summary>Prints the answer to m and returns null, or in its place prints why it is held back: an earlier message of his is
+    /// still unanswered, or the check refused it. A held-back m stays open and is returned, Refused, to be asked again, until
+    /// ChatAnswerTries answers to it were held back; then it ends Refused and null is returned.</summary>
+    ChatRecord? Print(ChatRecord m, string answer)
     {
+        if ((Unanswered(m) is { } earlier ? OpenBefore(earlier) : check?.Refusal(m.Text, answer)) is { } refused)
+        {
+            var held = m.Held + 1;
+            if (held >= limits.AnswerTries)
+            {
+                var reason = $"{refused}; {held} answers to it were held back, so it is not asked again";
+                Say(m.Id, reason);
+                Put(m with { State = ChatState.Refused, Reason = reason, Held = held });
+                return null;
+            }
+            Say(m.Id, $"{refused}; it stays open and the producer is asked to answer it again");
+            return Put(m with { State = ChatState.Refused, Reason = refused, Mark = -1, Held = held });
+        }
         Show($"producer [{m.Id}]:\n{Escaped(answer)}\n\n");
         Put(m with { State = ChatState.Printed });
+        return null;
+    }
+
+    /// <summary>Whether r is a message of his the producer took or is taking and still owes an answer that went out: sent, in
+    /// its transcript, or held back and still to be asked again.</summary>
+    bool Owed(ChatRecord r) =>
+        r.State is ChatState.Sent or ChatState.Delivered
+        || r.State == ChatState.Typed && (r.Mark >= 0 || r.Held > 0)
+        || r.State == ChatState.Refused && r.Held > 0 && r.Held < limits.AnswerTries;
+
+    /// <summary>The oldest message before m that is still owed an answer, or null.</summary>
+    ChatRecord? Unanswered(ChatRecord m) => journal.Records().FirstOrDefault(r => r.Id < m.Id && Owed(r));
+
+    bool EarlierAnswered(ChatRecord m) => Unanswered(m) is null;
+
+    /// <summary>Why an answer is held back while his earlier message is still owed one: it names that message and its time.</summary>
+    static string OpenBefore(ChatRecord earlier) =>
+        $"the answer is held back: his message {earlier.Id}{Minute(earlier)} \"{Line(earlier.Text)}\" is still open, and his messages are answered oldest first";
+
+    /// <summary>" of HH:mm", the minute m was typed, or nothing for a message journaled before times were kept.</summary>
+    static string Minute(ChatRecord m) => m.At is { } at ? " of " + at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : "";
+
+    /// <summary>The start of the window's line asking the producer to answer message m again.</summary>
+    static string AskedAgain(ChatRecord m) => $"nst: message {m.Id} is still open:";
+
+    /// <summary>What is sent for m: his text, or once an answer to it was held back, the line asking the producer to answer it
+    /// again, cut to ChatMessageMax.</summary>
+    string Outgoing(ChatRecord m)
+    {
+        if (m.Held == 0) return m.Text;
+        var text = $"{AskedAgain(m)} his message{Minute(m)} \"{m.Text}\" has had no answer go out to him. Your last answer to it was held back: "
+            + $"{m.Reason}. Answer his message again.";
+        if (text.Length <= limits.MessageMax) return text;
+        var cut = limits.MessageMax;
+        if (char.IsHighSurrogate(text[cut - 1])) cut--;
+        return text[..cut];
     }
 
     /// <summary>Every control character but line feed and tab as its U+XXXX escape, so no answer drives the pane's terminal.</summary>
@@ -315,7 +373,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
         var (herdr, files) = (Herdr.Pinned(), AgentFiles.Of(machine));
         var link = new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files);
-        var journal = new ChatJournal(Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json"));
+        var journal = new ChatJournal(ChatJournal.Of(session));
         var limits = ChatLimits.Configured();
         // One window per session, so two never send the same journaled message.
         using var one = new Mutex(false, @"Global\" + session + ".chat");
@@ -326,11 +384,14 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             using var console = ChatConsole.Standard();
+            // Each answer is held against his lines the hippocampus recalls for it before it prints (contracts/said-vs-answer.md).
+            using var lines = new HippocampusLines(new EpisodeStore(), new Store(), () => new Embedder());
+            var said = new SaidCheck(lines, Jev.Configured(), SaidCheck.Floor());
             // The handoff prints its order lines in the same pane, so both write through one lock.
             var pane = new LockedPane(console);
             var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
             handoff.Start();
-            try { new ChatWindow(pane, link, journal, limits).Run(); }
+            try { new ChatWindow(pane, link, journal, limits, said).Run(); }
             finally { handoff.Stop(); }
             return 0;
         }

@@ -4,21 +4,27 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>The chat window's limits: the longest message, the waits for a delivery and an answer, and the failed sends one message gets before it is Unsent.</summary>
-public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, int SendTries)
+/// <summary>The chat window's limits: the longest message, the waits for a delivery and an answer, the failed sends one message
+/// gets before it is Unsent, and the answers to one message that may be held back before it ends Refused.</summary>
+public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, int SendTries, int AnswerTries)
 {
     /// <summary>The limits Directory.Build.props sets.</summary>
     public static ChatLimits Configured() =>
-        new(Settings.Positive("ChatMessageMax"), Settings.Positive("ChatDeliveryMs"), Settings.Positive("ChatAnswerMs"), Settings.Positive("ChatSendTries"));
+        new(Settings.Positive("ChatMessageMax"), Settings.Positive("ChatDeliveryMs"), Settings.Positive("ChatAnswerMs"), Settings.Positive("ChatSendTries"),
+            Settings.Positive("ChatAnswerTries"));
 }
 
-/// <summary>Where a journaled message got to; Printed, Unanswered, Unsent and Unknown end it.</summary>
-public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unknown }
+/// <summary>Where a journaled message got to; Printed, Unanswered, Unsent and Unknown end it, and Refused ends it once
+/// ChatAnswerTries answers to it were held back.</summary>
+public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unknown, Refused }
 
 /// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, why it
-/// ended badly, and the producer's session whose transcript that position is in.</summary>
-/// <remarks>A Mark is journaled before each agent prompt call, so one below zero means no send was tried yet; a null Session is a mark from before the journal kept sessions.</remarks>
-public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null);
+/// ended badly, the producer's session whose transcript that position is in, when it was typed, and how many answers to it were held back.</summary>
+/// <remarks>A Mark is journaled before each agent prompt call, so one below zero means no send was tried yet; a null Session is a mark from
+/// before the journal kept sessions, and a null At a message from before the journal kept times. Once Held is above zero, what is
+/// sent for the message is the window's line asking the producer to answer it again, not his text.</remarks>
+public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null,
+    DateTimeOffset? At = null, int Held = 0);
 
 /// <summary>One entry of the producer's transcript: who wrote it, its text, whether it ends the producer's turn, and the
 /// position of the owner's message it answers by the transcript's chain of lines, or null when the chain does not show it.</summary>
@@ -135,9 +141,18 @@ public sealed class ChatConsole(Stream input, Stream output) : IChatPane, IDispo
 }
 
 /// <summary>The JSON file holding every accepted message and its state, replaced whole on each change.</summary>
-public sealed class ChatJournal(string file)
+/// <param name="file">The journal's path.</param>
+/// <param name="moveRefused">Called each time the file system refuses Put's move of the new file over the journal and
+/// Put is about to wait and try again; a test releases a reader on it. nst itself passes none.</param>
+public sealed class ChatJournal(string file, Action? moveRefused = null)
 {
+    /// <summary>The chat journal of the agents' session, next to the machine file.</summary>
+    public static string Of(string session) => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json");
+
     static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>How many times Put tries to move the new file over the journal, and how long it waits between tries.</summary>
+    const int MoveTries = 20, MoveWaitMs = 10;
 
     /// <summary>Every message in the journal, in id order.</summary>
     public IReadOnlyList<ChatRecord> Records()
@@ -145,7 +160,12 @@ public sealed class ChatJournal(string file)
         if (!File.Exists(file)) return [];
         try
         {
-            if ((Settings.Json(File.ReadAllText(file, Utf8)) as JsonObject)?["messages"] is not JsonArray messages)
+            // Shared for writing and delete, so a reader in another process (nst order) does not block Put's replace of the file.
+            string text;
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream, Utf8))
+                text = reader.ReadToEnd();
+            if ((Settings.Json(text) as JsonObject)?["messages"] is not JsonArray messages)
                 throw new InvalidOperationException("it holds no messages list");
             return messages.Select(Record).OrderBy(r => r.Id).ToList();
         }
@@ -170,7 +190,12 @@ public sealed class ChatJournal(string file)
                 stream.Write(Utf8.GetBytes(text));
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(next, file, overwrite: true);
+            // Another process (nst order) may be reading the journal for a moment; Windows refuses to replace an open file.
+            for (var tries = 1; ; tries++)
+            {
+                try { File.Move(next, file, overwrite: true); break; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < MoveTries) { moveRefused?.Invoke(); Thread.Sleep(MoveWaitMs); }
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -184,6 +209,8 @@ public sealed class ChatJournal(string file)
         var node = new JsonObject { ["id"] = r.Id, ["text"] = r.Text, ["state"] = r.State.ToString(), ["mark"] = r.Mark };
         if (r.Reason is not null) node["reason"] = r.Reason;
         if (r.Session is not null) node["session"] = r.Session;
+        if (r.At is { } at) node["at"] = at.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+        if (r.Held > 0) node["held"] = r.Held;
         return node;
     }
 
@@ -196,6 +223,10 @@ public sealed class ChatJournal(string file)
             throw new InvalidOperationException($"a message has the unknown state {state}");
         var reason = (node as JsonObject)?["reason"] is not null ? Field<string>("reason") : null;
         var session = (node as JsonObject)?["session"] is not null ? Field<string>("session") : null;
-        return new(Field<long>("id"), Field<string>("text"), parsed, Field<long>("mark"), reason, session);
+        DateTimeOffset? at = (node as JsonObject)?["at"] is not null
+            ? DateTimeOffset.ParseExact(Field<string>("at"), "o", System.Globalization.CultureInfo.InvariantCulture) : null;
+        var held = (node as JsonObject)?["held"] is not null ? Field<int>("held") : 0;
+        if (held < 0) throw new InvalidOperationException($"a message has the negative held count {held}");
+        return new(Field<long>("id"), Field<string>("text"), parsed, Field<long>("mark"), reason, session, at, held);
     }
 }

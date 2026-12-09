@@ -32,6 +32,7 @@ The clauses below describe the window through four parts:
 | `ChatDeliveryMs` | how long to wait for a sent message to show in the transcript |
 | `ChatAnswerMs` | how long to wait for an answer |
 | `ChatSendTries` | how many failed sends one message gets before it is Unsent (C11) |
+| `ChatAnswerTries` | how many answers to one message may be held back before it ends Refused (contracts/said-vs-answer.md S12) |
 
 The window prints two kinds of output:
 
@@ -51,8 +52,10 @@ A message's state in the journal is one of:
 | Unanswered | the producer stopped after it was delivered; the reason is kept |
 | Unsent | every send failed; the reason is kept |
 | Unknown | its send was tried and, at the next start, the transcript did not show it; the reason is kept |
+| Refused | an answer to it was held back (contracts/said-vs-answer.md S8, S12); the reason and the count of held-back answers are kept |
 
-The last four end the message. Typed, Sent and Delivered are open.
+Printed, Unanswered, Unsent and Unknown end the message. Typed, Sent and Delivered are open. Refused is open, and the producer
+is asked to answer it again, until `ChatAnswerTries` answers to it were held back; then it ends.
 
 Each message also has a send state, read from its journal state and its mark. The mark is the transcript position the
 message is looked for after. The window journals a new mark, with the producer's session, before every `agent prompt` call.
@@ -62,7 +65,7 @@ So a window that dies during or right after the call leaves the message as a sen
 |---|---|
 | not sent | Typed, with no mark (a mark below zero) |
 | send tried | Typed with a mark, or Sent; Unsent when every send failed (C11) |
-| seen in transcript | Delivered, Printed or Unanswered |
+| seen in transcript | Delivered, Printed, Unanswered or Refused; a Refused message is sent again as the window's line asking for an answer (said-vs-answer S12), not as his text |
 | unknown | Unknown |
 
 ## Supported environment
@@ -149,21 +152,24 @@ So a window that dies during or right after the call leaves the message as a sen
 ## Properties
 
 - **C16** At most once. Across any mix of the failures above and any number of restarts, the producer's transcript holds
-  each accepted message at most once, as one user entry. It holds a Delivered, Printed or Unanswered message once, an
-  Unsent message not at all unless one of its failed sends lands after the window's last look for it (C11), and an
-  Unknown message once or not at all. Exactly once is not promised: a send that was tried and that the transcript does
-  not show stays unknown and is never tried again on its own. Within one run, two paths still send a message again, so
-  there the transcript can hold it twice: a failed send that lands after `ChatDeliveryMs` (C11), and a send the
-  transcript has not shown when the producer stops (C14).
+  each accepted message at most once, as one user entry. It holds a Delivered, Printed, Unanswered or Refused message
+  once, an Unsent message not at all unless one of its failed sends lands after the window's last look for it (C11),
+  and an Unknown message once or not at all. Exactly once is not promised: a send that was tried and that the
+  transcript does not show stays unknown and is never tried again on its own. Within one run, two paths still send a
+  message again, so there the transcript can hold it twice: a failed send that lands after `ChatDeliveryMs` (C11), and
+  a send the transcript has not shown when the producer stops (C14). The window's lines asking the producer to answer a
+  held-back message again (contracts/said-vs-answer.md S12) are entries of their own, not his message sent again.
 - **C17** Same pane, in order. Every answer prints in the chat pane and nowhere else, after its message, under its id.
   Answers print in the order of their messages, and each answer prints whole once. The order rests on the producer
   answering one turn at a time, so no later message's reply is whole in its transcript while an earlier message's reply
-  is still to come; a transcript that held a later reply whole first would print it first. An answer cut off by a
+  is still to come; a later reply whole in the transcript first is held back while the earlier message is open, and the
+  producer is asked for it again once that one is answered (contracts/said-vs-answer.md S13). An answer cut off by a
   closing pane (C13), or printed by a window that died before it journaled the message as Printed (C15), prints whole
-  again at the next start.
+  again at the next start. An answer the reply check refuses prints a reason line in its place
+  (contracts/said-vs-answer.md S8).
 - **C18** A failure prints a reason. Each failure in C5, C7, C8, C9, C10, C11, C12 and C14, and each message C15 makes
   Unknown, prints a reason line in the chat pane, so no failure is silent. C13 is the one exception, because the pane is
   gone, and its recovery prints the answer instead.
 - **C19** Nothing is lost on recovery. After any failure and the next start, every accepted message is in the journal
-  with its text unchanged. It is either ended (Printed, or Unanswered, Unsent or Unknown with a reason) or still open,
-  and none has vanished.
+  with its text unchanged. It is either ended (Printed, or Unanswered, Unsent, Unknown or Refused with a reason) or
+  still open, and none has vanished.

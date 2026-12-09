@@ -16,10 +16,18 @@ public interface IJevTransport
 /// <summary>One case Jev judges: a problem and the texts of the knowledge retrieved for it.</summary>
 public sealed record JevCase(string Problem, string[] Retrieved);
 
+/// <summary>The yes-or-no question Jev answers for each case: what is asked, and what true and false mean.</summary>
+public sealed record JevQuestion(string Ask, string True, string False)
+{
+    /// <summary>Verification's question: whether the retrieved knowledge fits the problem.</summary>
+    public static readonly JevQuestion Fit = new("Does the retrieved knowledge tell the reader what they need to solve the problem?",
+        "It does.", "It does not, or it is about something else.");
+}
+
 /// <summary>Jev's answer: one probability per case in order, or why there is none.</summary>
 public sealed record JevAnswer(double[]? Fit, string? Error);
 
-/// <summary>Jev, the independent semantic judge: whether retrieved knowledge fits each problem.</summary>
+/// <summary>Jev, the independent semantic judge: a yes-or-no question on each case of retrieved knowledge.</summary>
 /// <remarks>A reply body is never kept, printed or returned. See contracts/verification.md.</remarks>
 public sealed class Jev
 {
@@ -41,8 +49,14 @@ public sealed class Jev
     /// <summary>This user's key: JEV_API_KEY, else the file ~/.config/typesafe/api_key.</summary>
     public static string? Key() => Key(Environment.GetEnvironmentVariable("JEV_API_KEY"), Settings.Full("~/.config/typesafe/api_key"));
 
+    /// <summary>The judge the settings name: JevHttp to JevUrl within JevTimeoutMs, the model JevModel, and this user's key.</summary>
+    public static Jev Configured() => new(new JevHttp(Settings.Value("JevUrl"), Settings.Positive("JevTimeoutMs")), Settings.Value("JevModel"), Key);
+
     /// <summary>The probability Jev gives each case, or an error that holds no part of the reply.</summary>
-    public JevAnswer Fits(IReadOnlyList<JevCase> cases)
+    public JevAnswer Fits(IReadOnlyList<JevCase> cases) => Ask(cases, JevQuestion.Fit);
+
+    /// <summary>The probability Jev gives question for each case, or an error that holds no part of the reply.</summary>
+    public JevAnswer Ask(IReadOnlyList<JevCase> cases, JevQuestion question)
     {
         string? secret;
         try { secret = key()?.Trim(); }
@@ -50,7 +64,7 @@ public sealed class Jev
         if (string.IsNullOrEmpty(secret)) return new(null, "no Jev key: set JEV_API_KEY or ~/.config/typesafe/api_key");
 
         string reply;
-        try { reply = transport.Send(Request(cases).ToJsonString(), secret); }
+        try { reply = transport.Send(Request(cases, question).ToJsonString(), secret); }
         // Only the type: a message may quote the reply or the request.
         catch (Exception e) { return new(null, $"could not reach Jev: {e.GetType().Name}"); }
 
@@ -109,7 +123,7 @@ public sealed class Jev
         return left == right;
     }
     /// <summary>The request: the model, every case in one state text, and one question per case keyed c0, c1 and so on.</summary>
-    JsonObject Request(IReadOnlyList<JevCase> cases)
+    JsonObject Request(IReadOnlyList<JevCase> cases, JevQuestion question)
     {
         var state = new StringBuilder();
         var questions = new JsonObject();
@@ -121,8 +135,8 @@ public sealed class Jev
             questions[$"c{i}"] = new JsonObject
             {
                 ["type"] = "noul",
-                ["instructions"] = $"Look at case {i} only. Does the retrieved knowledge tell the reader what they need to solve the problem?",
-                ["criteria"] = new JsonObject { ["true"] = "It does.", ["false"] = "It does not, or it is about something else." },
+                ["instructions"] = $"Look at case {i} only. {question.Ask}",
+                ["criteria"] = new JsonObject { ["true"] = question.True, ["false"] = question.False },
             };
         }
         return new JsonObject { ["model"] = model, ["state"] = state.ToString(), ["questions"] = questions };

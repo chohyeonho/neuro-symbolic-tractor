@@ -157,7 +157,7 @@ public sealed class ChatLinkTests : IDisposable
         var file = Path.Combine(root, "t.jsonl");
         var producer = new ChainProducer(file);
         var pane = new FakePane("hi");
-        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2)).Run();
         Assert.Equal("producer [1]:\nanswer: hi\n\n", pane.Shown.ToString());
     }
 
@@ -235,7 +235,7 @@ public sealed class ChatLinkTests : IDisposable
         var file = Path.Combine(root, "t.jsonl");
         var producer = new BlockedProducer(file, attachment);
         var pane = new FakePane("hi");
-        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2)).Run();
         Assert.Equal("producer [1]:\nfirst try\n\nanswer: hi\n\n", pane.Shown.ToString());
         Assert.Equal(ChatState.Printed, Assert.Single(new ChatJournal(Path.Combine(root, "chat.json")).Records()).State);
     }
@@ -319,12 +319,36 @@ public sealed class ChatLinkTests : IDisposable
         var orders = new OrderJournal(Path.Combine(root, "orders.json"));
         var producer = new TranscriptProducer(Path.Combine(root, "t.jsonl"), text => orders.Add(WorkOrder.Parse(root, "act on: " + text.Replace('\n', ' '), 4000)));
         var pane = new FakePane("first\\", "second", "again");
-        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2)).Run();
         Assert.Equal("producer [1]:\nworking on it\n\nfirst\nsecond done\n\nproducer [2]:\nworking on it\n\nagain done\n\n", pane.Shown.ToString());
         Assert.All(new ChatJournal(Path.Combine(root, "chat.json")).Records(), r => Assert.Equal(ChatState.Printed, r.State));
         var handoff = new Handoff(pane, new FakeTabs(), orders, new(4000, 2, 1, 60_000, 200), TimeProvider.System);
         for (var i = 0; i < 50 && handoff.Step(); i++) { }
         Assert.Equal([(OrderState.Done, "done: act on: first second"), (OrderState.Done, "done: act on: again")], orders.Records().Select(r => (r.State, r.Result)));
+        // The next message comes back through the same producer and transcript; Jev finds its answer against a past line of his.
+        var held = new FakePane("cut the tests");
+        var check = new SaidCheck(new PastLine("[12-08 19:35] Move the tests out of the editor."), new Jev(new Against(), "jev-test", () => "k"), SaidCheck.Floor());
+        new ChatWindow(held, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2), check).Run();
+        // The answer is held back, so the producer is asked again, and the answer to that is held back too.
+        const string HeldBack = "nst: message 3: the answer is held back: its reading of his line \"cut the tests\" contradicts or ignores his line "
+            + "\"[12-08 19:35] Move the tests out of the editor.\" (Jev 0.9)";
+        Assert.Equal((ChatState.Refused, $"{HeldBack}; it stays open and the producer is asked to answer it again\n{HeldBack}; 2 answers to it were held back, so it is not asked again\n"),
+            (new ChatJournal(Path.Combine(root, "chat.json")).Records()[^1].State, held.Shown.ToString()));
+    }
+
+    /// <summary>His one past line, recalled for every turn.</summary>
+    sealed class PastLine(string line) : IHisLines
+    {
+        public IReadOnlyList<string> For(string hisLine, string reply) => [line];
+    }
+
+    /// <summary>A Jev that finds every reading against the line it is asked about.</summary>
+    sealed class Against : IJevTransport
+    {
+        public string Send(string request, string key) => new JsonObject
+        {
+            ["answers"] = new JsonObject(JsonNode.Parse(request)!["questions"]!.AsObject().Select(q => KeyValuePair.Create(q.Key, (JsonNode?)new JsonObject { ["noul"] = 0.9 }))),
+        }.ToJsonString();
     }
 
     /// <summary>A producer that writes what it is sent, and its answer, into a transcript file the way the agent does.</summary>
@@ -406,6 +430,57 @@ public sealed class ChatLinkTests : IDisposable
         var file = Path.Combine(root, "chat.json");
         File.WriteAllText(file, text);
         Assert.Contains(file, Assert.Throws<InvalidOperationException>(() => new ChatJournal(file).Records()).Message);
+    }
+
+    [Fact]
+    public void A_journal_held_open_for_reading_for_a_moment_does_not_fail_the_next_put()
+    {
+        var file = Path.Combine(root, "chat.json");
+        new ChatJournal(file).Put(new ChatRecord(1, "a", ChatState.Typed, -1));
+        var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // The reader lets go when Put's first move is refused, not after a set time, so the next try finds the file free.
+        var refused = 0;
+        var chat = new ChatJournal(file, () => { if (++refused == 1) held.Dispose(); });
+        try { chat.Put(new ChatRecord(2, "b", ChatState.Typed, -1)); }
+        finally { held.Dispose(); }
+        Assert.True(refused > 0, "the reader held open did not refuse the move");
+        Assert.Equal([1L, 2L], chat.Records().Select(r => r.Id));
+    }
+
+    [Fact]
+    public async Task A_journal_another_process_reads_while_the_window_writes_it_takes_every_put()
+    {
+        var file = Path.Combine(root, "chat.json");
+        var chat = new ChatJournal(file);
+        chat.Put(new ChatRecord(1, "a", ChatState.Typed, -1));
+        using var stop = new CancellationTokenSource();
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // nst order reads the journal through its own ChatJournal while the window replaces the file, until the Puts end.
+        var reads = 0;
+        var reader = Task.Factory.StartNew(() =>
+        {
+            do { new ChatJournal(file).Records(); Interlocked.Increment(ref reads); firstRead.TrySetResult(); } while (!stop.IsCancellationRequested);
+        }, TaskCreationOptions.LongRunning);
+        // A reader that fails before its first read ends the wait and fails the test with its error.
+        if (await Task.WhenAny(firstRead.Task, reader) == reader) await reader;
+        // The window keeps writing until the reader has read twenty times since the writes began, so reads fall between
+        // the writes however the threads run.
+        var before = Volatile.Read(ref reads);
+        var lastId = 1;
+        try
+        {
+            while (lastId < 200 || Volatile.Read(ref reads) - before < 20)
+            {
+                // A reader that stopped with an error fails the test with that error.
+                if (reader.IsCompleted) await reader;
+                if (lastId >= 2000) Assert.Fail("the reader did not read 20 times while the window wrote");
+                chat.Put(new ChatRecord(++lastId, "b", ChatState.Typed, -1));
+            }
+        }
+        finally { stop.Cancel(); }
+        await reader;
+        Assert.True(Volatile.Read(ref reads) - before >= 20);
+        Assert.Equal(lastId, chat.Records().Count);
     }
 
     [Fact]
