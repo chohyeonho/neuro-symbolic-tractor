@@ -80,7 +80,10 @@ public sealed partial class ChatWindow
     }
 
     /// <summary>Whether a transcript text is the message, whatever line ends or outer white space the producer's side gave it.</summary>
-    internal static bool Same(string transcript, string message) => Plain(transcript) == Plain(message);
+    /// <remarks>Keys already standing in the producer's input line when the message was typed come before it there, so a
+    /// transcript text that ends with the whole message is the message too.</remarks>
+    internal static bool Same(string transcript, string message) =>
+        Plain(message) is { Length: > 0 } said && Plain(transcript) is var got && (got == said || got.EndsWith(said, StringComparison.Ordinal));
 
     static string Plain(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
 }

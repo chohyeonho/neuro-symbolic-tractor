@@ -56,7 +56,7 @@ public sealed class Transcript(string file)
     /// own uuid and its parent's in the agent's chain of lines, the owner's message that chain runs back to, what it says
     /// about a stopping reply before it, and the guard's reasons on a denied line.</summary>
     sealed record Line(string Role, string Text, string? Message, bool Stops, string? Uuid = null, string? Parent = null, int? Owner = null,
-        Says After = Says.Ended, IReadOnlyList<string>? Denied = null);
+        Says After = Says.Ended, IReadOnlyList<string>? Denied = null, string? Told = null);
 
     /// <summary>What a line says about a stopping reply before it: that the turn ended there, nothing yet, or that a Stop hook
     /// blocked the stop and the turn goes on.</summary>
@@ -90,7 +90,7 @@ public sealed class Transcript(string file)
             var line = lines[i];
             if (line.Role == "user") entries.Add(new(i, "user", line.Text, false, i));
             else if (line.Role == "denied") entries.AddRange(line.Denied!.Select(reason => new TranscriptEntry(i, "denied", reason, false, line.Owner)));
-            else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner));
+            else if (line.Role == "assistant") entries.Add(new(i, "assistant", line.Text, line.Stops && Ended(i), line.Owner, line.Told));
         }
         return entries;
     }
@@ -202,7 +202,7 @@ public sealed class Transcript(string file)
             var said = content is JsonArray blocks ? string.Concat(blocks.Where(b => Text(b?["type"]) == "text").Select(b => Text(b?["text"]) ?? "")) : "";
             // A reply that asks for a tool goes on; any other stop reason ends the turn.
             var stop = Text(message["stop_reason"]);
-            return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use");
+            return new("assistant", said, Text(message["id"]), stop is not null && stop != "tool_use", Told: content is JsonArray calls ? Told(calls) : null);
         }
         return Other;
     }
@@ -240,6 +240,11 @@ public sealed class Transcript(string file)
         }
         return reasons;
     }
+
+    /// <summary>The line a tell to the producer among blocks carries, or null when none of them is one.</summary>
+    static string? Told(JsonArray blocks) =>
+        blocks.Where(b => Text(b?["type"]) == "tool_use" && Text(b?["name"]) == "tell" && b?["input"]?["args"] is JsonArray { Count: 2 } args && Text(args[0]) == AgentPanes.ProducerTab)
+            .Select(b => Text(b!["input"]!["args"]![1])).LastOrDefault();
 
     static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }

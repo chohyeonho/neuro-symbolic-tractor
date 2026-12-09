@@ -176,6 +176,22 @@ public sealed class GuardTests : IDisposable
     public void Lets_a_delete_inside_a_protected_repository_outside_its_git_folder_run() =>
         Assert.Null(Reason("rm -rf .github bin", cwd: Repo));
 
+    /// <summary>Listing branches and reading the log only read the repository, so they run; a branch change does not.</summary>
+    [Theory]
+    [InlineData("git branch")]
+    [InlineData("git branch -vv")]
+    [InlineData("git branch -a")]
+    [InlineData("git log")]
+    [InlineData("git log --oneline -n 15 --all")]
+    [InlineData("git log -n 5")]
+    public void Lets_listing_branches_and_reading_the_log_run(string call) => Assert.Null(Reason(call));
+
+    [Theory]
+    [InlineData("git branch -D main")]
+    [InlineData("git branch -m main old")]
+    [InlineData("git branch topic")]
+    public void Refuses_a_branch_change(string call) => Assert.Contains("Allow.git", Reason(call));
+
     [Theory]
     [InlineData("curl https://example.com", "Allow.curl")]
     [InlineData("git push -f", "Allow.git")]

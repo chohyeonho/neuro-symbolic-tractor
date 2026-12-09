@@ -53,7 +53,12 @@ The consumer tab of order K is labeled `consumer-K`. Its agent runs behind the g
 `nst consumer` does, with the guard's hooks file, and opens no tab without the guard.
 
 In the consumer's transcript, the task is the `user` entry holding its text. The result is the first `assistant` entry
-after the task that ends the consumer's turn. A tool call the guard denied is an entry with role `denied`, whose text is
+after the task that ends the consumer's turn having sent the producer, with `tell`, the full path of an existing result
+document, which the record keeps beside the result. A turn ending before the task was taken, such as a fresh session's opening,
+is none of the order's. A turn that ends without that path is not the result: nst sends the consumer back to write its
+result document and prints an `nst: order K:` line saying so, which reaches the producer's input; after OrderHandTries
+such returns the order is Failed and its tab closed. The owner is asked nothing; the producer reads the consumer's tab
+itself with `nst consumer-tab <id>`, the last lines Herdr shows there, at most TabReadLines and within the output caps. A tool call the guard denied is an entry with role `denied`, whose text is
 the guard's reason.
 
 The handoff prints five kinds of line in its pane:
