@@ -36,5 +36,7 @@ public sealed class StoreTests : IDisposable
         Directory.CreateDirectory(store.Partial);
         Assert.Throws<UnauthorizedAccessException>(() => store.Record(new(1, 0, 0), approved: true, []));
         Assert.Equal(new Strategy(0.6f, 0.3f, 0.1f), new Store(Dir).Strategy());
+        // Nor is the candidate whose write failed recorded as approved.
+        Assert.Single(new Store(Dir).Records());
     }
 }
