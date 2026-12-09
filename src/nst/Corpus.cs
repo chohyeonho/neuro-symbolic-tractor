@@ -508,8 +508,9 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir, IReadOn
     /// counts when the file holds it or its path does, more when the file holds the word itself, not only its stem, and twice
     /// when its path names it, since a file named by a word is about it.
     /// The best score first, then more words named in the path, then the shorter
-    /// file, since a short file that names every word is about them and a long one may only pass them by.</summary>
-    public IReadOnlyList<(string Path, ulong Named)> Candidates(IReadOnlyList<string> query, int max)
+    /// file, since a short file that names every word is about them and a long one may only pass them by. within, when given, keeps
+    /// only the files whose path it holds true for, before the max is counted.</summary>
+    public IReadOnlyList<(string Path, ulong Named)> Candidates(IReadOnlyList<string> query, int max, Func<string, bool>? within = null)
     {
         var dictionary = Words();
         var bits = new Dictionary<int, ulong>();
@@ -521,6 +522,7 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir, IReadOn
         var best = new PriorityQueue<(string Path, ulong Named), (int Score, int ByPath, long Length)>(order);
         EachText((path, length, ids) =>
         {
+            if (within is not null && !within(path)) return;
             var byPath = PathBits(path, query);
             var named = byPath;
             foreach (var id in ids)

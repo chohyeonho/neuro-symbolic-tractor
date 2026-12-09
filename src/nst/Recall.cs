@@ -98,4 +98,55 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             return $"nst could not recall episodes for the line below: {e.Message}\n";
         }
     }
+
+    /// <summary>What nst hands the engine with his line beside the episodes: the sections of the theory and proven practice notes in
+    /// Home's wiki, its folders the TheoryFolders setting names, whose lines nst search ranks highest for his line, each with its
+    /// path, line and heading; empty when none names a word of it.</summary>
+    /// <remarks>The search ranking picks them by his words, so no model judges which to hand. One that cannot run says why in what it
+    /// hands, so the turn still goes on.</remarks>
+    public static string Grounds(string line)
+    {
+        try
+        {
+            var wiki = Path.Combine(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory), Settings.Value("HomeWiki"));
+            var folders = Settings.Value("TheoryFolders").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var index = CorpusIndex.Shared();
+            index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
+            var found = Lines(index, line, null, Settings.Positive("TheoryLimit"), path => Theory(path, wiki, folders));
+            if (found.Count == 0) return "";
+            var text = new System.Text.StringBuilder("nst found these sections of the theory and proven practice in the wiki for the line below:\n");
+            foreach (var l in found)
+            {
+                text.AppendLine($"- {l.Path}:{l.Line}{(Heading(l.Path, l.Line) is { } heading ? $", under {heading}" : "")}");
+                text.AppendLine($"  {l.Text}");
+            }
+            return text.ToString();
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return $"nst could not find the wiki's theory sections for the line below: {e.Message}\n";
+        }
+    }
+
+    /// <summary>Whether path is a note in wiki inside a folder one of folders names, at any depth, as engineering/wiki/decisions.</summary>
+    static bool Theory(string path, string wiki, string[] folders)
+    {
+        var relative = Path.GetRelativePath(wiki, path);
+        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative)) return false;
+        var parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        return parts[..^1].Any(p => folders.Contains(p, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The last Markdown heading at or above line number at in the file at path, the section that line is in; null when none.</summary>
+    static string? Heading(string path, int at)
+    {
+        string? heading = null;
+        try
+        {
+            foreach (var text in File.ReadLines(path).Take(at))
+                if (text.StartsWith('#') && text.TrimStart('#').StartsWith(' ')) heading = text.Trim();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        return heading;
+    }
 }

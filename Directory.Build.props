@@ -81,6 +81,11 @@
     <!-- The hippocampus: one JSON file per remembered episode, outside this repository, and how many episodes one turn recalls. -->
     <NstSetting Include="HippocampusDir" Value="~/.nst/hippocampus" />
     <NstSetting Include="RecallLimit" Value="3" />
+    <!-- The ground his line is weighed by: Home's wiki folder, the folders in it that hold theory and proven practice notes, at any
+         depth, and how many of their sections, ranked as search ranks, go with each of his lines. -->
+    <NstSetting Include="HomeWiki" Value=".wiki" />
+    <NstSetting Include="TheoryFolders" Value="references;decisions" />
+    <NstSetting Include="TheoryLimit" Value="3" />
     <!-- Recall and search read every text file under Home and the machine file's WorkRoots, leaving out its Output, through an
          index in StoreDir that a bake keeps by file stamp. CorpusQuotes is how many lines of those files one turn recalls and quotes,
          SearchPlaces how many places one search prints. Either starts a bake behind it when the index is older than CorpusFreshMs
