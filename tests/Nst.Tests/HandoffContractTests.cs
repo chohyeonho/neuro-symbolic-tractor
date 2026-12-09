@@ -744,6 +744,69 @@ public sealed class HandoffContractTests : IDisposable
         Drain(Make(after, tabs));
         return (before.Shown.ToString() + after.Shown, Journal(), tabs);
     }
+
+    /// <summary>A consumer that ends with "Ready." and no result document, as consumer-3 did, has not done the order: nst sends
+    /// it back to write one, and the producer hears of it through an nst line; the owner is asked nothing.</summary>
+    [Fact]
+    public void An_end_without_a_result_document_is_not_done_and_goes_back_to_the_consumer()
+    {
+        var tabs = new FakeTabs { Make = _ => new FakeConsumer { BareReplies = 1, Answer = _ => "Ready." } };
+        var pane = new FakePane();
+        Queue("write up the state");
+        Drain(Make(pane, tabs));
+        var consumer = tabs.Consumer("consumer-1");
+        Assert.Equal(["write up the state", Handoff.SendBack], consumer.Sends);
+        var record = Assert.Single(Journal());
+        Assert.Equal((OrderState.Done, 1, FakeConsumer.Document), (record.State, record.Returns, record.Report));
+        var shown = pane.Shown.ToString();
+        Assert.Contains($"nst: order 1: consumer-1 ended without a result document, so nst sent it back to write one (time 1 of {Limits.HandTries}); its last words: Ready.\n", shown);
+        Assert.DoesNotContain("?", shown);
+    }
+
+    [Fact]
+    public void A_consumer_that_never_sends_a_result_document_fails_after_the_hand_tries()
+    {
+        var tabs = new FakeTabs { Make = _ => new FakeConsumer { BareReplies = 99 } };
+        var pane = new FakePane();
+        Queue("write up the state");
+        Drain(Make(pane, tabs));
+        Assert.Equal(1 + Limits.HandTries, tabs.Consumer("consumer-1").Sends.Count);
+        var record = Assert.Single(Journal());
+        Assert.Equal(OrderState.Failed, record.State);
+        Assert.Contains($"ended {Limits.HandTries + 1} times without sending a result document's path", record.Reason);
+        Assert.DoesNotContain("?", pane.Shown.ToString());
+    }
+
+    /// <summary>A fresh consumer's opening ends before it takes the task, and that end is none of the order's.</summary>
+    [Fact]
+    public void An_opening_that_ends_before_the_task_is_taken_does_not_end_the_order()
+    {
+        var tabs = new FakeTabs { Make = _ => new FakeConsumer { Opening = "Ready." } };
+        var pane = new FakePane();
+        Queue("fix the typo");
+        Drain(Make(pane, tabs));
+        Assert.Equal(["fix the typo"], tabs.Consumer("consumer-1").Sends);
+        var record = Assert.Single(Journal());
+        Assert.Equal((OrderState.Done, "done: fix the typo", 0), (record.State, record.Result, record.Returns));
+    }
+
+    /// <summary>The producer reads a consumer's tab itself: its last lines, newest kept, within the line and character caps.</summary>
+    [Fact]
+    public void Consumer_tab_prints_the_last_lines_of_the_tab()
+    {
+        var tab = string.Join("\n", Enumerable.Range(1, 50).Select(i => $"line {i}")) + "\n";
+        string? Pane(string label) => label == "consumer-7" ? tab : null;
+        var output = new StringWriter();
+        Assert.Equal(0, Handoff.Tab(output, "7", Pane, 5, 10_000));
+        Assert.Equal("consumer-7: its last 5 of 50 lines\nline 46\nline 47\nline 48\nline 49\nline 50\n", output.ToString().ReplaceLineEndings("\n"));
+        output = new StringWriter();
+        Assert.Equal(0, Handoff.Tab(output, "7", Pane, 50, 100 + 3 * 8));
+        Assert.Equal("consumer-7: its last 3 of 50 lines\nline 48\nline 49\nline 50\n", output.ToString().ReplaceLineEndings("\n"));
+        output = new StringWriter();
+        Assert.Equal(1, Handoff.Tab(output, "8", Pane, 5, 10_000));
+        Assert.Contains("no tab consumer-8 is open", output.ToString());
+        Assert.Equal(1, Handoff.Tab(new StringWriter(), "x", Pane, 5, 10_000));
+    }
 }
 
 /// <summary>A clock a test moves by hand.</summary>
@@ -892,8 +955,16 @@ sealed class FakeConsumer : IConsumerLink
             else if (QueueFailed) Record(text);
             throw new InvalidOperationException("herdr agent prompt: exit 1 timeout");
         }
+        // A fresh session ends its opening turn before it takes the task, which lands some reads later.
+        if (Opening is { } said) { Opening = null; Bare(said); landing = (text, 3); return; }
         Record(text);
     }
+
+    /// <summary>The words a fresh session ends its opening turn with before it takes the first task, or null for none.</summary>
+    public string? Opening { get; set; }
+
+    /// <summary>How many of the next replies end the turn without sending a result document.</summary>
+    public int BareReplies { get; set; }
 
     /// <summary>Puts task in the transcript, then the refusals, then the result unless the consumer exits or waits for Reply.</summary>
     public void Record(string task)
@@ -901,11 +972,19 @@ sealed class FakeConsumer : IConsumerLink
         transcript.Add(new(transcript.Count, "user", task, false));
         foreach (var reason in Deny) Refuse(reason);
         if (ExitOnSend) { Exited = true; return; }
-        if (Answer is { } answer) Reply(answer(task));
+        if (Answer is not { } answer) return;
+        if (BareReplies > 0) { BareReplies--; Bare(answer(task)); }
+        else Reply(answer(task));
     }
 
-    /// <summary>Puts a result that ends the consumer's turn in the transcript.</summary>
-    public void Reply(string result) => transcript.Add(new(transcript.Count, "assistant", result, true));
+    /// <summary>Puts a result that ends the consumer's turn in the transcript, sent with the path of an existing result document.</summary>
+    public void Reply(string result) => transcript.Add(new(transcript.Count, "assistant", result, true, Told: Document));
+
+    /// <summary>Puts a reply that ends the consumer's turn without sending a result document.</summary>
+    public void Bare(string result) => transcript.Add(new(transcript.Count, "assistant", result, true));
+
+    /// <summary>The result document a reply sends: a file that exists.</summary>
+    public static readonly string Document = typeof(FakeConsumer).Assembly.Location;
 
     /// <summary>Puts a tool call the guard denied, with its reason, in the transcript.</summary>
     public void Refuse(string reason) => transcript.Add(new(transcript.Count, "denied", reason, false));

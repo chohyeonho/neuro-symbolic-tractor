@@ -37,6 +37,9 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
     /// <summary>The result of a Done order.</summary>
     public string? Result { get; init; }
 
+    /// <summary>The path of the result document a Done order's consumer sent the producer.</summary>
+    public string? Report { get; init; }
+
     /// <summary>Why a Failed order failed, or why the last try was spent.</summary>
     public string? Reason { get; init; }
 
@@ -48,6 +51,9 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>Whether its end line was printed.</summary>
     public bool Reported { get; init; }
+
+    /// <summary>How many times its consumer ended without a result document and was sent back to write one.</summary>
+    public int Returns { get; init; }
 }
 
 /// <summary>One checked work order: the folder a consumer works in, and its task.</summary>
@@ -197,6 +203,8 @@ public sealed class OrderJournal
         if (r.HandedAt is { } at) node["handedAt"] = at.ToString("O", CultureInfo.InvariantCulture);
         if (r.SendFailedAt is { } failed) node["sendFailedAt"] = failed.ToString("O", CultureInfo.InvariantCulture);
         if (r.Result is not null) node["result"] = r.Result;
+        if (r.Report is not null) node["report"] = r.Report;
+        if (r.Returns > 0) node["returns"] = r.Returns;
         if (r.Reason is not null) node["reason"] = r.Reason;
         return node;
     }
@@ -219,6 +227,8 @@ public sealed class OrderJournal
             HandedAt = Moment("handedAt"),
             SendFailedAt = Moment("sendFailedAt"),
             Result = Optional<string>("result"),
+            Report = Optional<string>("report"),
+            Returns = o["returns"] is null ? 0 : Field<int>("returns"),
             Reason = Optional<string>("reason"),
             Waited = Field<bool>("waited"),
             Announced = Field<bool>("announced"),
@@ -292,6 +302,47 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return Status(output, new OrderJournal(OrderJournal.Of(session)), id);
     }
 
+    [NstAction("consumer-tab", "print the last lines order id's consumer tab shows, as Herdr reads them, so you see what its consumer did without asking the owner to look", 3)]
+    public static int Tab(TextWriter output, string id)
+    {
+        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+        var herdr = Herdr.Pinned();
+        string? Read(string label) =>
+            herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } tab && herdr.Agents(session).FirstOrDefault(a => a.Tab == tab).Pane is { Length: > 0 } pane
+                ? herdr.Read(new Herdr.Session(session, pane), pane)
+                : null;
+        return Tab(output, id, Read, Math.Min(Settings.Positive("TabReadLines"), Actions.MaxOutputLines - Actions.ReasonLines - 1), Actions.MaxOutputChars - Actions.ReasonChars);
+    }
+
+    /// <summary>Prints at most lines of the last lines read gives for order id's consumer tab, and no more characters than chars;
+    /// refused when id is no order id or its tab is not open.</summary>
+    public static int Tab(TextWriter output, string id, Func<string, string?> read, int lines, int chars)
+    {
+        if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+        {
+            output.WriteLine($"nst: consumer-tab takes an order id, not {ChatWindow.Line(id)}");
+            return 1;
+        }
+        var label = $"consumer-{n}";
+        if (read(label) is not { } text)
+        {
+            output.WriteLine($"nst: no tab {label} is open; order-status {n} tells how its order ended");
+            return 1;
+        }
+        var all = text.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Select(ChatWindow.Escaped).ToArray();
+        // The last lines that fit the caps, so the newest ones are never the ones cut.
+        var kept = new List<string>();
+        var left = chars - 100;
+        for (var i = all.Length - 1; i >= 0 && kept.Count < lines && left - all[i].Length - 1 >= 0; i--)
+        {
+            kept.Insert(0, all[i]);
+            left -= all[i].Length + 1;
+        }
+        output.WriteLine($"{label}: its last {kept.Count} of {all.Length} lines");
+        foreach (var line in kept) output.WriteLine(line);
+        return 0;
+    }
+
     /// <summary>Prints order id's record from journal; refused when id names no journaled order.</summary>
     public static int Status(TextWriter output, OrderJournal journal, string id)
     {
@@ -302,6 +353,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         output.WriteLine($"order [{r.Id}]: {r.State} in {r.Folder}, tab {(r.State == OrderState.Queued ? "not opened yet" : Label(r))}");
         output.WriteLine("task: " + ChatWindow.Escaped(r.Task));
+        if (r.Report is not null) output.WriteLine("result document: " + ChatWindow.Escaped(r.Report));
         if (r.Result is not null) output.WriteLine("result: " + ChatWindow.Escaped(r.Result));
         if (r.Reason is not null) output.WriteLine("reason: " + ChatWindow.Line(r.Reason));
         return 0;
@@ -469,13 +521,19 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
     }
 
-    /// <summary>Prints the guard lines in link's transcript after r's mark, and ends r as Done when its result is there; true when it ended.</summary>
+    /// <summary>Prints the guard lines in link's transcript after r's mark, and ends r as Done once a turn of its consumer ended
+    /// having sent the producer an existing result document's path with tell, the order's result; a turn that ended without one
+    /// sends the consumer back to write it, OrderHandTries times, and then fails r. True when r ended.</summary>
+    /// <remarks>A turn that ends before the consumer took the task, such as its opening, is none of the order's.</remarks>
     bool Look(ref OrderRecord r, IConsumerLink link)
     {
         var entries = link.After(r.Mark).ToList();
-        var text = r.Task;
+        var (text, mark) = (r.Task, r.Mark);
         var task = entries.FindIndex(e => e.Role == "user" && ChatWindow.Same(e.Text, text));
         if (task >= 0) r = Put(r with { Mark = entries[task].Position + 1 });
+        // Read on from a task taken before the mark; one not taken yet, or taken only since entries were read, is read next step.
+        else if (!link.After(0).Any(e => e.Role == "user" && e.Position < mark && ChatWindow.Same(e.Text, text))) return false;
+        string? told = null;
         foreach (var e in entries.Skip(task + 1))
         {
             if (e.Role == "denied")
@@ -483,15 +541,35 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 Show($"guard [{r.Id}]: {ChatWindow.Escaped(e.Text)}\n");
                 r = Put(r with { Mark = e.Position + 1 });
             }
-            else if (e.Role == "assistant" && e.EndsTurn)
+            else if (e.Role == "assistant")
             {
-                r = Put(r with { State = OrderState.Done, Result = e.Text, Mark = e.Position + 1 });
-                End(r);
-                return true;
+                if (e.Told is { } line && Tell.Report(line)) told = line;
+                if (!e.EndsTurn) continue;
+                if (told is not null)
+                {
+                    r = Put(r with { State = OrderState.Done, Result = e.Text, Report = told, Mark = e.Position + 1 });
+                    End(r);
+                    return true;
+                }
+                r = Put(r with { Mark = e.Position + 1 });
+                if (r.Returns >= limits.HandTries)
+                {
+                    tabs.Close(Label(r));
+                    Fail(r, $"{Label(r)} ended {r.Returns + 1} times without sending a result document's path, so its tab was closed");
+                    return true;
+                }
+                // The producer hears of it through its input and reports it; the owner is asked nothing.
+                try { link.Send(SendBack); }
+                catch (InvalidOperationException ex) when (ex is not SessionGone) { Show($"nst: order {r.Id}: {Label(r)} could not be sent back: {ChatWindow.Line(ex.Message)}\n"); }
+                r = Put(r with { Returns = r.Returns + 1 });
+                Show($"nst: order {r.Id}: {Label(r)} ended without a result document, so nst sent it back to write one (time {r.Returns} of {limits.HandTries}); its last words: {ChatWindow.Line(e.Text)}\n");
             }
         }
         return false;
     }
+
+    /// <summary>What a consumer that ended without a result document is sent back.</summary>
+    public const string SendBack = "nst: your order is not done: no result document reached the producer. Write your result to a result document, send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
 
     /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.</summary>
     void Exited(OrderRecord r)
