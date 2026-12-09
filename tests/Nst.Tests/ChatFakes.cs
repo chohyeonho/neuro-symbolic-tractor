@@ -23,6 +23,17 @@ sealed class FakePane(params string[] lines) : IChatPane
     /// <summary>How long input goes on, typing nothing, after the last line, as an owner who has not typed yet.</summary>
     public int HoldMs { get; init; }
 
+    /// <summary>The longest a hold on HoldUntil waits before it ends input anyway.</summary>
+    public const int HoldFailsafeMs = 30_000;
+
+    /// <summary>When set, input goes on, typing nothing, after the last line until Done holds, as an owner who has not typed
+    /// while the window works; so the hold ends on what the window did, never on how fast it did it. Done is asked from the
+    /// window's input thread, so it reads only state that is safe to read from there.</summary>
+    public (string What, Func<bool> Done)? HoldUntil { get; init; }
+
+    /// <summary>Why a hold on HoldUntil ended without Done holding, or null when it held or there was none.</summary>
+    public string? HoldFailure { get; private set; }
+
     /// <summary>When set, a read after the last line throws, as a console whose input broke.</summary>
     public bool ReadFails { get; init; }
 
@@ -32,6 +43,8 @@ sealed class FakePane(params string[] lines) : IChatPane
         {
             if (ReadFails) throw new IOException("the handle is invalid");
             if (HoldMs > 0) Thread.Sleep(HoldMs);
+            if (HoldUntil is { } hold && !Wait.Until(hold.Done, HoldFailsafeMs, stepMs: 5))
+                HoldFailure = $"input was held {HoldFailsafeMs} ms, and {hold.What} did not happen in that time";
             return null;
         }
         return line == Unreadable ? throw new InvalidOperationException("the line holds bytes that are not UTF-8") : line;
@@ -58,6 +71,8 @@ sealed class FakeProducer : IProducerLink
 
     /// <summary>A message the producer took that reaches its transcript only after so many more reads of it.</summary>
     (string Text, int Reads)? landing;
+
+    volatile bool landed;
 
     /// <summary>Every text Send was handed, in order, the failed sends among them.</summary>
     public List<string> Sends { get; } = [];
@@ -128,7 +143,16 @@ sealed class FakeProducer : IProducerLink
     }
 
     /// <summary>Puts text in the transcript, as Record does, after reads more reads of it.</summary>
-    public void Land(string text, int reads) => landing = (text, reads);
+    public void Land(string text, int reads)
+    {
+        landing = (text, reads);
+        landed = false;
+    }
+
+    /// <summary>Whether the read that puts the message Land was given in the transcript has happened. That read returns the
+    /// message and its answer together, so the window has the answer before it next looks at its input. Safe to ask from
+    /// any thread.</summary>
+    public bool Landed => landed;
 
     public bool Running()
     {
@@ -184,7 +208,11 @@ sealed class FakeProducer : IProducerLink
         if (landing is { } l)
         {
             landing = l.Reads <= 1 ? null : (l.Text, l.Reads - 1);
-            if (landing is null) Record(l.Text);
+            if (landing is null)
+            {
+                Record(l.Text);
+                landed = true;
+            }
         }
         return transcript.Skip((int)position).ToList();
     }

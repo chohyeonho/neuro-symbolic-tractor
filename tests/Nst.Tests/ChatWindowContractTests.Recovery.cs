@@ -125,8 +125,10 @@ public sealed partial class ChatWindowContractTests
         var producer = new FakeProducer();
         new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
         producer.Land("hi", reads: 60);
-        var pane = new FakePane { HoldMs = 3000 };
+        // The owner types nothing until the transcript read that lands the message, however slow the reads before it are.
+        var pane = new FakePane { HoldUntil = ("the read that lands the message", () => producer.Landed) };
         Window(pane, producer).Run();
+        Assert.True(pane.HoldFailure is null, pane.HoldFailure);
         Assert.Empty(producer.Sends);
         Assert.Equal(1, producer.Delivered("hi"));
         var shown = pane.Shown.ToString();
