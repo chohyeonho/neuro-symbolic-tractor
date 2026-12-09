@@ -90,6 +90,9 @@ public sealed partial class OrderCheck(IReplyCheck said, Func<IReadOnlyList<stri
     [GeneratedRegex("\"([^\"]{6,})\"")]
     private static partial Regex Quoted();
 
+    /// <summary>The check nst order makes: said, with his messages read from chat each time it is asked.</summary>
+    public static OrderCheck Of(IReplyCheck said, ChatJournal chat) => new(said, () => [.. chat.Records().Select(r => r.Text)]);
+
     /// <summary>Whether his line is a question: it ends with a question mark.</summary>
     public static bool IsQuestion(string line) => line.TrimEnd() is { Length: > 0 } t && t[^1] is '?' or '？';
 

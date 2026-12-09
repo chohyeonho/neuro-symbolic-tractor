@@ -295,6 +295,20 @@ public sealed class SaidContractTests : IDisposable
     }
 
     [Fact]
+    public void S9_a_message_typed_after_his_question_that_the_producer_has_not_received_leaves_s10_on_the_question()
+    {
+        var chat = new ChatJournal(JournalFile);
+        chat.Put(new ChatRecord(1, BuildLog, ChatState.Printed, 0));
+        chat.Put(new ChatRecord(2, "Which branch is the build on?", ChatState.Unsent, -1, "the producer is not running"));
+        chat.Put(new ChatRecord(3, SaidCase.Newest, ChatState.Delivered, 1));
+        chat.Put(new ChatRecord(4, "Also keep the build log where it is.", ChatState.Typed, -1));
+        var expected = Ordering(new Rig(), BuildLog, SaidCase.Newest).Refusal(Order0150);
+        var rig = new Rig();
+        Assert.Equal(expected, OrderCheck.Of(rig.Check, chat).Refusal(Order0150));
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
     public void S9_with_no_message_of_his_the_order_goes_out_unchecked()
     {
         var rig = new Rig();

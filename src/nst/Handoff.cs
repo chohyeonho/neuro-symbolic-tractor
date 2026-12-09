@@ -279,7 +279,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         // The task is held against his newest chat message and his recalled lines before it is journaled (contracts/said-vs-answer.md).
         var chat = new ChatJournal(ChatJournal.Of(session));
         using var lines = new HippocampusLines(new EpisodeStore(), new Store(), () => new Embedder());
-        var check = new OrderCheck(new SaidCheck(lines, Jev.Configured(), SaidCheck.Floor(), "order"), () => [.. chat.Records().Select(r => r.Text)]);
+        var check = OrderCheck.Of(new SaidCheck(lines, Jev.Configured(), SaidCheck.Floor(), "order"), chat);
         return OrderIn(output, folder, task, new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured().TaskMax, check);
     }
 
