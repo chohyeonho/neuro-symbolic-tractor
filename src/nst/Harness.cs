@@ -74,7 +74,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
             text.AppendLine();
         }
-        text.AppendLine("You are an agent inside nst, a harness. You have no built-in tools: no shell, no grep, no file reading or writing of your own.");
+        text.AppendLine("You are an agent inside nst, a harness.");
         text.AppendLine("You act only through nst's tools. To call one, write a line of the form");
         text.AppendLine("TOOL {\"action\":\"<name>\",\"args\":[\"<arg>\", ...]}");
         text.AppendLine("You may write several TOOL lines in one reply; nst runs them in order and answers with one RESULT block per call.");
@@ -84,7 +84,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         text.AppendLine("Tools (nst actions; args in this order, optional ones may be left out):");
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
         text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session runs it first");
-        text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows; no shell, no other program");
+        text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows");
         text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
         text.AppendLine("- worker <folder> <task>  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel.");
         text.AppendLine();

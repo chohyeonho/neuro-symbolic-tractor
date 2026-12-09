@@ -286,13 +286,14 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task; the chat tab's handoff hands it on; print its id as JSON", 3)]
+    [NstAction("order", "journal a work order for a consumer agent: folder, a full path, and its task, written as " + OrderShape.Form + "; the consumer can do only what nst's actions allow; the chat tab's handoff hands it on; print its id as JSON", 3)]
     public static int Order(TextWriter output, string folder, string task)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         try
         {
+            if (OrderShape.Refusal(task) is { } shape) throw new InvalidOperationException(shape);
             var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax);
             var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
             id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
