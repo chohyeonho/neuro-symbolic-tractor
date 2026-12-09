@@ -167,6 +167,8 @@ public static partial class AgentSession
         var harness = Configured(agent, role == AgentPanes.ConsumerTab);
         // The producer's engine gets, with each line of the owner's, the episodes that line and its last answer recall.
         if (role == AgentPanes.ProducerTab) harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "");
+        // and the first pass of an episode for that line, so keeping one is a single remember call with only what needs judgment.
+        if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => new EpisodeStore().FirstPass(line, act, at));
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {

@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -79,8 +82,103 @@ public sealed partial class EpisodeStore(string dir)
         return episode;
     }
 
-    [NstAction("remember", "keep the episode in the JSON file in the hippocampus, replacing one with its id; when it corrects earlier kept episodes, list their ids in its corrects, and recall then brings back only it", 4)]
-    public static int Remember(TextWriter output, string file) => RememberIn(output, file, new EpisodeStore());
+    /// <summary>The folder where the first passes nst drafts for his lines wait for remember; All never reads it as episodes.</summary>
+    string Drafts => Path.Combine(dir, "first-pass");
+
+    /// <summary>The file first pass id is kept in.</summary>
+    string Draft(string id) => Path.Combine(Drafts, $"{id}.json");
+
+    /// <summary>Whether name is the id of a first pass waiting here.</summary>
+    public bool HoldsFirstPass(string name) => IdShape().IsMatch(name) && File.Exists(Draft(name));
+
+    /// <summary>How many first passes wait at most: drafting one more lets the oldest go, so this store alone releases them.</summary>
+    public const int FirstPassesKept = 50;
+
+    /// <summary>How much of my last answer the engine is shown with a first pass; the first pass keeps it whole.</summary>
+    const int ActShown = 300;
+
+    /// <summary>Drafts the first pass of an episode for his line, written at at, after act, my last answer, keeps it here under
+    /// an id from at, and returns what the engine is handed with the line: the first pass, and the one remember call that keeps
+    /// it with the fields that need judgment. A draft that cannot be written says why, and the turn goes on.</summary>
+    public string FirstPass(string line, string act, DateTime at)
+    {
+        try
+        {
+            Directory.CreateDirectory(Drafts);
+            var id = at.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture);
+            for (var n = 2; File.Exists(Draft(id)); n++) id = at.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + n.ToString(CultureInfo.InvariantCulture);
+            var draft = new Episode(id, new DateTimeOffset(at), new Situation([], line), act, Feeling.None, "", "", [], null, []);
+            var file = Draft(id);
+            var partial = $"{file}.{Environment.ProcessId}.partial";
+            File.WriteAllText(partial, JsonSerializer.Serialize(draft, Options).ReplaceLineEndings("\n") + "\n");
+            File.Move(partial, file, overwrite: true);
+            foreach (var old in new DirectoryInfo(Drafts).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc).Skip(FirstPassesKept)) old.Delete();
+            var shown = act.Length <= ActShown ? act : act[..ActShown] + $" ... ({act.Length - ActShown} more characters, kept whole in the first pass)";
+            var text = new StringBuilder();
+            text.AppendLine($"nst drafted the first pass of an episode for the line below, held as {id}:");
+            text.AppendLine($"- at: {draft.At:O}");
+            text.AppendLine("- his line: the line below, word for word");
+            text.AppendLine(act.Length > 0 ? $"- my last answer: {shown}" : "- my last answer: none yet in this session");
+            text.AppendLine("When the line points out a slip of mine, keep the episode with this one call, giving as its input only the fields left to fill:");
+            text.AppendLine($$$"""TOOL {"action":"remember","args":["{{{id}}}"],"input":"{\"broke\":\"<...>\",\"cause\":\"<...>\",\"shouldHaveDone\":\"<...>\",\"feeling\":\"<...>\",\"corrects\":[],\"situation\":{\"form\":[]}}"}""");
+            text.AppendLine("- broke: the principle line it broke, word for word; leave it out when it broke none");
+            text.AppendLine("- cause: the cause, in one sentence");
+            text.AppendLine("- shouldHaveDone: what I should have done");
+            text.AppendLine($"- feeling: {string.Join(", ", Enum.GetNames<Feeling>())}");
+            text.AppendLine("- corrects: the ids of earlier kept episodes it corrects, or none");
+            text.AppendLine("- situation.form: the words that give his line its form, which recall finds it by, or none");
+            if (act.Length == 0) text.AppendLine("- act: what I wrote that he points at, since this first pass holds no answer of mine");
+            return text.ToString().TrimEnd();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"nst could not draft the first pass of an episode for the line below: {e.Message}";
+        }
+    }
+
+    [NstAction("remember", "keep an episode in the hippocampus, replacing one with its id: episode is a JSON file holding it whole, or the id of the first pass nst drafted with his line, with the fields left to fill as the call's input, a JSON object; when it corrects earlier kept episodes, list their ids in its corrects, and recall then brings back only it", 4)]
+    public static int Remember(TextWriter output, string episode)
+    {
+        var store = new EpisodeStore();
+        return store.HoldsFirstPass(episode) ? RememberFirstPass(output, episode, Filled(), store) : RememberIn(output, episode, store);
+    }
+
+    /// <summary>The fields filled for a first pass, as the call's input; empty when nothing is piped in, so nst never waits on a keyboard.</summary>
+    static string Filled()
+    {
+        if (!Console.IsInputRedirected) return "";
+        using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, throwOnInvalidBytes: true));
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>Keeps first pass id in store with filled, a JSON object of the fields that need judgment, laid over it (an object
+    /// inside, such as situation, field by field), and prints its id, or prints why it cannot be kept.</summary>
+    public static int RememberFirstPass(TextWriter output, string id, string filled, EpisodeStore store)
+    {
+        JsonNode? node;
+        try
+        {
+            node = Settings.Json(File.ReadAllText(store.Draft(id)));
+            if (filled.Trim().Length > 0)
+            {
+                if (Settings.Json(filled) is not JsonObject fields) { output.WriteLine($"the fields filled for first pass {id} are not a JSON object"); return 1; }
+                if (node is JsonObject held) Lay(fields, held);
+            }
+        }
+        catch (JsonException e) { output.WriteLine($"the fields filled for first pass {id} are not JSON: {e.Message}"); return 1; }
+        catch (IOException e) { output.WriteLine($"first pass {id} cannot be read: {e.Message}"); return 1; }
+        return Keep(output, node, $"first pass {id}", store, "; give the fields left to fill as the call's input, a JSON object");
+    }
+
+    /// <summary>Lays fields over held: each field replaces the one of its name, and an object meets an object field by field.</summary>
+    static void Lay(JsonObject fields, JsonObject held)
+    {
+        foreach (var (name, value) in fields.ToList())
+        {
+            if (value is JsonObject inner && held[name] is JsonObject under) Lay(inner, under);
+            else held[name] = value?.DeepClone();
+        }
+    }
 
     /// <summary>Why episode cannot correct what it names among kept, or null when it can: each id it corrects must be an episode
     /// kept before it, so a mistyped id does not leave the stale episode recalled.</summary>
@@ -95,10 +193,20 @@ public sealed partial class EpisodeStore(string dir)
     /// <summary>Keeps the episode file holds in store and prints its id, or prints why it cannot be kept.</summary>
     public static int RememberIn(TextWriter output, string file, EpisodeStore store)
     {
-        Episode? episode;
-        try { episode = Settings.Json(File.ReadAllText(file)).Deserialize<Episode>(Options); }
+        JsonNode? node;
+        try { node = Settings.Json(File.ReadAllText(file)); }
         catch (Exception e) when (e is JsonException or IOException) { output.WriteLine($"{file} is not an episode: {e.Message}"); return 1; }
-        if (Refusal(episode) is { } why) { output.WriteLine(why); return 1; }
+        return Keep(output, node, file, store, "");
+    }
+
+    /// <summary>Keeps the episode node holds in store and prints its id, or prints why it cannot be kept, naming source and adding
+    /// hint to a refusal of a part.</summary>
+    static int Keep(TextWriter output, JsonNode? node, string source, EpisodeStore store, string hint)
+    {
+        Episode? episode;
+        try { episode = node.Deserialize<Episode>(Options); }
+        catch (JsonException e) { output.WriteLine($"{source} is not an episode: {e.Message}"); return 1; }
+        if (Refusal(episode) is { } why) { output.WriteLine(why + hint); return 1; }
         if (Uncorrectable(episode!, store.All()) is { } wrong) { output.WriteLine(wrong); return 1; }
         store.Add(episode!);
         output.WriteLine($"{episode!.Id}: {store.Dir}");

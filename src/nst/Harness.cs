@@ -162,7 +162,17 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = check };
 
     /// <summary>This harness, with its turn check, handing the engine what recalled gives before each line.</summary>
-    public Harness Remembering(Func<string, string, string> recalled) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled };
+    public Harness Remembering(Func<string, string, string> recalled) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, FirstPass = FirstPass };
+
+    /// <summary>This harness, with its turn check and recall, handing the engine what firstPass gives with each line of the owner's.</summary>
+    public Harness Drafting(Func<string, string, DateTime, string> firstPass) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, FirstPass = firstPass };
+
+    /// <summary>What nst hands the engine with each line of the owner's, at a turn's start or during it, given the line, the
+    /// session's last act and the time he wrote it, such as the first pass of an episode; empty hands nothing.</summary>
+    public Func<string, string, DateTime, string>? FirstPass { get; init; }
+
+    /// <summary>What FirstPass gives for the owner's line text written at at, with a line end after it, or empty for any other line.</summary>
+    string Drafted(string text, DateTime? at) => at is { } written && FirstPass?.Invoke(text, lastAct, written) is { Length: > 0 } draft ? draft + "\n" : "";
 
     /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
     /// a line saying why refuses the end, and null lets it end.</summary>
@@ -225,7 +235,8 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null, DateTime? at = null, Func<IReadOnlyList<OwnerLine>>? arrived = null)
     {
         var line = at is { } written ? Stamped(text, written) : text;
-        var handed = Recalled?.Invoke(text, lastAct) is { Length: > 0 } recalled ? $"{recalled}\nThe line:\n{line}" : line;
+        var before = (Recalled?.Invoke(text, lastAct) is { Length: > 0 } recalled ? recalled + "\n" : "") + Drafted(text, at);
+        var handed = before.Length > 0 ? $"{before}The line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
         var refused = 0;
@@ -253,7 +264,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
             // His lines that came in during the turn go first, so he is heard in the next round, not only after the turn ends.
             if (arrived?.Invoke() is { Count: > 0 } his)
-                back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Stamped(h.Text, h.At))) + "\n\n" + back;
+                back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Drafted(h.Text, h.At) + Stamped(h.Text, h.At))) + "\n\n" + back;
             reply = engine.Turn(back, Seen());
         }
         var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";
