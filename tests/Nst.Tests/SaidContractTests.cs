@@ -403,5 +403,6 @@ public sealed class SaidRecallTests(InstalledModel model) : IDisposable
             "Which folder does the build log stay in?", "The build log folder was not named."));
         using var lines = new HippocampusLines(store, new Store(root), () => new Embedder(model.Home));
         Assert.Equal([SaidCase.Shown], lines.For(SaidCase.Newest, SaidCase.Wrong));
+        Assert.Equal([SaidCase.Shown], lines.For("How many are there?", SaidCase.Wrong));
     }
 }
