@@ -11,6 +11,8 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
     [NstAction("install", "publish nst as one exe into the folder the settings name and put that folder on the user PATH")]
     public static int Run(TextWriter output)
     {
+        // The installed nst reads the machine file, so it gets what nst knows, and the owner the lines for what only he knows, first.
+        if (!MachineSetup.Complete(Settings.Full(Settings.Value("MachineFile")), output)) return 1;
         var bin = Settings.Full(Settings.Value("NstBin"));
         if (!OperatingSystem.IsWindows())
             return new NstInstall(bin, () => Environment.GetEnvironmentVariable("PATH") ?? "", _ => output.WriteLine(ExportLine(bin)))

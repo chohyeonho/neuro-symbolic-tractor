@@ -143,7 +143,14 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         var exe = PinIn(pinned, home);
         var machine = InHome(home, "MachineFile");
         Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
-        File.WriteAllText(machine, new System.Text.Json.Nodes.JsonObject { ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("git", "--version"), ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work), ["GuardArguments"] = new System.Text.Json.Nodes.JsonArray("--settings", "{hooks}") }.ToJsonString());
+        static System.Text.Json.Nodes.JsonArray List(params string[] items) => new([.. items.Select(i => System.Text.Json.Nodes.JsonValue.Create(i))]);
+        var keys = new System.Text.Json.Nodes.JsonObject
+        {
+            ["AgentProgram"] = List("git", "--version"), ["WorkFolder"] = List(work), ["GuardArguments"] = List("--settings", "{hooks}"),
+            ["AgentSessionFolder"] = List(Path.Combine(home, "sessions")), ["AgentTranscriptFolder"] = List(Path.Combine(home, "transcripts")),
+            ["ProtectedRepos"] = List(Path.Combine(home, "repo")), ["AiCredit"] = List("credit"),
+        };
+        File.WriteAllText(machine, keys.ToJsonString());
 
         System.Text.Json.Nodes.JsonNode Nst(params string[] args) => RunNst(home, root, args);
         IEnumerable<string?> Attach(System.Text.Json.Nodes.JsonNode reply) => Assert.IsType<System.Text.Json.Nodes.JsonArray>(reply["attach"]).Select(a => (string?)a);
@@ -160,6 +167,15 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
             Assert.Equal(name, (string?)found["session"]);
             Assert.False((bool)found["opened"]!);
             Assert.Equal([exe, "session", "attach", name], Attach(found));
+            Assert.Null(opened["restart"]);
+            Assert.Null(found["restart"]);
+            // Once the machine file changes, the running session's panes still hold the one they started with, and nst up says so.
+            keys["AiCredit"] = List("credit", "another");
+            File.WriteAllText(machine, keys.ToJsonString());
+            var changed = Nst("up");
+            Assert.False((bool)changed["opened"]!);
+            Assert.Contains($"the agents' session {name} was started with an older machine file", (string?)changed["restart"]);
+            Assert.Contains("every pane must restart", (string?)changed["restart"]);
             // nst consumer, which reads the same machine file, opens its tab in that session.
             var consumer = Nst("consumer", work, "worker");
             Assert.Equal(name, (string?)consumer["session"]);
