@@ -39,9 +39,10 @@ public sealed class FeelingConverter : JsonConverter<Feeling>
 /// <summary>His line that started an episode: the words that give it its form, such as a presumption or a why, and the line as he wrote it.</summary>
 public sealed record Situation(string[] Form, string Words);
 
-/// <summary>An explanation remembered beside the knowledge: his line, my act and feeling, the cause in one sentence, what I should
-/// have done, and the related episode ids. Episodes with the same cause are linked, so recalling one brings the other.</summary>
-public sealed record Episode(string Id, DateTimeOffset At, Situation Situation, string Act, Feeling Feeling, string Cause, string ShouldHaveDone, string[] Related)
+/// <summary>An explanation remembered beside the knowledge: his line, my act (what I wrote) and feeling, the cause in one sentence,
+/// what I should have done, the related episode ids, and, for a slip he pointed out, the principle line it broke, word for word.
+/// Episodes with the same cause are linked, so recalling one brings the other.</summary>
+public sealed record Episode(string Id, DateTimeOffset At, Situation Situation, string Act, Feeling Feeling, string Cause, string ShouldHaveDone, string[] Related, string? Broke = null)
 {
     /// <summary>The cause as a key: case, spacing and a closing period do not make two causes differ.</summary>
     public string CauseKey => string.Join(' ', Cause.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.');
@@ -51,10 +52,11 @@ public sealed record Episode(string Id, DateTimeOffset At, Situation Situation, 
         episodes.ToDictionary(e => e.Id, e => episodes.Where(o => o.Id != e.Id
             && (e.Related.Contains(o.Id) || o.Related.Contains(e.Id) || (e.CauseKey.Length > 0 && o.CauseKey == e.CauseKey))).Select(o => o.Id).ToArray());
 
-    /// <summary>The episode as knowledge the Consumer ranks: his line and my act as its text, the form of his line and my feeling
-    /// as its keywords, and the episodes it is linked to as its relations.</summary>
+    /// <summary>The episode as knowledge the Consumer ranks: his line, my act and the principle line it broke as its text, the form
+    /// of his line (cue words, which may come from any of the three) and my feeling as its keywords, and the episodes it is linked
+    /// to as its relations.</summary>
     public Knowledge Passage(string[] linked) =>
-        new(Id, $"{Situation.Words}\n{Act}", [.. Situation.Form, .. Feeling == Feeling.None ? Array.Empty<string>() : [Keyword(Feeling)]], linked);
+        new(Id, $"{Situation.Words}\n{Act}{(Broke is null ? "" : "\n" + Broke)}", [.. Situation.Form, .. Feeling == Feeling.None ? Array.Empty<string>() : [Keyword(Feeling)]], linked);
 
     /// <summary>A feeling as the word a query names it by.</summary>
     public static string Keyword(Feeling feeling) => feeling.ToString().ToLowerInvariant();
