@@ -7,8 +7,8 @@ producer tells the owner in its own words.
 ## Scope
 
 The owner writes in plain words; the chat window has no command of its own for work. The producer agent reads the
-message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <task>`
-in its own pane. The action checks the order, journals it, prints its id as JSON and returns at once.
+message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <task> [--research]`
+in its own pane, adding `--research` when the consumer only researches and changes nothing. The action checks the order, journals it, prints its id as JSON and returns at once.
 
 The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
 consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
@@ -32,7 +32,7 @@ The clauses below describe the handoff through these parts:
 
 | Part | What it is |
 |---|---|
-| `WorkOrder` | one checked order: its folder and its task |
+| `WorkOrder` | one checked order: its folder, its task, and whether its consumer only researches |
 | `OrderJournal` | the JSON file holding every order and its state |
 | `IConsumerTabs` | the agents' session as the handoff sees it: opening, finding and closing consumer tabs |
 | `IConsumerLink` | one consumer agent: whether it runs, sending it the task, reading its transcript |
@@ -50,7 +50,10 @@ The clauses below describe the handoff through these parts:
 | `ChatDeliveryMs` | how long a failed send is looked for in the consumer's transcript (C12); the chat window's setting |
 
 The consumer tab of order K is labeled `consumer-K`. Its agent runs behind the guard: `IConsumerTabs.Open` starts it as
-`nst consumer` does, with the guard's hooks file, and opens no tab without the guard.
+`nst consumer` does, with the guard's hooks file, and opens no tab without the guard. A research order's consumer runs
+`nst agent research`, a consumer whose engine is the machine file's `SonnetProgram`; every other runs `nst agent consumer`
+on `AgentProgram`. The journal keeps `research` on the order, so `consumer-reopen` and a restart by `nst up` bring it back
+on the same engine.
 
 In the consumer's transcript, the task is the `user` entry holding its text. The result is the first `assistant` entry
 after the task that ends the consumer's turn having sent the producer, with `tell`, the full path of an existing result

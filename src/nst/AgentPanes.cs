@@ -14,6 +14,12 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The producer's tab label, and the label a consumer tab takes when the producer names none.</summary>
     public const string ProducerTab = "producer", ConsumerTab = "consumer";
 
+    /// <summary>The role nst agent takes for a consumer that only researches: a consumer in all but its engine, which is SonnetProgram.</summary>
+    public const string ResearchRole = "research";
+
+    /// <summary>The argument with which the producer says, as it opens a consumer or a worker, that it only researches.</summary>
+    public const string ResearchFlag = "--research";
+
     /// <summary>The chat tab's label: nst up opens it beside the session's first tab, running nst chat.</summary>
     public const string ChatTab = "chat";
 
@@ -364,13 +370,22 @@ public sealed class AgentPanes(Herdr herdr)
 
     /// <summary>The program every agent tab runs: nst agent, nst being the harness that owns the loop and the only tools, and
     /// AgentProgram its engine with no tool of its own.</summary>
-    /// <remarks>Without AgentProgram it refuses with an InvalidOperationException, since the session would have no engine.</remarks>
-    public static IReadOnlyList<string> AgentLaunch(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, bool consumer = false)
+    /// <remarks>Without AgentProgram it refuses with an InvalidOperationException, since the session would have no engine. A research
+    /// consumer runs nst agent research, which picks SonnetProgram itself, so the tab line says the kind and never the model.</remarks>
+    public static IReadOnlyList<string> AgentLaunch(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, bool consumer = false, bool research = false)
     {
-        if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0) throw new InvalidOperationException(NoAgentProgram);
+        if (MachineSetup.Engine(machine, sonnet: false) is null) throw new InvalidOperationException(NoAgentProgram);
         // A consumer's turn ends only once its answer reached the producer's input.
-        return NstProgram("agent", consumer ? ConsumerTab : ProducerTab);
+        return NstProgram("agent", research ? ResearchRole : consumer ? ConsumerTab : ProducerTab);
     }
+
+    /// <summary>Whether a research argument says research: true for ResearchFlag, false when left out; any other text is refused.</summary>
+    public static bool Researches(string research) => research switch
+    {
+        "" => false,
+        ResearchFlag => true,
+        _ => throw new InvalidOperationException($"research is {ResearchFlag} when the work only researches, or left out; not {research}"),
+    };
 
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's Home or else this folder, or find it running, and attach", 8)]
     public static int Launch(TextWriter output)
@@ -401,7 +416,8 @@ public sealed class AgentPanes(Herdr herdr)
         foreach (var tab in stopped)
         {
             if (tab.Session is null) { reopened.Add($"nst: the {tab.Label} tab ran no nst agent, so it was not opened again"); continue; }
-            try { panes.Consumer(NstProgram("agent", ConsumerTab, tab.Session), name, tab.Folder, tab.Label); }
+            // A consumer of a research order comes back on the engine it had.
+            try { panes.Consumer(NstProgram("agent", Handoff.Role(OrderJournal.Of(name), tab.Session), tab.Session), name, tab.Folder, tab.Label); }
             catch (InvalidOperationException e) { reopened.Add($"nst: the {tab.Label} tab was not opened again: {e.Message}"); }
         }
         // With no chat tab, no handoff runs: an order left from before this nst up waits for the producer to look at it, unless its
@@ -433,12 +449,12 @@ public sealed class AgentPanes(Herdr herdr)
         return 0;
     }
 
-    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, running nst agent, and print the tab, its pane and its folder as JSON", 3)]
-    public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab)
+    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, running nst agent, and print the tab, its pane and its folder as JSON; research, as --research, when the consumer only researches, so it runs SonnetProgram", 3)]
+    public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab, string research = "")
     {
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is null) return 1;
-        var program = AgentLaunch(machine, consumer: true);
+        var program = AgentLaunch(machine, consumer: true, research: Researches(research));
         var session = SessionName(Home(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });
