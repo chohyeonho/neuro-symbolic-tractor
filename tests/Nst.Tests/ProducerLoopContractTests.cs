@@ -139,8 +139,10 @@ public sealed class ProducerLoopContractTests : IDisposable
         Problem[] problems = [new("alpha", ["a"]), new("meaning", ["b"])];
         var current = new Strategy(0f, 1f, 0f);
         var cpu = new Producer(new Consumer(pieces, embedder, new Gpu("nst_score_missing"), 1), Step).Propose(problems, current);
-        var shared = new Producer(new Consumer(pieces, embedder, Gpu.Shared, 1), Step).Propose(problems, current);
         Assert.Equal(new Strategy(0.25f, 0.75f, 0f), cpu[0]);
+        // Without CUDA the shared Gpu is the CPU too, and the parity would compare the CPU with itself.
+        if (Gpu.Shared.Fallback is { } why) Assert.Skip($"this machine scores on the CPU: {why}");
+        var shared = new Producer(new Consumer(pieces, embedder, Gpu.Shared, 1), Step).Propose(problems, current);
         Assert.Equal(cpu, shared);
     }
 
