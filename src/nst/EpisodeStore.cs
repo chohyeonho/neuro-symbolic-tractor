@@ -41,6 +41,7 @@ public sealed partial class EpisodeStore(string dir)
         { ShouldHaveDone: null or "" } => $"episode {episode.Id} needs what I should have done",
         { Related: null } => $"episode {episode.Id} needs its related ids, even none",
         _ when episode.Related.Any(string.IsNullOrWhiteSpace) => $"episode {episode.Id} has an empty related id",
+        { Broke: { } broke } when string.IsNullOrWhiteSpace(broke) => $"episode {episode.Id} names an empty principle line it broke; leave broke out when it broke none",
         _ => null,
     };
 

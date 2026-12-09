@@ -158,9 +158,19 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     /// <summary>This harness with check as its turn check in place of its own.</summary>
     public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = check };
 
+    /// <summary>This harness, with its turn check, handing the engine what recalled gives before each line.</summary>
+    public Harness Remembering(Func<string, string, string> recalled) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled };
+
     /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
     /// a line saying why refuses the end, and null lets it end.</summary>
     public Func<IReadOnlyList<ToolCall>, string, string, string?>? TurnCheck { get; init; }
+
+    /// <summary>What nst hands the engine before a line that begins a turn, given that line and the session's last act, such as
+    /// the episodes the line recalls; empty hands nothing. The engine gets it with the line, so no model chooses to look.</summary>
+    public Func<string, string, string>? Recalled { get; init; }
+
+    /// <summary>The last answer this harness's session gave, the act a recall reads beside the next line.</summary>
+    string lastAct = "";
 
     /// <summary>How many times one turn's end is refused before it ends anyway.</summary>
     public const int TurnRefusals = 2;
@@ -203,7 +213,8 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.</remarks>
     public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null)
     {
-        var reply = engine.Turn(text);
+        var handed = Recalled?.Invoke(text, lastAct) is { Length: > 0 } recalled ? $"{recalled}\nThe line:\n{text}" : text;
+        var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
         var refused = 0;
         for (var round = 0; round < maxRounds; round++)
@@ -219,7 +230,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
                     continue;
                 }
                 show?.Invoke(new(null, reply));
-                return reply;
+                return lastAct = reply;
             }
             var results = new string[calls.Count];
             // Workers in one reply run side by side; every other call runs in order, since an edit may need the read before it.
