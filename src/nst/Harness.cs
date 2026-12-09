@@ -65,20 +65,45 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         return text.ToString();
     }
 
+    /// <summary>Checks a turn about to end, given the calls in it that passed: a line saying why refuses the end, and null lets it end.</summary>
+    public Func<IReadOnlyList<ToolCall>, string?>? TurnCheck { get; init; }
+
+    /// <summary>How many times one turn's end is refused before it ends anyway.</summary>
+    public const int TurnRefusals = 2;
+
+    /// <summary>The check a consumer's turn gets: its answer must reach the producer's input through tell before the turn ends.</summary>
+    public static string? ToldProducer(IReadOnlyList<ToolCall> passed) =>
+        passed.Any(c => c.Action == "tell" && c.Args.Count == 2 && c.Args[0] == AgentPanes.ProducerTab) ? null
+            : "nst refuses to end this turn: a consumer reports to the producer's input, not only in this tab; write your answer to a result document, then send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
+
     /// <summary>Asks the model in engine text, running every tool it calls in folder until it answers; each step goes to show.</summary>
     /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.</remarks>
     public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null)
     {
         var reply = engine.Turn(text);
+        var passed = new List<ToolCall>();
+        var refused = 0;
         for (var round = 0; round < maxRounds; round++)
         {
             var (calls, unread) = Calls(reply);
-            if (calls.Count == 0 && unread.Count == 0) { show?.Invoke(new(null, reply)); return reply; }
+            if (calls.Count == 0 && unread.Count == 0)
+            {
+                // A turn the check refuses goes back to the model with why, a bounded number of times, so it never ends silently.
+                if (TurnCheck?.Invoke(passed) is { } why && refused++ < TurnRefusals)
+                {
+                    show?.Invoke(new(null, why));
+                    reply = engine.Turn(why);
+                    continue;
+                }
+                show?.Invoke(new(null, reply));
+                return reply;
+            }
             var results = new string[calls.Count];
             // Workers in one reply run side by side; every other call runs in order, since an edit may need the read before it.
             var workers = Enumerable.Range(0, calls.Count).Where(i => calls[i].Action == "worker").ToList();
             Parallel.ForEach(workers, i => results[i] = Result(calls[i], folder, show));
             for (var i = 0; i < calls.Count; i++) if (calls[i].Action != "worker") results[i] = Result(calls[i], folder, show);
+            for (var i = 0; i < calls.Count; i++) if (results[i].StartsWith($"RESULT {calls[i].Action} exit 0", StringComparison.Ordinal)) passed.Add(calls[i]);
             var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
             reply = engine.Turn(back);
         }

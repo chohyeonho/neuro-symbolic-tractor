@@ -302,7 +302,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         return m;
     }
 
-    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and prints their lines here", 8)]
+    [NstAction("chat", "run the chat window in this terminal: each message typed goes to the producer agent of the agents' session, and its answer prints here; beside it, the handoff hands nst order's work orders to consumer tabs and logs their lines; a consumer's answer goes to the producer through tell, never into the chat", 8)]
     public static int Open(TextWriter output)
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -322,13 +322,22 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         try { if (!one.WaitOne(0)) { output.WriteLine($"nst: another chat window runs for the agents' session {session}"); return 1; } }
         catch (AbandonedMutexException) { }
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
+        System.Diagnostics.Process? view = null;
         try
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             using var console = ChatConsole.Standard();
-            // The handoff prints its order lines in the same pane, so both write through one lock.
-            var pane = new LockedPane(console);
-            var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
+            IChatPane pane = console;
+            // With skim on this machine, the conversation is skim's window: this pane shows it, the input pane below sends to it.
+            if (WindowLedger.Skim(machine) is { } skim)
+            {
+                var folder = WindowLedger.Folder(session);
+                pane = new WindowLedger(folder);
+                view = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(skim, ["window", "show", "--dir", folder]) { UseShellExecute = false });
+            }
+            // The chat holds only the owner and the producer: the handoff logs its lines and types a failed order into the producer's pane.
+            var inbox = new ProducerInbox(new OrderLog(OrderLog.Of(session)), new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files).Send);
+            var handoff = HandoffLoop.Over(inbox, herdr, session, machine, files);
             handoff.Start();
             try { new ChatWindow(pane, link, journal, limits).Run(); }
             finally { handoff.Stop(); }
@@ -336,6 +345,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
         finally
         {
+            try { view?.Kill(); } catch (InvalidOperationException) { }
             (Console.InputEncoding, Console.OutputEncoding) = (inCode, outCode);
             one.ReleaseMutex();
         }

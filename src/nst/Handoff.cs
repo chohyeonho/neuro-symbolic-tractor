@@ -285,6 +285,28 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
+    [NstAction("order-status", "print what the order journal holds for order id: its state, its consumer tab, and its result or why it failed; look an order up here yourself before you answer about it", 3)]
+    public static int Status(TextWriter output, string id)
+    {
+        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), Environment.CurrentDirectory));
+        return Status(output, new OrderJournal(OrderJournal.Of(session)), id);
+    }
+
+    /// <summary>Prints order id's record from journal; refused when id names no journaled order.</summary>
+    public static int Status(TextWriter output, OrderJournal journal, string id)
+    {
+        if (!long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || journal.Records().FirstOrDefault(r => r.Id == n) is not { } r)
+        {
+            output.WriteLine($"nst: no order {ChatWindow.Line(id)} in the order journal");
+            return 1;
+        }
+        output.WriteLine($"order [{r.Id}]: {r.State} in {r.Folder}, tab {(r.State == OrderState.Queued ? "not opened yet" : Label(r))}");
+        output.WriteLine("task: " + ChatWindow.Escaped(r.Task));
+        if (r.Result is not null) output.WriteLine("result: " + ChatWindow.Escaped(r.Result));
+        if (r.Reason is not null) output.WriteLine("reason: " + ChatWindow.Line(r.Reason));
+        return 0;
+    }
+
     /// <summary>Moves every open order, in id order, as far as it can go now, printing its lines.</summary>
     /// <remarks>Returns false once no order is open, or when it stopped because the pane closed or the session is gone; it never throws for either.</remarks>
     public bool Step()
@@ -522,6 +544,67 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 }
 
+/// <summary>Where nst chat's handoff writes its lines: a file beside the order journal, so the chat shows only the owner and
+/// the producer, and the producer reads an order through order-status.</summary>
+public sealed class OrderLog(string file) : IChatPane
+{
+    /// <summary>The order log of the agents' session, beside its order journal.</summary>
+    public static string Of(string session) => Path.ChangeExtension(OrderJournal.Of(session), ".log");
+
+    public string? ReadLine() => null;
+
+    public void Write(string text) =>
+        File.AppendAllText(file, $"[{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}] {text}", new UTF8Encoding(false));
+}
+/// <summary>Where nst chat's handoff writes: every line into the order log, and an order that failed typed as one line into the
+/// producer's pane, so the producer hears it and the chat never shows it.</summary>
+/// <remarks>A consumer's answer reaches the producer from the consumer itself, through tell, which its turn cannot end without.</remarks>
+public sealed class ProducerInbox(IChatPane log, Action<string> tell) : IChatPane
+{
+    public string? ReadLine() => null;
+
+    public void Write(string text)
+    {
+        log.Write(text);
+        if (!text.StartsWith("nst: order ", StringComparison.Ordinal)) return;
+        var line = text.TrimEnd('\n');
+        // A producer that is not running misses the line; the order log and order-status still hold it.
+        try { tell(line); }
+        catch (InvalidOperationException e) { log.Write($"nst: the producer was not told ({ChatWindow.Line(e.Message)}): {line}\n"); }
+    }
+}
+
+/// <summary>The one-line channel between the agents of the session, as the handoff uses it: a line typed into another agent's pane, then Enter.</summary>
+public static class Tell
+{
+    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: line is only the full path of an existing result document, typed into its input; any other text is refused", 3)]
+    public static int Run(TextWriter output, string tab, string line)
+    {
+        var machine = Settings.Machine();
+        var session = AgentPanes.SessionName(AgentPanes.WorkFolder(machine, Environment.CurrentDirectory));
+        return Send(output, tab, line, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
+    }
+
+    /// <summary>Sends line to the agent of tab through send; refused for the chat tab and for anything but one line of text.</summary>
+    public static int Send(TextWriter output, string tab, string line, Action<string> send)
+    {
+        if (tab == AgentPanes.ChatTab) { output.WriteLine($"nst: the {AgentPanes.ChatTab} tab is the owner's; tell takes the producer or a consumer tab"); return 1; }
+        // Sessions do not talk to each other, so neither context grows without end: a line between them is only a finished work report.
+        if (!Report(line)) { output.WriteLine(NotReport); return 1; }
+        try { send(line); }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        output.WriteLine($"told {tab}");
+        return 0;
+    }
+
+    /// <summary>Why tell refused a line that is not a report.</summary>
+    public const string NotReport = "nst: tell carries only a work report between sessions: one line that is the full path of an existing result document, with no other words; acknowledgements, agreement and questions are refused";
+
+    /// <summary>Whether line is a report: one line that is nothing but the full path of a file that exists.</summary>
+    public static bool Report(string line) =>
+        line.Length > 0 && !line.Any(char.IsControl) && line == line.Trim() && Path.IsPathFullyQualified(line) && File.Exists(line);
+}
+
 /// <summary>A chat pane whose writes take one lock, so the chat window and the handoff never interleave their text.</summary>
 public sealed class LockedPane(IChatPane pane) : IChatPane
 {
@@ -552,7 +635,7 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     {
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
         var startMs = Settings.Positive("HerdrTimeoutMs");
-        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine), files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
     }
 
     public void Start()
