@@ -126,7 +126,8 @@ public sealed class SaidContractTests : IDisposable
         var state = (string)request["state"]!;
         Assert.Contains(SaidCase.Newest, state);
         Assert.Contains(SaidCase.Wrong, state);
-        Assert.True(state.IndexOf(SaidCase.Shown, StringComparison.Ordinal) is >= 0 and var at && at < state.IndexOf(SaidCase.Unrelated, StringComparison.Ordinal), state);
+        Assert.Contains($"Case 0\nProblem: His newest line: {SaidCase.Newest}\nThe reply to it: {SaidCase.Wrong}\nRetrieved knowledge:\n- {SaidCase.Shown}\n\nCase 1\n", state);
+        Assert.EndsWith($"Retrieved knowledge:\n- {SaidCase.Unrelated}\n\n", state);
         Assert.All(request["questions"]!.AsObject(), q => Assert.Contains("contradicts or ignores", (string)q.Value!["instructions"]!));
     }
 
