@@ -397,6 +397,25 @@ public sealed class ProducerLoopContractTests : IDisposable
     }
 
     [Fact]
+    public void C14_an_approval_the_history_cannot_take_leaves_the_last_strategy()
+    {
+        var store = Seed(Current);
+        var history = Path.Combine(Dir, "history.jsonl");
+        File.SetAttributes(history, FileAttributes.ReadOnly);
+        try
+        {
+            var judge = new FakeJudge { Approves = _ => true };
+            using var output = new StringWriter();
+            Assert.Equal(1, new Loop(World(), judge, store, Step, Most).Run(output, Input(Known, P("h0"))));
+            Assert.Single(judge.Calls);
+            Assert.Contains("the strategy stays", Lines(output)[^1]);
+            Assert.Equal(Current, new Store(Dir).Strategy());
+            Assert.Single(new Store(Dir).Records());
+        }
+        finally { File.SetAttributes(history, FileAttributes.Normal); }
+    }
+
+    [Fact]
     public void C15_a_death_between_verdict_and_record_leaves_the_store_as_it_was_and_the_next_run_judges_again()
     {
         var store = Seed(Current);

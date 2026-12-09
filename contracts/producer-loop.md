@@ -60,8 +60,8 @@ proceeds with no restart and no reset.
 - **C13** The Verifier refuses every candidate: each judged candidate is recorded as refused with its evidence, and the
   output ends with `no candidate passed verification; the strategy stays`.
 - **C14** The store write fails. Recording a verdict that cannot be written stops the loop at once: no later candidate is
-  judged. When only the approved strategy cannot be written, the history may already hold that verdict, but the strategy
-  stays the last one approved.
+  judged. When the approved strategy or its record cannot be written, the store keeps neither: the history does not hold
+  that verdict and the strategy stays the last one approved.
 - **C15** The process dies between a verdict and its record: the store holds neither that verdict nor its strategy, and
   never half a strategy, since the store writes an approved strategy aside and moves it over the active one. A file a dead
   process left aside changes nothing. The next run starts from the last approved strategy and judges again. A judge that

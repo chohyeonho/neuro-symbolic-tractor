@@ -30,7 +30,7 @@ public sealed class Store(string dir)
     /// <summary>Appends a verdict on candidate with its evidence; an approved one also becomes the strategy of the next run.</summary>
     /// <remarks>The approved strategy is written whole aside and then moved over the active one, so a write that stops halfway
     /// leaves the last approved strategy as it was. Its verdict is appended only after the move, so a failed write records
-    /// no approval either.</remarks>
+    /// no approval either, and an approval whose record cannot be appended puts the last approved strategy back.</remarks>
     public void Record(Strategy candidate, bool approved, JsonObject evidence)
     {
         Directory.CreateDirectory(dir);
@@ -43,8 +43,22 @@ public sealed class Store(string dir)
         };
         if (approved)
         {
+            var last = File.Exists(Active) ? File.ReadAllText(Active) : null;
             File.WriteAllText(Partial, JsonSerializer.Serialize(candidate));
             File.Move(Partial, Active, overwrite: true);
+            try { File.AppendAllText(History, line.ToJsonString() + "\n"); }
+            catch
+            {
+                // The approval could not be recorded, so the strategy it replaced comes back.
+                if (last is null) File.Delete(Active);
+                else
+                {
+                    File.WriteAllText(Partial, last);
+                    File.Move(Partial, Active, overwrite: true);
+                }
+                throw;
+            }
+            return;
         }
         File.AppendAllText(History, line.ToJsonString() + "\n");
     }
