@@ -182,11 +182,11 @@ dotnet run --project src/nst -c Release -- retrieve knowledge/baked.json "write 
 
 `retrieve` prints the names of what the stored strategy retrieves for the problem.
 
-The store, in the folder `StoreDir` names, keeps two files. `strategy.json` is the approved strategy every run starts from;
-before any approval it is `InitialStrategy` in `Directory.Build.props`. `history.jsonl` has one line per verdict on a
-candidate: when, the candidate, whether it was approved, and the evidence. A rejected candidate is recorded and never
-becomes the next run's strategy. An approved one is written whole aside and moved over `strategy.json`, so a write that
-stops halfway leaves the last approved strategy as it was.
+The store, in the folder `StoreDir` names, keeps one file. `history.jsonl` has one line per verdict on a candidate: when,
+the candidate, whether it was approved, and the evidence. The candidate of the last approved line is the strategy every
+run starts from; before any approval it is `InitialStrategy` in `Directory.Build.props`. A rejected candidate is recorded
+and never becomes the next run's strategy. A verdict is one append, so an approval whose line is not written does not
+become the strategy either. A strategy is three weights, or it cannot be made, recorded or read back.
 
 ### The hippocampus
 
