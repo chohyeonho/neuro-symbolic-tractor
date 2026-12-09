@@ -161,7 +161,7 @@ public static partial class AgentSession
             var earlier = record.Earlier().TakeLast(EarlierMax).ToList();
             foreach (var (who, said) in earlier) screen.WriteLine($"{who}: {said}");
             // The session's own engine learns its role; workers it starts get the plain prompt.
-            using var engine = new ProcessEngine(agent, folder, Harness.SystemPrompt(role) + Resumed(earlier));
+            using var engine = new ProcessEngine(agent, folder, Harness.SystemPrompt(role, Settings.Machine().TryGetValue("OwnerName", out var owner) && owner.Count == 1 ? owner[0] : null) + Resumed(earlier));
             var lines = new BlockingCollection<string>();
             var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
             reader.Start();

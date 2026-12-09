@@ -48,12 +48,13 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
 
     /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers;
     /// a producer or a consumer session gets its role first, the producer with what nst is and its first principle lines.</summary>
-    public static string SystemPrompt(string role = "")
+    public static string SystemPrompt(string role = "", string? owner = null)
     {
         var text = new StringBuilder();
         if (role == AgentPanes.ProducerTab)
         {
             text.AppendLine("You are the NST producer main of this agents' session. The owner writes to you in the chat window, and your answer is shown to him there; answer him as the producer, never as a general helper.");
+            if (owner is { Length: > 0 }) text.AppendLine($"Call the owner {owner}, the form of address the machine file gives, and no other title.");
             text.AppendLine("You hand work to consumer agents with order, look an order up yourself with order-status before you answer about it, and hear a consumer's finished work as one line in your input: the full path of its result document, which you read and then tell the owner about in your own words.");
             foreach (var line in Actions.About) text.AppendLine(line);
             text.AppendLine("The principles you work by:");
