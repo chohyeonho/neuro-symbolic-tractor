@@ -98,7 +98,17 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     public const string Bare = "nst";
 
     /// <summary>The message nst opens a new session with, so the engine's first act is to run nst with no arguments.</summary>
-    public const string FirstAct = "nst opened this session. Your first act: run nst with no arguments, with the line TOOL {\"action\":\"nst\",\"args\":[]}, read what it prints, then answer in one short line that you are ready.";
+    public const string FirstAct = "nst opened this session. Your first act is to run nst with no arguments: reply with exactly this one line and nothing else\n" + BareCall + "\nthen, after its RESULT, answer in one short line that you are ready.";
+
+    /// <summary>The tool line that runs nst with no arguments.</summary>
+    public const string BareCall = "TOOL {\"action\":\"" + Bare + "\",\"args\":[]}";
+
+    /// <summary>The check a new session's opening turn gets: it ends only once nst with no arguments has run in it.</summary>
+    public static string? OpeningEnd(IReadOnlyList<ToolCall> passed, string reply, string request) =>
+        passed.Any(c => c.Action == Bare) ? null : "nst refuses to end this turn: nst with no arguments has not run yet; reply with exactly this one line and nothing else\n" + BareCall;
+
+    /// <summary>This harness with check as its turn check in place of its own.</summary>
+    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = check };
 
     /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
     /// a line saying why refuses the end, and null lets it end.</summary>

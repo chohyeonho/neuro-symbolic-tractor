@@ -36,7 +36,8 @@ public sealed class ChatCrashTests(InstalledHerdr installed) : IDisposable
             while ($null -ne ($line = [Console]::In.ReadLine())) {
                 $asked = $line | ConvertFrom-Json
                 if ($null -ne $asked.system) { [Console]::Out.WriteLine('{"ready":true,"tools":[]}') }
-                elseif ($null -ne $asked.user -and $asked.user.StartsWith("nst opened this session")) { [Console]::Out.WriteLine('{"reply":"ready"}') }
+                elseif ($null -ne $asked.user -and $asked.user.StartsWith("nst opened this session")) { [Console]::Out.WriteLine('{"reply":"TOOL {\"action\":\"nst\",\"args\":[]}"}') }
+                elseif ($null -ne $asked.user -and $asked.user.StartsWith("RESULT nst ")) { [Console]::Out.WriteLine('{"reply":"ready"}') }
                 elseif ($null -ne $asked.user) {
                     [IO.File]::AppendAllText($got, $asked.user + "`n")
                     while (-not (Test-Path -LiteralPath $go)) { Start-Sleep -Milliseconds 100 }
