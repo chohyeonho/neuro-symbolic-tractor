@@ -228,7 +228,7 @@ public sealed class AgentPanes(Herdr herdr)
     {
         var panes = herdr.Panes(name);
         var consumers = herdr.Tabs(name).Where(t => t.Label is not (ProducerTab or ChatTab) && panes.Any(p => p.Tab == t.Tab))
-            .Select(t => new Stopped(t.Label, herdr.PaneFolder(new(name, ""), panes.First(p => p.Tab == t.Tab).Pane), AgentIn(name, t.Tab, session)))
+            .Select(t => new Stopped(t.Label, herdr.Cwd(name, panes.First(p => p.Tab == t.Tab).Pane), AgentIn(name, t.Tab, session)))
             .ToList();
         herdr.Close(new(name, ""));
         return (IReadOnlyList<Stopped>)consumers;

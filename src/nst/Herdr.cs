@@ -154,6 +154,11 @@ public sealed partial class Herdr(string exe, int timeoutMs)
         Field<JsonArray>(Json(name, "pane", "list"), "pane list", "result", "panes")
             .Select(p => (Field<string>(p, "pane list", "pane_id"), Field<string>(p, "pane list", "tab_id"))).ToList();
 
+    /// <summary>The folder Herdr reports for one pane of the running session name, whatever runs in its foreground.</summary>
+    public string Cwd(string name, string pane) =>
+        Path.TrimEndingDirectorySeparator(Field<string>(Field<JsonArray>(Json(name, "pane", "list"), "pane list", "result", "panes")
+            .First(p => Field<string>(p, "pane list", "pane_id") == pane), "pane list", "cwd"));
+
     /// <summary>The pane and tab of each agent Herdr recognizes in the running session name.</summary>
     public IReadOnlyList<(string Pane, string Tab)> Agents(string name) =>
         Field<JsonArray>(Json(name, "agent", "list"), "agent list", "result", "agents")
