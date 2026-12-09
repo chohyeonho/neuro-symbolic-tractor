@@ -742,6 +742,17 @@ public class VerifierContractTests
     }
 
     [Fact]
+    public void C28_article_0_proves_no_run_of_allowed_steps_changes_what_approves()
+    {
+        // The Lean check C01 runs fails when any of these proofs breaks; this keeps them from being dropped from the file.
+        var text = File.ReadAllText(LeanFile);
+        foreach (var theorem in new[] { "bypass_never_allowed", "approving_part_never_allowed", "improvement_allowed", "allowed_step_keeps_approval", "no_run_changes_approval" })
+            Assert.Matches($@"(?m)^theorem {theorem}\b", text);
+        Assert.Matches(@"(?m)^def allowed \(s : Step\) : Bool := s\.approved && !approves s\.part\s*$", text);
+        Assert.DoesNotMatch(@"\badmit\b", text);
+    }
+
+    [Fact]
     public void C27_approve_answers_every_case_lean_checks_the_same_way()
     {
         // Every line that starts with example is a case, so a case the pattern misses fails here instead of dropping out.
