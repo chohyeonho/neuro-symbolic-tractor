@@ -127,4 +127,14 @@ public sealed class SearchTests : IDisposable
         Assert.Contains("of 4006]", line);
         Assert.True(line.Length < 600);
     }
+
+    [Fact]
+    public void A_word_that_only_names_a_folder_is_found_by_that_name()
+    {
+        var note = Put("Gamebox/Assets/readme.txt", "nothing here names the folder\n");
+        var named = Search.Named([note], [root], Search.Pattern("gamebox", Search.Parse("-i")));
+        Assert.Equal([Path.Combine(root, "Gamebox")], named);
+        // The root itself and the folders above it are not looked at.
+        Assert.Empty(Search.Named([note], [root], Search.Pattern(Path.GetFileName(root), Search.Parse("-F"))));
+    }
 }
