@@ -215,6 +215,10 @@ public sealed class SaidContractTests : IDisposable
         rig.Key = "test-key";
         rig.Transport.P = _ => 0.1;
         Assert.Null(rig.Refusal(SaidCase.Right));
+        Assert.Single(rig.Transport.Sent);
+        rig.Transport.P = _ => 0.9;
+        Assert.NotNull(rig.Refusal(SaidCase.Wrong));
+        Assert.Equal(2, rig.Transport.Sent.Count);
     }
 
     static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3);
