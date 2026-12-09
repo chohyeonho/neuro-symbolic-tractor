@@ -47,8 +47,26 @@ public static class Skim
         }
         // skim writes UTF-8 whatever the console's code page, so its Korean reads back whole.
         var (code, text, error) = Proc.Run(Settings.Full(exe[0]), words, cwd, encoding: new UTF8Encoding(false));
-        output.Write(text);
-        output.Write(error);
+        Print(output, (text + error).ReplaceLineEndings("\n").TrimEnd('\n'), FileActions.MaxLines, FileActions.MaxChars);
         return code;
+    }
+
+    /// <summary>Prints text's lines within maxLines lines and maxChars characters; when they cut it, the last line says how many were left out.</summary>
+    /// <remarks>skim prints his open lines most urgent first, so the lines kept are the ones that matter most.</remarks>
+    public static void Print(TextWriter output, string text, int maxLines, int maxChars)
+    {
+        if (text.Length == 0) return;
+        var lines = text.Split('\n');
+        // The note on what was left out takes a line and its characters are kept back.
+        const int NoteRoom = 120;
+        var (kept, chars) = (0, 0);
+        var fits = lines.Length <= maxLines && text.Length + lines.Length * output.NewLine.Length <= maxChars;
+        while (kept < lines.Length && (fits || kept < maxLines - 1 && chars + lines[kept].Length + output.NewLine.Length <= maxChars - NoteRoom))
+        {
+            output.WriteLine(lines[kept]);
+            chars += lines[kept].Length + output.NewLine.Length;
+            kept++;
+        }
+        if (kept < lines.Length) output.WriteLine($"nst skim: {lines.Length - kept} more lines of skim's output left out by nst's output cap");
     }
 }
