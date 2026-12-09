@@ -74,6 +74,24 @@ public static class ShellChildren
         return found;
     }
 
+    /// <summary>The ids of the processes in snapshot above pid, its parent first, up to the first one that is gone or a console host.</summary>
+    /// <remarks>A parent that started after its child holds a reused id, so the walk stops there; a loop of parent ids is walked once.</remarks>
+    public static IReadOnlyList<long> Above(IReadOnlyList<ProcessEntry> snapshot, long pid, Func<long, (bool Runs, DateTime? Started)> born)
+    {
+        var byId = snapshot.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
+        var found = new List<long>();
+        var seen = new HashSet<long> { pid };
+        var (_, started) = born(pid);
+        for (var at = pid; byId.TryGetValue(at, out var entry) && seen.Add(entry.Parent) && byId.TryGetValue(entry.Parent, out var parent);)
+        {
+            if (ConsoleHosts.Contains(parent.Exe, StringComparer.OrdinalIgnoreCase)) break;
+            var (alive, when) = born(parent.Id);
+            if (!alive || started is { } c && when is { } p && p > c) break;
+            found.Add(parent.Id);
+            (at, started) = (parent.Id, when);
+        }
+        return found;
+    }
     /// <summary>Whether process id runs, and when it started, or null when this user may not read that.</summary>
     public static (bool Runs, DateTime? Started) Born(long id)
     {
