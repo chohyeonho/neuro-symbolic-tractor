@@ -283,8 +283,10 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
         "When it applies: " + (e.Situation.Form.Length == 0 ? "when his line is like the one above" : $"when his line has the form of: {Cut(string.Join(", ", e.Situation.Form))}")
             + (e.Feeling == Feeling.None ? "" : $", and I feel {Episode.Keyword(e.Feeling)}"));
 
+    /// <summary>A field as one line, its line breaks made spaces, cut when longer than FieldMax characters.</summary>
     static string Cut(string text)
     {
+        text = text.ReplaceLineEndings(" ");
         if (text.Length <= FieldMax) return text;
         var cut = char.IsHighSurrogate(text[FieldMax - 1]) ? FieldMax - 1 : FieldMax;
         return text[..cut] + "...";

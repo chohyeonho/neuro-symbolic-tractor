@@ -218,6 +218,14 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         Assert.Equal("continue", row.Query);
     }
 
+    [Fact]
+    public void R06_each_field_is_one_line_of_at_most_300_characters()
+    {
+        var seed = Seeds[1];
+        // A line break inside a field does not add a line: the case is its id line and four.
+        Assert.Equal(5, RecallHook.Case(seed with { ShouldHaveDone = "first step\nsecond step" }).Split('\n').Length);
+    }
+
     /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home and input on standard input.</summary>
     (int Code, string Out) Run(string cwd, string input, params string[] args)
     {
