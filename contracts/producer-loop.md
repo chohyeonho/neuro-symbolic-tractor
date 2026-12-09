@@ -38,8 +38,9 @@ Verifier through fakes of `IJevTransport` and `ILeanRunner`; no test reaches the
 - **C7** No grid strategy solves more known problems than the current one: the Producer proposes nothing, the judge is never
   called, nothing is recorded, and the loop prints `no candidate passed verification; the strategy stays` and returns 1.
 - **C8** Ties: candidates that solve as many known problems are ordered by their distance to the current strategy, the sum
-  of the absolute differences of their weights, nearest first; distances within 1e-6 count as equal, and equal ones keep
-  grid order.
+  of the absolute differences of their weights, nearest first. Among candidates that solve as many, a tier starts at the
+  nearest distance not yet in a tier and holds every distance within 1e-6 of that start; tiers go nearest first, and grid
+  order holds within a tier.
 - **C9** A step that is NaN, not above 0, above 1, or whose `1/s` is not within 1e-4 of a whole number does not divide 1.
   `Producer.Grid`, the Producer and the Loop each throw `ArgumentOutOfRangeException` for it, before any scoring. Through
   `nst improve`, that throw is exit code 1 with its message, and the store is untouched.

@@ -267,6 +267,19 @@ public sealed class ProducerLoopContractTests : IDisposable
         Assert.Equal(expected, new Producer(retrieval, 0.1f).Propose([P("k0"), P("k1")], new Strategy(0.33333284f, 0.33333334f, 0.33333382f)));
     }
 
+    [Fact]
+    public void C08_a_tier_holds_the_distances_within_1e_6_of_its_nearest()
+    {
+        // Against this current strategy, A = (0, 0.6, 0.4) is about 0.66666571 away, C = (0.5, 0, 0.5) about 0.66666668 and
+        // B = (0.4, 0.6, 0) about 0.66666767; grid order is A, B, C. The tier starts at A and holds C, within 1e-6 of A, but not
+        // B, about 2e-6 from A, though B is within 1e-6 of C. So B starts the next tier and comes after C.
+        Strategy[] solving = [new(0f, 0.6f, 0.4f), new(0.4f, 0.6f, 0f), new(0.5f, 0f, 0.5f)];
+        var retrieval = new FakeRetrieval();
+        retrieval.Rules["k0"] = s => solving.Any(c => s.Weights.SequenceEqual(c.Weights));
+        Strategy[] expected = [new(0f, 0.6f, 0.4f), new(0.5f, 0f, 0.5f), new(0.4f, 0.6f, 0f)];
+        Assert.Equal(expected, new Producer(retrieval, 0.1f).Propose([P("k0")], new Strategy(0.33333284f, 0.33333334f, 0.33333382f)));
+    }
+
     public static TheoryData<float> NotDividingOne => new() { float.NaN, 0f, -0.25f, 1.5f, 0.3f, 0.4f, 0.15f };
 
     [Theory]
