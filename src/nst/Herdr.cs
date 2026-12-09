@@ -144,6 +144,11 @@ public sealed partial class Herdr(string exe, int timeoutMs)
         return (Field<string>(created, "tab create", "result", "root_pane", "tab_id"), Field<string>(created, "tab create", "result", "root_pane", "pane_id"));
     }
 
+    /// <summary>Splits one of the session's panes top and bottom, the pane keeping share of the height above, and returns the new pane below, in cwd.</summary>
+    public string Split(Session session, string pane, double share, string cwd) =>
+        Field<string>(Json(session.Name, "pane", "split", pane, "--direction", "down", "--ratio", share.ToString(System.Globalization.CultureInfo.InvariantCulture), "--cwd", cwd),
+            "pane split", "result", "pane", "pane_id");
+
     /// <summary>The pane and tab of each agent Herdr recognizes in the running session name.</summary>
     public IReadOnlyList<(string Pane, string Tab)> Agents(string name) =>
         Field<JsonArray>(Json(name, "agent", "list"), "agent list", "result", "agents")

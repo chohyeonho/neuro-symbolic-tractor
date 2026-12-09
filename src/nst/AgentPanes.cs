@@ -102,19 +102,28 @@ public sealed class AgentPanes(Herdr herdr)
     }
 
     /// <summary>Opens the chat tab in the running session name, beside its first tab, in cwd, and starts program there, unless a tab
-    /// already has its label; returns whether it opened one.</summary>
+    /// already has its label; returns whether it opened one. With input, the tab splits: program above, input below.</summary>
     /// <remarks>A failure closes the tab, so the next nst up opens it again.</remarks>
-    public bool Chat(IReadOnlyList<string> program, string name, string cwd) => Held(name, () =>
+    public bool Chat(IReadOnlyList<string> program, string name, string cwd, IReadOnlyList<string>? input = null) => Held(name, () =>
     {
         var tabs = herdr.Tabs(name);
         if (tabs.Count == 0 || tabs.Any(t => t.Label == ChatTab)) return false;
         var session = new Herdr.Session(name, "", "", tabs[0].Workspace);
-        string tab, pane;
-        try { (tab, pane) = herdr.NewTab(session, ChatTab, cwd); }
+        string tab, pane, below = "";
+        try
+        {
+            (tab, pane) = herdr.NewTab(session, ChatTab, cwd);
+            // With an input program the tab splits as the owner's window does: the conversation above, the input box below.
+            if (input is not null) below = herdr.Split(session, pane, ChatShare, cwd);
+        }
         catch (Exception e) { throw Closed(session, ChatTab, null, e); }
         Start(session, ChatTab, tab, pane, program, cwd);
+        if (input is not null) Start(session, ChatTab, tab, below, input, cwd);
         return true;
     });
+
+    /// <summary>The share of the chat tab's height the conversation takes when an input pane sits below it.</summary>
+    public const double ChatShare = 0.8;
 
     /// <summary>The program that runs this nst with args: run as dotnet nst.dll, dotnet with that dll; otherwise this nst executable.</summary>
     public static IReadOnlyList<string> NstProgram(params string[] args)
@@ -308,10 +317,11 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The program every agent tab runs: nst agent, nst being the harness that owns the loop and the only tools, and
     /// AgentProgram its engine with no tool of its own.</summary>
     /// <remarks>Without AgentProgram it refuses with an InvalidOperationException, since the session would have no engine.</remarks>
-    public static IReadOnlyList<string> AgentLaunch(IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    public static IReadOnlyList<string> AgentLaunch(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, bool consumer = false)
     {
         if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0) throw new InvalidOperationException(NoAgentProgram);
-        return NstProgram("agent");
+        // A consumer's turn ends only once its answer reached the producer's input.
+        return consumer ? NstProgram("agent", ConsumerTab) : NstProgram("agent");
     }
 
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach", 8)]
@@ -335,7 +345,7 @@ public sealed class AgentPanes(Herdr herdr)
         // Each pane read the machine file when it started, so a session started with another one needs every pane started again.
         var restart = running ? MachineSetup.Older(file, stamp, name, herdr.Exe) : null;
         if (!running) MachineSetup.Record(file, stamp);
-        panes.Chat(NstProgram("chat"), name, folder);
+        panes.Chat(NstProgram("chat"), name, folder, WindowLedger.InputProgram(machine, name));
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal)
         {
@@ -361,7 +371,7 @@ public sealed class AgentPanes(Herdr herdr)
     {
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is null) return 1;
-        var program = AgentLaunch(machine);
+        var program = AgentLaunch(machine, consumer: true);
         var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });
