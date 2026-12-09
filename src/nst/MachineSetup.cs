@@ -16,10 +16,28 @@ public static class MachineSetup
     [
         ("AgentSessionFolder", ["~/.nst/agents/sessions"]),
         ("AgentTranscriptFolder", ["~/.nst/agents/transcripts"]),
-        // claude itself is the engine: nst speaks its stream-json, so no program sits between them. Every engine, producer,
-        // consumer and worker, runs Opus at high effort, so no work is done twice after a weaker model's slip.
-        ("AgentProgram", ["claude", "--model", "opus", "--effort", "high"]),
+        // claude itself is the engine: nst speaks its stream-json, so no program sits between them. The producer, every consumer
+        // and worker, and an agent-ask that judges run Opus at high effort, so no work is done twice after a weaker model's slip.
+        (AgentKey, ["claude", "--model", "opus", "--effort", "high"]),
+        // A consumer or worker that only researches, and an agent-ask that answers without judging, run Sonnet, so the work that
+        // changes nothing does not spend Opus; the rule for them names no effort.
+        (SonnetKey, ["claude", "--model", "sonnet"]),
     ];
+
+    /// <summary>The key of the engine program the producer, every consumer and worker, and an agent-ask that judges run.</summary>
+    public const string AgentKey = "AgentProgram";
+
+    /// <summary>The key of the engine program a consumer or worker that only researches, and an agent-ask that does not judge, run.</summary>
+    public const string SonnetKey = "SonnetProgram";
+
+    /// <summary>The engine program of the machine file: SonnetProgram when sonnet, else AgentProgram; null when AgentProgram is missing.</summary>
+    /// <remarks>A file without SonnetProgram, as before the first nst up writes it, gives AgentProgram for both, so the work still runs,
+    /// on the stronger model. Every engine nst starts takes its program from here, so the choice has one place.</remarks>
+    public static IReadOnlyList<string>? Engine(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, bool sonnet)
+    {
+        if (!machine.TryGetValue(AgentKey, out var agent) || agent.Count == 0) return null;
+        return sonnet && machine.TryGetValue(SonnetKey, out var light) && light.Count > 0 ? light : agent;
+    }
 
     /// <summary>The keys only the owner knows, each with the line that adds it: the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
     static readonly IReadOnlyList<(string Key, string Line)> Owned =

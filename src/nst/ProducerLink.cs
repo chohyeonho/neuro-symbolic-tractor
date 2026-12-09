@@ -322,19 +322,20 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
     }
 }
 
-/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, running program, nst agent.</summary>
+/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, running
+/// program, nst agent consumer, or, for a consumer that only researches, researchProgram, nst agent research.</summary>
 /// <remarks>Open waits up to startMs for the agent to run and name its session, so the task is not sent to a pane still starting it.</remarks>
-public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyList<string> program, AgentFiles files, int startMs)
+public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyList<string> program, IReadOnlyList<string> researchProgram, AgentFiles files, int startMs)
     : IConsumerTabs
 {
     /// <summary>The link of each tab found or opened, kept so its transcript is not read again from its start.</summary>
     readonly Dictionary<string, HerdrAgent> links = [];
 
-    public IConsumerLink Open(string folder, string label)
+    public IConsumerLink Open(string folder, string label, bool research)
     {
         links.Remove(label);
         var panes = new AgentPanes(herdr);
-        HerdrAgent.Call(herdr, session, () => panes.Consumer(program, session, folder, label));
+        HerdrAgent.Call(herdr, session, () => panes.Consumer(research ? researchProgram : program, session, folder, label));
         var link = new HerdrAgent(herdr, session, label, files);
         SessionGone? gone = null;
         try
