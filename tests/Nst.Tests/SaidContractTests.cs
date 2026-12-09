@@ -303,6 +303,16 @@ public sealed class SaidContractTests : IDisposable
     }
 
     [Fact]
+    public void S10_a_quote_of_his_newest_question_is_no_basis_even_when_an_earlier_line_holds_it()
+    {
+        var rig = new Rig();
+        var why = Ordering(rig, "We still need to answer 189 EditMode tests?", "189 EditMode tests?").Refusal("Cut the tests because of \"189 EditMode tests?\".");
+        Assert.NotNull(why);
+        Assert.Contains("is a question", why);
+        Assert.Empty(rig.Transport.Sent);
+    }
+
+    [Fact]
     public void S10_an_instruction_or_an_order_that_changes_no_code_goes_to_jev_and_out()
     {
         var rig = new Rig();

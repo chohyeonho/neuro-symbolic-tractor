@@ -112,9 +112,12 @@ public sealed partial class OrderCheck(IReplyCheck said, Func<IReadOnlyList<stri
         var lines = his().Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
         if (lines.Count == 0) return null;
         var newest = lines[^1];
-        var earlier = lines.Take(lines.Count - 1).Where(l => Plain(l) != Plain(newest)).Select(Plain).ToList();
+        var earlier = lines.Take(lines.Count - 1).Select(Plain).ToList();
         if (IsQuestion(newest) && Plain(task).Contains(Plain(newest), StringComparison.Ordinal) && ChangeWord().IsMatch(task)
-            && !Quoted().Matches(task).Select(m => Plain(m.Groups[1].Value)).Where(q => q.Length >= QuoteMin).Any(q => earlier.Any(l => l.Contains(q, StringComparison.Ordinal))))
+            && !Quoted().Matches(task).Select(m => Plain(m.Groups[1].Value)).Where(q => q.Length >= QuoteMin)
+                // A quote his newest line holds is a quote of the question, not a basis, even when an earlier line holds the same words.
+                .Where(q => !Plain(newest).Contains(q, StringComparison.Ordinal))
+                .Any(q => earlier.Any(l => l.Contains(q, StringComparison.Ordinal))))
             return $"the order is held back: his newest line \"{newest}\" is a question, and the order changes code because of it without quoting an "
                 + "earlier line of his as its basis; answer his question, and ask before changing work (ambiguous-line-ask-before-flip, 11-30 04:28)";
         return said.Refusal(newest, task);
