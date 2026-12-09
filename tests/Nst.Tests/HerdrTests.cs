@@ -115,7 +115,7 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     }
 
     /// <summary>An install an earlier herdr-install placed, stamped with the pin and the exe's own SHA-256 alone, as
-    /// ~/.nst/herdr/0.9.5 on the owner's machine is.</summary>
+    /// the owner's install of the pinned version is.</summary>
     string EarlierInstall(string exeText, out string pin)
     {
         var exe = OperatingSystem.IsWindows() ? "herdr.exe" : "herdr";

@@ -324,7 +324,10 @@ public sealed class AgentPanes(Herdr herdr)
     {
         // On a first run the machine file gets what nst knows, and the owner the lines for what only he knows.
         var file = Settings.Full(Settings.Value("MachineFile"));
-        if (!MachineSetup.Complete(file, output)) return 1;
+        using var setup = new StringWriter();
+        if (!MachineSetup.Complete(file, setup)) { output.Write(setup.ToString()); return 1; }
+        // Without a terminal the reply stays one JSON line, so what was written goes into it.
+        var wrote = setup.ToString().Trim();
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is not { } program) return 1;
         var herdr = Herdr.Pinned();
@@ -340,7 +343,9 @@ public sealed class AgentPanes(Herdr herdr)
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal)
         {
-            if (restart is not null) { output.WriteLine(restart); output.Flush(); }
+            if (wrote.Length > 0) output.WriteLine(wrote);
+            if (restart is not null) output.WriteLine(restart);
+            output.Flush();
             return herdr.Attach(name);
         }
         var reply = new JsonObject
@@ -349,6 +354,7 @@ public sealed class AgentPanes(Herdr herdr)
             ["opened"] = opened is not null,
             ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
         };
+        if (wrote.Length > 0) reply["wrote"] = wrote;
         if (restart is not null) reply["restart"] = restart;
         Reply.Write(output, reply);
         return 0;

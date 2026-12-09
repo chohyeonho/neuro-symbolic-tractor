@@ -15,6 +15,7 @@ public sealed class MachineSetupTests : IDisposable
     const string AgentProgramLine = "  \"AgentProgram\": [\"claude\", \"<each argument the agents run with>\"]";
     const string ProtectedReposLine = "  \"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]";
     const string AiCreditLine = "  \"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]";
+    const string WorkRootsLine = "  \"WorkRoots\": [\"<folder>\", \"<another folder>\"]";
 
     static IReadOnlyList<string> Lines(string said) => said.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
 
@@ -36,10 +37,10 @@ public sealed class MachineSetupTests : IDisposable
         Assert.Equal(
             [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder, GuardArguments into this machine's file ({file})",
                 $"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
-                AgentProgramLine, ProtectedReposLine, AiCreditLine],
+                AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine],
             Lines(said.ToString()));
         // Each line, added as it is given, makes the file whole.
-        var whole = File.ReadAllText(file).TrimEnd().TrimEnd('}').TrimEnd() + ",\n" + string.Join(",\n", [AgentProgramLine, ProtectedReposLine, AiCreditLine]) + "\n}\n";
+        var whole = File.ReadAllText(file).TrimEnd().TrimEnd('}').TrimEnd() + ",\n" + string.Join(",\n", [AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine]) + "\n}\n";
         File.WriteAllText(file, whole);
         using var again = new StringWriter();
         Assert.True(MachineSetup.Complete(file, again));
@@ -51,14 +52,14 @@ public sealed class MachineSetupTests : IDisposable
     public void A_key_the_machine_file_has_is_kept_as_it_is_and_only_the_missing_ones_are_written()
     {
         var file = Path.Combine(root, "machine.json");
-        File.WriteAllText(file, """{ "AgentProgram": ["C:/tools/claude.exe", "--permission-mode", "bypassPermissions"], "AgentSessionFolder": ["D:/sessions"], "ProtectedRepos": ["~/work"], "AiCredit": ["x"] }""");
+        File.WriteAllText(file, """{ "AgentProgram": ["C:/tools/claude.exe", "--permission-mode", "bypassPermissions"], "AgentSessionFolder": ["D:/sessions"], "ProtectedRepos": ["~/work"], "AiCredit": ["x"], "WorkRoots": ["~/work"] }""");
         using var said = new StringWriter();
         Assert.True(MachineSetup.Complete(file, said));
         var machine = Settings.Machine(file);
         Assert.Equal(["C:/tools/claude.exe", "--permission-mode", "bypassPermissions"], machine["AgentProgram"]);
         Assert.Equal(["D:/sessions"], machine["AgentSessionFolder"]);
         Assert.Equal(["~/.claude/projects"], machine["AgentTranscriptFolder"]);
-        Assert.Equal(["AgentProgram", "AgentSessionFolder", "ProtectedRepos", "AiCredit", "AgentTranscriptFolder", "GuardArguments"],
+        Assert.Equal(["AgentProgram", "AgentSessionFolder", "ProtectedRepos", "AiCredit", "WorkRoots", "AgentTranscriptFolder", "GuardArguments"],
             ((JsonObject)Settings.Json(File.ReadAllText(file))!).Select(k => k.Key));
         Assert.Equal([$"nst: wrote AgentTranscriptFolder, GuardArguments into this machine's file ({file})"], Lines(said.ToString()));
     }
@@ -67,7 +68,7 @@ public sealed class MachineSetupTests : IDisposable
     public void Another_agent_program_gets_a_line_to_add_for_each_key_instead_of_what_nst_knows_of_its_own()
     {
         var file = Path.Combine(root, "machine.json");
-        var text = """{ "AgentProgram": ["other-agent"], "ProtectedRepos": ["~/work"], "AiCredit": ["x"] }""";
+        var text = """{ "AgentProgram": ["other-agent"], "ProtectedRepos": ["~/work"], "AiCredit": ["x"], "WorkRoots": ["~/work"] }""";
         File.WriteAllText(file, text);
         using var said = new StringWriter();
         Assert.False(MachineSetup.Complete(file, said));
@@ -115,7 +116,7 @@ public sealed class MachineSetupTests : IDisposable
         Assert.Equal(
             [$"nst: wrote AgentSessionFolder, AgentTranscriptFolder, GuardArguments into this machine's file ({file})",
                 $"nst: this machine's file ({file}) lacks what only you know; add each of these lines to its object, then run this again:",
-                AgentProgramLine, ProtectedReposLine, AiCreditLine],
+                AgentProgramLine, ProtectedReposLine, AiCreditLine, WorkRootsLine],
             Lines(said));
         Assert.Equal(["AgentSessionFolder", "AgentTranscriptFolder", "GuardArguments"], Settings.Machine(file).Keys);
         // Nothing past the refusal ran: no nst was published, and no session was recorded.
