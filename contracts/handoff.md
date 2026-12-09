@@ -22,7 +22,8 @@ Sessions do not talk to each other; between them goes only a finished work repor
 input through Herdr the way the handoff types the task, with `nst tell <tab> <line>`, which takes a line only when it is
 the full path of an existing result document and refuses any other text. A consumer tab runs `nst agent consumer`, whose
 turn does not end until its result document's path went to the producer with `nst tell producer`: nst refuses the end once or twice, saying
-so in one line, before it lets the turn end. The producer looks an order up itself with `nst order-status <id>`, which
+so in one line, before it lets the turn end. It refuses the same way the text a consumer leaves in its own tab, unless it is a short
+note for its own memory: within the settings NoteMaxLines and NoteMaxChars, written to no reader, and not restating the request. The producer looks an order up itself with `nst order-status <id>`, which
 prints the order's state, its consumer tab, and its result or why it failed, from the order journal.
 
 The clauses below describe the handoff through these parts:

@@ -174,10 +174,10 @@ public sealed class HarnessTests
     {
         var told = new List<string>();
         (int, string) Run(ToolCall call, string folder) { told.Add(string.Join(' ', call.Args)); return (0, "told producer"); }
-        Harness Consumer() => new(_ => throw new InvalidOperationException(), Run, Guard(), 5) { TurnCheck = Harness.ToldProducer };
+        Harness Consumer() => new(_ => throw new InvalidOperationException(), Run, Guard(), 5) { TurnCheck = (passed, reply, request) => Harness.ConsumerEnd(passed, reply, request, 3, 240) };
         // Local text only: nst sends the refusal back, and the model then tells the producer before it ends.
-        var local = new Scripted("fixed it, all done", """TOOL {"action":"tell","args":["producer","C:/work/order-1.result.md"]}""", "told the producer");
-        Assert.Equal("told the producer", Consumer().Ask(local, "fix it", root));
+        var local = new Scripted("fixed it, all done", """TOOL {"action":"tell","args":["producer","C:/work/order-1.result.md"]}""", "order 1 fixed, path sent");
+        Assert.Equal("order 1 fixed, path sent", Consumer().Ask(local, "fix it", root));
         Assert.StartsWith("nst refuses to end this turn", local.Sent[1]);
         Assert.Contains("\"tell\"", local.Sent[1]);
         Assert.Equal(["producer C:/work/order-1.result.md"], told);
@@ -186,5 +186,20 @@ public sealed class HarnessTests
         Assert.Equal("done", Consumer().Ask(sent, "fix it", root));
         Assert.Equal(2, sent.Sent.Count);
         Assert.DoesNotContain(sent.Sent, s => s.StartsWith("nst refuses", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("1758 order fixed, path sent, waiting", null)]
+    [InlineData("I fixed the line for you.", "written to a reader")]
+    [InlineData("Sent the path to the producer.", "written to a reader")]
+    [InlineData("one\ntwo\nthree\nfour", "over a note's 3 lines")]
+    [InlineData("fixed the stale line in the readme of the clone", "repeats the request")]
+    public void A_consumers_tab_text_is_a_short_note_for_itself(string note, string? refused)
+    {
+        IReadOnlyList<ToolCall> told = [new("tell", ["producer", "C:/work/order-1.result.md"], null)];
+        var why = Harness.ConsumerEnd(told, note, "Please fix the stale line in the readme of the clone and commit it", 3, 240);
+        if (refused is null) Assert.Null(why);
+        else Assert.Contains(refused, why);
+        Assert.Contains("over a note's 3 lines and 240 characters", Harness.ConsumerEnd(told, new string('a', 241), "x", 3, 240));
     }
 }
