@@ -149,6 +149,11 @@ public sealed partial class Herdr(string exe, int timeoutMs)
         Field<string>(Json(session.Name, "pane", "split", pane, "--direction", "down", "--ratio", share.ToString(System.Globalization.CultureInfo.InvariantCulture), "--cwd", cwd),
             "pane split", "result", "pane", "pane_id");
 
+    /// <summary>The pane and tab of each pane of the running session name.</summary>
+    public IReadOnlyList<(string Pane, string Tab)> Panes(string name) =>
+        Field<JsonArray>(Json(name, "pane", "list"), "pane list", "result", "panes")
+            .Select(p => (Field<string>(p, "pane list", "pane_id"), Field<string>(p, "pane list", "tab_id"))).ToList();
+
     /// <summary>The pane and tab of each agent Herdr recognizes in the running session name.</summary>
     public IReadOnlyList<(string Pane, string Tab)> Agents(string name) =>
         Field<JsonArray>(Json(name, "agent", "list"), "agent list", "result", "agents")

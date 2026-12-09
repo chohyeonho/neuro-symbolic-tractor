@@ -17,7 +17,9 @@ public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, 
 }
 
 /// <summary>Where an order got to; Done and Failed end it.</summary>
-public enum OrderState { Queued, Handing, Handed, Done, Failed }
+/// <remarks>Left is an order nst up found open from before it with no consumer tab running it: it waits for the producer, which hands it
+/// again with order-again or ends it with order-cancel; Cancelled is one the producer ended.</remarks>
+public enum OrderState { Queued, Handing, Handed, Done, Failed, Left, Cancelled }
 
 /// <summary>One order in the journal: its id, folder, task and state, and how far the handoff got with it.</summary>
 public sealed record OrderRecord(long Id, string Folder, string Task, OrderState State)
@@ -343,6 +345,69 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
+    /// <summary>Marks Left every open order of journal whose consumer tab tabOpen does not find open, so no handoff hands it out by
+    /// itself; returns their ids.</summary>
+    public static IReadOnlyList<long> Leave(OrderJournal journal, Func<string, bool> tabOpen)
+    {
+        var left = new List<long>();
+        foreach (var r in journal.Records())
+            if (r.State is OrderState.Queued or OrderState.Handing or OrderState.Handed && !tabOpen(Label(r)))
+            {
+                journal.Put(r with { State = OrderState.Left, Reason = $"left from before nst up at {DateTime.Now:HH:mm} while {r.State.ToString().ToLowerInvariant()}; it waits for the producer" });
+                left.Add(r.Id);
+            }
+        return left;
+    }
+
+    static OrderJournal Journal() => new(OrderJournal.Of(AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory))));
+
+    [NstAction("orders-left", "list the orders nst up left from an earlier session, which no consumer works on and nst does not hand out by itself; hand one again with order-again or end it with order-cancel", 3)]
+    public static int Left(TextWriter output) => Left(output, Journal());
+
+    /// <summary>Prints each left order of journal, its folder and task on one line.</summary>
+    public static int Left(TextWriter output, OrderJournal journal)
+    {
+        var left = journal.Records().Where(r => r.State == OrderState.Left).ToList();
+        if (left.Count == 0) output.WriteLine("no order is left");
+        foreach (var r in left) output.WriteLine($"order [{r.Id}] in {r.Folder}: {ChatWindow.Line(r.Task)}");
+        return 0;
+    }
+
+    [NstAction("order-again", "hand a left order id out again, as a new try of the same order", 3)]
+    public static int Again(TextWriter output, string id) => Again(output, Journal(), id);
+
+    /// <summary>Queues left order id of journal again from its start; refused for any other order.</summary>
+    public static int Again(TextWriter output, OrderJournal journal, string id)
+    {
+        if (Find(output, journal, id) is not { } r) return 1;
+        if (r.State != OrderState.Left) { output.WriteLine($"nst: order {r.Id} is {r.State}, not left; only a left order is handed again"); return 1; }
+        journal.Put(r with { State = OrderState.Queued, Mark = 0, HandedAt = null, SendFailedAt = null, Announced = false, Reported = false, Waited = false, Reason = null });
+        output.WriteLine($"order [{r.Id}]: queued again; the chat tab's handoff hands it on");
+        return 0;
+    }
+
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done", 3)]
+    public static int Cancel(TextWriter output, string id, string reason) => Cancel(output, Journal(), id, reason);
+
+    /// <summary>Marks order id of journal Cancelled for reason; refused for a done order.</summary>
+    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason)
+    {
+        if (Find(output, journal, id) is not { } r) return 1;
+        if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} is done; a done order is not cancelled"); return 1; }
+        if (reason.Trim().Length == 0) { output.WriteLine("nst: give the reason the order is cancelled"); return 1; }
+        journal.Put(r with { State = OrderState.Cancelled, Reason = ChatWindow.Line(reason), Reported = true });
+        output.WriteLine($"order [{r.Id}]: cancelled: {ChatWindow.Line(reason)}");
+        return 0;
+    }
+
+    /// <summary>Order id of journal, or null after saying there is none.</summary>
+    static OrderRecord? Find(TextWriter output, OrderJournal journal, string id)
+    {
+        if (long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && journal.Records().FirstOrDefault(r => r.Id == n) is { } r) return r;
+        output.WriteLine($"nst: no order {ChatWindow.Line(id)} in the order journal");
+        return null;
+    }
+
     /// <summary>Prints order id's record from journal; refused when id names no journaled order.</summary>
     public static int Status(TextWriter output, OrderJournal journal, string id)
     {
@@ -410,6 +475,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 break;
             case OrderState.Handed:
                 Watch(r, null);
+                break;
+            // A left order waits for the producer, and a cancelled one has ended; the handoff hands out neither by itself.
+            case OrderState.Left or OrderState.Cancelled:
                 break;
             default:
                 End(r);

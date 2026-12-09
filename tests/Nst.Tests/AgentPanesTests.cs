@@ -163,10 +163,10 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
             Assert.True((bool)opened["opened"]!);
             Assert.Equal([exe, "session", "attach", name], Attach(opened));
             Assert.True(pinned.Running(name));
-            // Now it runs, so a second nst up finds it.
+            // Now it runs, so a second nst up finds it; git --version, which ended, is no nst agent, so its producer tab opens again.
             var found = Nst("up");
             Assert.Equal(name, (string?)found["session"]);
-            Assert.False((bool)found["opened"]!);
+            Assert.True((bool)found["opened"]!);
             Assert.Equal([exe, "session", "attach", name], Attach(found));
             Assert.Null(opened["restart"]);
             Assert.Null(found["restart"]);
@@ -174,7 +174,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
             keys["AiCredit"] = List("credit", "another");
             File.WriteAllText(machine, keys.ToJsonString());
             var changed = Nst("up");
-            Assert.False((bool)changed["opened"]!);
+            Assert.Equal(name, (string?)changed["session"]);
             Assert.Contains($"the agents' session {name} was started with an older machine file", (string?)changed["restart"]);
             Assert.Contains("every pane must restart", (string?)changed["restart"]);
             // nst consumer, which reads the same machine file, opens its tab in that session.
@@ -182,7 +182,7 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
             Assert.Equal(name, (string?)consumer["session"]);
             Assert.Equal("worker", (string?)consumer["tab"]);
             Assert.Equal(work, (string?)consumer["folder"], ignoreCase: OperatingSystem.IsWindows());
-            Assert.Equal([AgentPanes.ProducerTab, AgentPanes.ChatTab, "worker"], pinned.Tabs(name).Select(t => t.Label));
+            Assert.Equal([AgentPanes.ChatTab, AgentPanes.ProducerTab, "worker"], pinned.Tabs(name).Select(t => t.Label).Order());
         }
         finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
     }
@@ -278,6 +278,41 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
                 ? herdr.Read(reopened.Session, reopened.Producer) : "");
         }
         finally { herdr.Close(opened!.Session); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Up_replaces_a_producer_tab_that_runs_no_nst_agent_and_keeps_one_that_does(bool runsAgent)
+    {
+        var (dir, work) = (Temp(), Directory.CreateDirectory(Temp()).FullName);
+        var herdr = HerdrTests.Fake(dir, new()
+        {
+            ["session list"] = [$"{{\"sessions\":[{{\"name\":\"{AgentPanes.SessionName(work)}\",\"running\":true}}]}}"],
+            ["tab list"] = ["{\"result\":{\"tabs\":[{\"tab_id\":\"w1:t1\",\"label\":\"producer\",\"workspace_id\":\"w1\"},{\"tab_id\":\"w1:t2\",\"label\":\"chat\",\"workspace_id\":\"w1\"}]}}"],
+            ["tab create"] = ["{\"result\":{\"root_pane\":{\"tab_id\":\"w1:t3\",\"pane_id\":\"w1:p3\"}}}"],
+            ["pane process-info"] = [$"{{\"result\":{{\"process_info\":{{\"shell_pid\":7,\"foreground_processes\":[{{\"pid\":7,\"argv0\":\"bash\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(work)}}}]}}}}}}"],
+        });
+        var asked = new List<(string Session, string Tab)>();
+        var (name, opened) = new AgentPanes(herdr).Reuse(["git"], work, (session, tab) => { asked.Add((session, tab)); return runsAgent; });
+        Assert.Equal(AgentPanes.SessionName(work), name);
+        Assert.Equal([(name, "w1:t1")], asked);
+        var calls = File.ReadAllLines(Path.Combine(dir, "calls.txt")).Select(l => l.Trim()).ToArray();
+        if (runsAgent)
+        {
+            Assert.Null(opened);
+            Assert.DoesNotContain("tab close", calls);
+            Assert.DoesNotContain("pane run", calls);
+        }
+        else
+        {
+            // The plain program's tab closes, and a new producer tab runs nst agent, which resumes the recorded main.
+            Assert.NotNull(opened);
+            Assert.Equal("w1:t3", opened.Session.Tab);
+            Assert.True(Array.IndexOf(calls, "tab close") < Array.IndexOf(calls, "tab create"));
+            Assert.Contains("pane run", calls);
+            Assert.DoesNotContain("session stop", calls);
+        }
     }
 
     [Fact]
