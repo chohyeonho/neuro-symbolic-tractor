@@ -322,21 +322,35 @@ public sealed class AgentPanes(Herdr herdr)
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
     public static int Launch(TextWriter output)
     {
+        // On a first run the machine file gets what nst knows, and the owner the lines for what only he knows.
+        var file = Settings.Full(Settings.Value("MachineFile"));
+        if (!MachineSetup.Complete(file, output)) return 1;
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is not { } program) return 1;
         var herdr = Herdr.Pinned();
         var folder = WorkFolder(machine, Environment.CurrentDirectory);
         var panes = new AgentPanes(herdr);
+        var stamp = MachineSetup.StampOf(file, SessionName(folder));
+        var running = herdr.Running(SessionName(folder));
         var (name, opened) = panes.Reuse(program, folder);
+        // Each pane read the machine file when it started, so a session started with another one needs every pane started again.
+        var restart = running ? MachineSetup.Older(file, stamp, name, herdr.Exe) : null;
+        if (!running) MachineSetup.Record(file, stamp);
         panes.Chat(NstProgram("chat"), name, folder);
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
-        if (InTerminal) return herdr.Attach(name);
-        Reply.Write(output, new JsonObject
+        if (InTerminal)
+        {
+            if (restart is not null) { output.WriteLine(restart); output.Flush(); }
+            return herdr.Attach(name);
+        }
+        var reply = new JsonObject
         {
             ["session"] = name,
             ["opened"] = opened is not null,
             ["attach"] = new JsonArray(herdr.Exe, "session", "attach", name),
-        });
+        };
+        if (restart is not null) reply["restart"] = restart;
+        Reply.Write(output, reply);
         return 0;
     }
 
