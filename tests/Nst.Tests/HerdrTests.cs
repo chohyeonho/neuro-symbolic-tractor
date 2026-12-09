@@ -324,6 +324,17 @@ public sealed class HerdrTests(InstalledHerdr installed) : IDisposable, IClassFi
     }
 
     [Fact]
+    public void Herdr_session_prints_what_the_pane_shows_once_its_shell_drew_it()
+    {
+        using var said = new StringWriter();
+        Assert.Equal(0, installed.Herdr.Probe(said, root));
+        var shown = said.ToString();
+        Assert.NotEqual("", shown.Trim());
+        // PowerShell's prompt, the pane's shell on Windows, names the folder it stands in.
+        if (OperatingSystem.IsWindows()) Assert.Contains(Path.GetFileName(root), shown);
+    }
+
+    [Fact]
     public void Names_the_herdr_call_whose_answer_lacks_a_field()
     {
         var herdr = Fake(Temp(), new() { ["session list"] = ["{\"sessions\":[{\"name\":\"s\"}]}"] });
