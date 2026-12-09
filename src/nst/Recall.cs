@@ -43,13 +43,15 @@ public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, 
     /// and what I should have done.</summary>
     public static int PrintWith(TextWriter output, string line, string act, string feeling, EpisodeStore store, Store strategies, ITextEmbedder embedder)
     {
-        if (!Enum.TryParse<Feeling>(feeling, ignoreCase: true, out var felt) || !Enum.IsDefined(felt))
+        // One name exactly: Enum.TryParse also takes a number and a comma list, which it reads as the names' sum.
+        var felt = Enum.GetValues<Feeling>().Where(f => string.Equals(f.ToString(), feeling, StringComparison.OrdinalIgnoreCase)).Cast<Feeling?>().FirstOrDefault();
+        if (felt is null)
         {
             output.WriteLine($"feeling {feeling} is not one of {string.Join(", ", Enum.GetNames<Feeling>())}");
             return 1;
         }
         var recall = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
-        foreach (var (episode, _, _) in recall.For(new(line, act, felt), strategies.Strategy()))
+        foreach (var (episode, _, _) in recall.For(new(line, act, felt.Value), strategies.Strategy()))
         {
             output.WriteLine($"{episode.Id} ({episode.Feeling})");
             output.WriteLine($"  his line: {episode.Situation.Words}");
