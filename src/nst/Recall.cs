@@ -11,9 +11,8 @@ public sealed record Turn(string HisLine, string MyLastAct, Feeling MyFeeling)
 public sealed record Recalled(Episode Episode, float Score, bool ByCause);
 
 /// <summary>Recalls the episodes in the hippocampus that a turn calls up: those whose cue it names, then those linked to them.</summary>
-/// <remarks>A cue is a word of the form of his line or my stated feeling; it calls an episode up only while the episode's score
-/// under the strategy is above zero, so approved weights decide what is called up. Meaning orders the episodes but calls up
-/// none, since multilingual-e5-small puts any two short Korean lines at a cosine of about 0.75 or more.</remarks>
+/// <remarks>A cue, a form word of his line or my stated feeling, calls an episode up only while its strategy score is above zero.
+/// Meaning orders but calls up none: multilingual-e5-small puts any two short Korean lines at a cosine of 0.75 or more.</remarks>
 public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, int limit) : IRetrieval
 {
     /// <summary>The episodes turn recalls under strategy, at most limit: each one a cue calls up, highest first, and right after it
