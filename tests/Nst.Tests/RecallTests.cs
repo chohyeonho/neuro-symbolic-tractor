@@ -83,4 +83,16 @@ public sealed class RecallTests(InstalledModel model) : IDisposable
         Assert.Equal([$"{rushed.Id} ({rushed.Feeling})", $"  his line: {rushed.Situation.Words}", $"  cause: {rushed.Cause}", $"  instead: {rushed.ShouldHaveDone}"],
             output.ToString().ReplaceLineEndings("\n").Split('\n').Take(4));
     }
+
+    /// <summary>A feeling is one of the five names exactly: a list of names, which would read as their sum, or a number is refused.</summary>
+    [Theory]
+    [InlineData("Shame, Gratitude")]
+    [InlineData("3")]
+    public void A_feeling_that_is_not_one_of_the_five_names_is_refused(string feeling)
+    {
+        using var embedder = new Embedder(model.Home);
+        using var output = new StringWriter();
+        Assert.Equal(1, Recall.PrintWith(output, "line", "act", feeling, Holding(Seeds), new Store(root), embedder));
+        Assert.StartsWith($"feeling {feeling} is not one of None, Shame, Gratitude, Sadness, Anger", output.ToString(), StringComparison.Ordinal);
+    }
 }
