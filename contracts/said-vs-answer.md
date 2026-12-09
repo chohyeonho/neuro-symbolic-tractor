@@ -30,8 +30,8 @@ calls the Jev web API.
 - **S4** The threshold is `JevFitFloor`, the floor verification already uses. A probability at or above it refuses
   the reply; every probability below it lets the reply go out. A check built with a floor that is NaN or outside 0 to 1
   throws `ArgumentOutOfRangeException`.
-- **S5** A refusal quotes the line. Its reason names his newest line, the related line with the highest probability
-  (the first of them on a tie) and that probability.
+- **S5** A refusal at the threshold quotes the line. Its reason names his newest line, the related line with the
+  highest probability (the first of them on a tie) and that probability.
 
 ## Failure
 
@@ -43,8 +43,9 @@ calls the Jev web API.
 ## In the chat window
 
 - **S8** The chat window checks each answer before it prints it. A refused answer does not print. One reason line
-  `nst: message N: ...` prints in its place, with the quoted line, and the message ends as `Refused` with the reason
-  kept. The answer stays in the producer's transcript, and the message is not sent again.
+  `nst: message N: ...` prints in its place, quoting the line it went against when Jev's probability refused it (S5),
+  or saying it was not checked when Jev gave no answer (S6), and the message ends as `Refused` with the reason kept.
+  The answer stays in the producer's transcript, and the message is not sent again.
 
 ## At the hand-off
 
