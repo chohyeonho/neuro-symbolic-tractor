@@ -159,15 +159,13 @@ public sealed class HarnessTests
     }
 
     [Fact]
-    public void A_new_session_first_runs_nst_with_no_arguments()
+    public void A_new_session_opens_holding_what_nst_with_no_arguments_prints()
     {
-        var engine = new Scripted("""TOOL {"action":"nst","args":[]}""", "ready");
-        var screen = new StringWriter();
-        var answer = AgentSession.Open(new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5), engine, root, null, screen);
-        Assert.Equal(Harness.FirstAct, engine.Sent[0]);
-        Assert.Equal("RESULT nst exit 0\n" + Nst(new(Harness.Bare, [], null), root).Text, engine.Sent[1]);
+        var engine = new Scripted("ready");
+        var answer = AgentSession.Open(new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5), engine, root, null, new StringWriter());
+        Assert.Equal(Harness.FirstAct(), Assert.Single(engine.Sent));
+        Assert.Contains(Nst(new(Harness.Bare, [], null), root).Text.ReplaceLineEndings("\n"), engine.Sent[0]);
         Assert.Equal("ready", answer);
-        Assert.StartsWith("> nst" + Environment.NewLine, screen.ToString());
     }
 
     [Fact]
@@ -190,16 +188,5 @@ public sealed class HarnessTests
         Assert.StartsWith(mine, Harness.SystemPrompt(AgentPanes.ProducerTab));
         Assert.StartsWith(mine, Harness.SystemPrompt());
         Assert.Contains($"- {Harness.Bare}  nst with no arguments", Harness.SystemPrompt());
-    }
-
-    [Fact]
-    public void An_opening_that_ends_without_running_nst_is_refused_until_it_does()
-    {
-        var engine = new Scripted("""<invoke_result>{"action":"nst","args":[]}</invoke_result>""", Harness.BareCall, "ready");
-        var answer = AgentSession.Open(new Harness(_ => throw new InvalidOperationException(), Nst, Guard(), 5), engine, root, null, new StringWriter());
-        Assert.StartsWith("nst refuses to end this turn: nst with no arguments has not run yet", engine.Sent[1]);
-        Assert.EndsWith(Harness.BareCall, engine.Sent[1]);
-        Assert.StartsWith("RESULT nst exit 0", engine.Sent[2]);
-        Assert.Equal("ready", answer);
     }
 }
