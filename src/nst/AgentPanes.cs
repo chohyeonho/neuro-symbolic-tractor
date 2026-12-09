@@ -173,18 +173,45 @@ public sealed class AgentPanes(Herdr herdr)
         return "nst-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(full)))[..12];
     }
 
-    /// <summary>The folder's session: the running one if there is one, its producer tab opened again when the owner closed it, else one Up opens;
-    /// Opened is null when it was running with its producer tab.</summary>
+    /// <summary>The folder's session: the running one if there is one, its producer tab opened again when the owner closed it or when
+    /// producing says it runs no nst agent, else one Up opens; Opened is null when it was running with its producer tab.</summary>
+    /// <remarks>producing gets the session and the producer tab; without it, any producer tab counts as running the producer.</remarks>
     /// <remarks>Another nst up for the same folder on this machine waits until this one is done, so only one opens the session or its producer tab.</remarks>
-    public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd)
+    public (string Session, Opened? Opened) Reuse(IReadOnlyList<string> program, string cwd, Func<string, string, bool>? producing = null)
     {
         var name = SessionName(cwd);
         return Held<(string, Opened?)>(name, () =>
         {
             if (!herdr.Running(name)) return (name, Up(program, cwd));
             var tabs = herdr.Tabs(name);
-            return (name, tabs.Any(t => t.Label == ProducerTab) ? null : Reopen(program, cwd, name, tabs));
+            if (tabs.FirstOrDefault(t => t.Label == ProducerTab) is { Tab: { Length: > 0 } tab })
+            {
+                if (producing is null || producing(name, tab)) return (name, null);
+                // The tab runs something other than nst agent, such as a plain engine started there by hand, so chat has no producer
+                // to bind to: the tab is closed and opened again running nst agent, which resumes the recorded main or starts one.
+                herdr.CloseTab(new(name, ""), tab);
+                tabs = herdr.Tabs(name);
+            }
+            return (name, Reopen(program, cwd, name, tabs));
         });
+    }
+
+    /// <summary>Whether a program in tab of the running session name wrote an nst agent's session record, read by session.</summary>
+    /// <remarks>On Windows Herdr lists only the shell or the engine in the foreground, so the programs below and above those are read too.</remarks>
+    public bool RunsAgent(string name, string tab, Func<long, string?> session)
+    {
+        var foreground = herdr.Panes(name).Where(p => p.Tab == tab).SelectMany(p => herdr.Foreground(name, p.Pane)).ToList();
+        if (foreground.Any(p => session(p) is not null)) return true;
+        return OperatingSystem.IsWindows() && Around(foreground, session);
+    }
+
+    /// <summary>Whether a program below or above the foreground pids wrote a session record, read from one snapshot of every process.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static bool Around(IReadOnlyList<long> foreground, Func<long, string?> session)
+    {
+        var snapshot = ShellChildren.Snapshot();
+        return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born).Concat(ShellChildren.Above(snapshot, p, ShellChildren.Born)))
+            .Any(p => session(p) is not null);
     }
 
     /// <summary>Refuses a program with a control character, which a terminal acts on instead of passing, whatever the shell.</summary>
@@ -342,7 +369,13 @@ public sealed class AgentPanes(Herdr herdr)
         var panes = new AgentPanes(herdr);
         var stamp = MachineSetup.StampOf(file, SessionName(folder));
         var running = herdr.Running(SessionName(folder));
-        var (name, opened) = panes.Reuse(program, folder);
+        var files = AgentFiles.Of(machine);
+        // A producer tab that runs no nst agent, such as a plain engine started by hand, is replaced by the recorded main.
+        var (name, opened) = panes.Reuse(program, folder, (session, tab) => panes.RunsAgent(session, tab, files.Session));
+        // With no chat tab, no handoff runs: an order left from before this nst up waits for the producer to look at it, unless its
+        // consumer tab still runs, instead of being handed out again by the handoff the new chat tab starts.
+        var left = herdr.Tabs(name).Any(t => t.Label == ChatTab) ? []
+            : Handoff.Leave(new OrderJournal(OrderJournal.Of(name)), label => herdr.Tabs(name).Any(t => t.Label == label));
         // Each pane read the machine file when it started, so a session started with another one needs every pane started again.
         var restart = running ? MachineSetup.Older(file, stamp, name, herdr.Exe) : null;
         if (!running) MachineSetup.Record(file, stamp);
@@ -352,6 +385,7 @@ public sealed class AgentPanes(Herdr herdr)
         {
             if (wrote.Length > 0) output.WriteLine(wrote);
             if (restart is not null) output.WriteLine(restart);
+            if (left.Count > 0) output.WriteLine($"nst: orders {string.Join(", ", left)} were left from before this nst up; they wait for the producer, which lists them with orders-left");
             output.Flush();
             return herdr.Attach(name);
         }
@@ -363,6 +397,7 @@ public sealed class AgentPanes(Herdr herdr)
         };
         if (wrote.Length > 0) reply["wrote"] = wrote;
         if (restart is not null) reply["restart"] = restart;
+        if (left.Count > 0) reply["left"] = new JsonArray([.. left.Select(id => (JsonNode)id)]);
         Reply.Write(output, reply);
         return 0;
     }

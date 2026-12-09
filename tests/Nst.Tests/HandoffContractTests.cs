@@ -807,6 +807,56 @@ public sealed class HandoffContractTests : IDisposable
         Assert.Contains("no tab consumer-8 is open", output.ToString());
         Assert.Equal(1, Handoff.Tab(new StringWriter(), "x", Pane, 5, 10_000));
     }
+
+    [Fact]
+    public void An_order_left_from_an_earlier_session_is_not_handed_out_until_the_producer_hands_it_again()
+    {
+        var queued = Queue("left queued");
+        var handed = Queue("still running");
+        var gone = Queue("tab gone");
+        Put(Journal().Single(r => r.Id == handed.Id) with { State = OrderState.Handed });
+        Put(Journal().Single(r => r.Id == gone.Id) with { State = OrderState.Handed });
+        // nst up finds consumer-2's tab still open, and no tab for orders 1 and 3.
+        Assert.Equal([queued.Id, gone.Id], Handoff.Leave(new OrderJournal(JournalFile), label => label == "consumer-" + handed.Id));
+        Assert.Equal([OrderState.Left, OrderState.Handed, OrderState.Left], Journal().Select(r => r.State));
+        var tabs = new FakeTabs();
+        var handoff = Make(new FakePane(), tabs);
+        handoff.Step();
+        Assert.Empty(tabs.Opens);
+        var listed = new StringWriter();
+        Assert.Equal(0, Handoff.Left(listed, new OrderJournal(JournalFile)));
+        Assert.Equal($"order [{queued.Id}] in {Work}: left queued\norder [{gone.Id}] in {Work}: tab gone\n", listed.ToString().ReplaceLineEndings("\n"));
+        // The producer hands order 1 again; only then does the handoff open its tab.
+        Assert.Equal(0, Handoff.Again(new StringWriter(), new OrderJournal(JournalFile), $"{queued.Id}"));
+        Assert.Equal(1, Handoff.Again(new StringWriter(), new OrderJournal(JournalFile), $"{handed.Id}"));
+        handoff.Step();
+        Assert.Equal([(Work, "consumer-" + queued.Id)], tabs.Opens);
+    }
+
+    [Fact]
+    public void Cancel_marks_an_order_cancelled_with_its_reason_and_the_handoff_never_hands_it_out()
+    {
+        Queue("old work");
+        Put(Journal().Single() with { State = OrderState.Failed, Reason = "consumer-1 exited before its result" });
+        var said = new StringWriter();
+        Assert.Equal(0, Handoff.Cancel(said, new OrderJournal(JournalFile), "1", "consumer-1 tab closed with no change made"));
+        var r = Journal().Single();
+        Assert.Equal(OrderState.Cancelled, r.State);
+        Assert.Equal("consumer-1 tab closed with no change made", r.Reason);
+        Assert.Equal("order [1]: cancelled: consumer-1 tab closed with no change made\n", said.ToString().ReplaceLineEndings("\n"));
+        var tabs = new FakeTabs();
+        var pane = new FakePane();
+        Make(pane, tabs).Step();
+        Assert.Empty(tabs.Opens);
+        Assert.Equal("", pane.Shown.ToString());
+        var status = new StringWriter();
+        Handoff.Status(status, new OrderJournal(JournalFile), "1");
+        Assert.StartsWith("order [1]: Cancelled", status.ToString());
+        // A done order stays done, a cancel names its reason, and an order that is not journaled is named.
+        Put(r with { State = OrderState.Done });
+        Assert.Equal(1, Handoff.Cancel(new StringWriter(), new OrderJournal(JournalFile), "1", "late"));
+        Assert.Equal(1, Handoff.Cancel(new StringWriter(), new OrderJournal(JournalFile), "9", "none"));
+    }
 }
 
 /// <summary>A clock a test moves by hand.</summary>
