@@ -159,10 +159,21 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
     /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
     public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, Researching = Researching };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching };
+
+    /// <summary>This harness, with its turn check, recall and ground, handing the engine what firstPass gives with each line of the owner's.</summary>
+    public Harness Drafting(Func<string, string, DateTime, string> firstPass) =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching };
 
     /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
     public EngineStarter? Researching { get; init; }
+
+    /// <summary>What nst hands the engine with each line of the owner's, at a turn's start or during it, given the line, the
+    /// session's last act and the time he wrote it, such as the first pass of an episode; empty hands nothing.</summary>
+    public Func<string, string, DateTime, string>? FirstPass { get; init; }
+
+    /// <summary>What FirstPass gives for the owner's line text written at at, with a line end after it, or empty for any other line.</summary>
+    string Drafted(string text, DateTime? at) => at is { } written && FirstPass?.Invoke(text, lastAct, written) is { Length: > 0 } draft ? draft + "\n" : "";
 
     /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
     /// a line saying why refuses the end, and null lets it end.</summary>
@@ -205,8 +216,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     {
         var line = at is { } written ? Stamped(text, written) : text;
         var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing(Decisions) : "";
-        var before = ground + (Recalled?.Invoke(text, lastAct) ?? "");
-        var handed = before.Length > 0 ? $"{before}\nThe line:\n{line}" : line;
+        var recalledAndGround = ground + (Recalled?.Invoke(text, lastAct) ?? "");
+        var before = (recalledAndGround.Length > 0 ? recalledAndGround + "\n" : "") + Drafted(text, at);
+        var handed = before.Length > 0 ? $"{before}The line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
         var refused = 0;
@@ -234,7 +246,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
             // His lines that came in during the turn go first, so he is heard in the next round, not only after the turn ends.
             if (arrived?.Invoke() is { Count: > 0 } his)
-                back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Stamped(h.Text, h.At))) + "\n\n" + back;
+                back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Drafted(h.Text, h.At) + Stamped(h.Text, h.At))) + "\n\n" + back;
             reply = engine.Turn(back, Seen());
         }
         var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";

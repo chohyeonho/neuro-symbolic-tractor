@@ -173,6 +173,8 @@ public static partial class AgentSession
         if (role == AgentPanes.ProducerTab)
             harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "",
                 line => FromOwner(line) ? Recall.Grounds(line) : "", Recall.DecisionList());
+        // and the first pass of an episode for that line, so keeping one is a single remember call with only what needs judgment.
+        if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => new EpisodeStore().FirstPass(line, act, at));
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {
