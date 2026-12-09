@@ -2,25 +2,28 @@ using System.Text;
 
 namespace Nst;
 
-/// <summary>A line of a text file under the work roots that a turn recalls: the file, the line's number and text, how many words of
-/// the turn it names, whether it holds the turn's words as written, how close it is in meaning, and whether it only quotes the
-/// turn whole, as a line asking it does.</summary>
-public sealed record RecalledLine(string Path, int Line, string Text, int Named, bool Phrase, float Meaning, bool Mention = false);
+/// <summary>A line of a text file under the work roots that a turn recalls: the file, the line's number and text, its score (each
+/// word of the turn it or its path names counts one, one more when named by the word itself, and again when the path names it, as
+/// a file named by a word is about it), whether it only quotes the turn
+/// whole, as a line asking it does, how many words the path names, whether it holds the turn as written, the file's length, and
+/// how close it is in meaning.</summary>
+public sealed record RecalledLine(string Path, int Line, string Text, int Named, bool Mention, int ByPath, bool Phrase, long Length, float Meaning);
 
 public sealed partial class Recall
 {
-    /// <summary>How many files with the most of the query's words are read for their best line.</summary>
+    /// <summary>How many files that name the query best are read for their best line.</summary>
     public const int Candidates = 200;
 
     /// <summary>The words of query in the order written, each once.</summary>
     public static List<string> QueryWords(string query) =>
         [.. query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).SelectMany(w => Corpus.Words(w)).Distinct()];
 
-    /// <summary>The lines of the indexed text files that query recalls, at most limit: words first, as exact words are what call a
-    /// line up, then a line that answers before one that only quotes the query, then the query as written, then meaning, which
-    /// orders lines but calls none up.</summary>
+    /// <summary>The lines of the indexed text files that query recalls, at most limit, best first: by score, as exact words are what
+    /// call a line up; then a line that answers before one that only quotes the query; then a line holding the query as written;
+    /// then a file whose path names more of it, as it is about it; then the shorter file; then meaning, which orders lines but
+    /// calls none up. A line that several files hold word for word is one piece of knowledge and comes once, from the newest file.</summary>
     /// <remarks>Meaning alone cannot call a line up: multilingual-e5-small puts any two short Korean lines at a cosine of about 0.75
-    /// or more. So the index picks the files that hold the most words, each file gives its best line, and meaning breaks ties.</remarks>
+    /// or more. So the index picks the files that name the query best, each file gives its best line, and meaning breaks ties.</remarks>
     public static IReadOnlyList<RecalledLine> Lines(CorpusIndex index, string query, ITextEmbedder embedder, int limit)
     {
         var words = QueryWords(query);
@@ -29,42 +32,57 @@ public sealed partial class Recall
         var best = new List<RecalledLine>();
         foreach (var (path, _) in index.Candidates(words, Candidates))
             if (BestLine(path, words, phrase) is { } line) best.Add(line);
-        if (best.Count > 1)
+        static IOrderedEnumerable<RecalledLine> Rank(IEnumerable<RecalledLine> lines) =>
+            lines.OrderByDescending(b => b.Named).ThenBy(b => b.Mention).ThenByDescending(b => b.Phrase)
+                .ThenByDescending(b => b.ByPath).ThenBy(b => b.Length);
+        // Of the files that hold one line word for word, the newest stands for them all, at the place of the best of them.
+        var ranked = Rank(best).GroupBy(b => b.Text).Select(g => g.MaxBy(b => File.GetLastWriteTimeUtc(b.Path))!).ToList();
+        // Meaning orders only the lines that tie on all the rest, among those that could still be shown.
+        var shown = ranked.Take(limit).ToList();
+        if (shown.Count == 0) return [];
+        var last = shown[^1];
+        var tied = ranked.Where(b => (b.Named, b.Mention, b.Phrase, b.ByPath, b.Length) == (last.Named, last.Mention, last.Phrase, last.ByPath, last.Length)).ToList();
+        if (tied.Count > 1)
         {
-            var vectors = embedder.Embed([.. best.Select(b => b.Text)], query: false);
+            var vectors = embedder.Embed([.. tied.Select(b => b.Text)], query: false);
             var q = embedder.Embed([phrase], query: true)[0];
-            for (var i = 0; i < best.Count; i++)
-                best[i] = best[i] with { Meaning = vectors[i].Zip(q, (a, b) => a * b).Sum() };
+            var meaning = tied.Select((b, i) => (b, m: vectors[i].Zip(q, (x, y) => x * y).Sum())).ToDictionary(t => (t.b.Path, t.b.Line), t => t.m);
+            ranked = [.. Rank(ranked.Select(b => meaning.TryGetValue((b.Path, b.Line), out var m) ? b with { Meaning = m } : b)).ThenByDescending(b => b.Meaning)];
         }
-        return [.. best.OrderByDescending(b => b.Named).ThenBy(b => b.Mention).ThenByDescending(b => b.Phrase).ThenByDescending(b => b.Meaning).Take(limit)];
+        return [.. ranked.Take(limit)];
     }
 
-    /// <summary>The line of the file at path that names the most query words, with those its path names counted too; null when no
-    /// line names one. A tie goes to a line that does not only quote the query, then to one holding it as written, then to the first.</summary>
+    /// <summary>The line of the file at path with the best score, its path's words counted with its own; null when no line names a
+    /// query word. A tie goes to a line that does not only quote the query, then to one holding it as written, then to the first.</summary>
     static RecalledLine? BestLine(string path, List<string> words, string phrase)
     {
         var byPath = CorpusIndex.PathBits(path, words);
         RecalledLine? best = null;
         try
         {
-            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            var length = file.Length;
+            using var reader = new StreamReader(file, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             string? text;
             var no = 0;
             while ((text = reader.ReadLine()) is not null)
             {
                 no++;
-                var held = Corpus.Words(text);
-                uint named = 0;
-                for (var q = 0; q < words.Count && q < 32; q++)
-                    if (held.Any(w => Corpus.Names(words[q], w))) named |= 1u << q;
-                if (named == 0) continue;
-                var count = System.Numerics.BitOperations.PopCount(named | byPath);
-                var written = text.Contains(phrase, StringComparison.OrdinalIgnoreCase);
-                var mention = written && Quotes(text, phrase);
-                if (best is null || (count, !mention, written).CompareTo((best.Named, !best.Mention, best.Phrase)) > 0)
+                // A long line, such as one line of a JSON log, holds every word somewhere, so it is judged by its parts as wide
+                // as a line is shown: the words of the query must stand together.
+                for (var start = 0; start == 0 || start + Corpus.Wide / 2 < text.Length; start += Corpus.Wide / 2)
                 {
-                    var at = words.Select(w => text.IndexOf(w, StringComparison.OrdinalIgnoreCase)).Where(i => i >= 0).DefaultIfEmpty(0).Min();
-                    best = new(path, no, Corpus.Snippet(text, at), count, written, 0, mention);
+                    var part = text.Length <= Corpus.Wide ? text : text.Substring(start, Math.Min(Corpus.Wide, text.Length - start));
+                    var named = Corpus.Named(Corpus.Words(part), words);
+                    if (named == 0) continue;
+                    var score = Corpus.Score(named | byPath) + Corpus.Score(byPath);
+                    var written = part.Contains(phrase, StringComparison.OrdinalIgnoreCase);
+                    var mention = written && Quotes(part, phrase);
+                    if (best is null || (score, !mention, written).CompareTo((best.Named, !best.Mention, best.Phrase)) > 0)
+                    {
+                        var at = start + words.Select(w => part.IndexOf(w, StringComparison.OrdinalIgnoreCase)).Where(i => i >= 0).DefaultIfEmpty(0).Min();
+                        best = new(path, no, Corpus.Snippet(text, at), score, mention, Corpus.Score(byPath), written, length, 0);
+                    }
                 }
             }
         }

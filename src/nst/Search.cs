@@ -146,7 +146,7 @@ public static partial class Search
     /// judged text or not as the index judged it, without opening it.</summary>
     public static IEnumerable<string> Files(CorpusIndex index, Options o)
     {
-        var known = index.Load(withWords: false).Entries.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
+        var known = index.Load(withWords: false).Entries.ToDictionary(e => e.Path, StringComparer.Ordinal);
         foreach (var root in index.Roots)
             foreach (var f in Corpus.Walk(root, leaveOut: true))
                 if (Wanted(f.Path, root, o)
