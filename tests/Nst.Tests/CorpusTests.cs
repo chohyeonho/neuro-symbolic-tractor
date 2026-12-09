@@ -32,7 +32,7 @@ public sealed class CorpusTests : IDisposable
         var index = Index();
         index.Bake(TextWriter.Null);
         var words = Recall.QueryWords(query);
-        return [.. index.Candidates(words, 100).Where(c => System.Numerics.BitOperations.PopCount(c.Named) == words.Count).Select(c => c.Path)];
+        return [.. index.Candidates(words, 100).Where(c => System.Numerics.BitOperations.PopCount(c.Named & uint.MaxValue) == words.Count).Select(c => c.Path)];
     }
 
     [Fact]
@@ -102,6 +102,27 @@ public sealed class CorpusTests : IDisposable
         Assert.Equal([b], Found("gamma"));
     }
 
+    [Fact]
+    public void A_bake_over_a_dictionary_with_empty_places_reads_again()
+    {
+        // Two files that meet a new word at once each draw an id for it; the one not kept is an empty place in the dictionary.
+        Put("first/a.txt", "alpha\n");
+        var index = Index();
+        index.Bake(TextWriter.Null);
+        var dictionary = Path.Combine(top, "index", "dictionary.bin");
+        var words = index.Load(withWords: false).Dictionary;
+        var version = BitConverter.ToInt32(File.ReadAllBytes(dictionary), 0);
+        using (var d = new BinaryWriter(File.Create(dictionary), Encoding.UTF8))
+        {
+            d.Write(version);
+            d.Write(words.Count + 2);
+            foreach (var word in words.Concat(["", ""])) d.Write(word);
+        }
+        var b = Put("second/b.txt", "beta\n");
+        Assert.Equal((2, 2, 1), index.Bake(TextWriter.Null));
+        Assert.Equal([b], Found("beta"));
+    }
+
     sealed class SameMeaning : ITextEmbedder
     {
         public float[][] Embed(IReadOnlyList<string> texts, bool query) => [.. texts.Select(_ => new[] { 1f })];
@@ -126,6 +147,17 @@ public sealed class CorpusTests : IDisposable
         var index = Index();
         index.Bake(TextWriter.Null);
         Assert.Equal(note, Recall.Lines(index, "이론으로 적자", new SameMeaning(), 2)[0].Path);
+    }
+
+    [Fact]
+    public void A_line_two_files_hold_word_for_word_comes_once_from_the_newer()
+    {
+        var old = Put("first/history/note.md", "이론으로 적자\n");
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-1));
+        var live = Put("second/memory/note-with-a-longer-name.md", "이론으로 적자\n");
+        var index = Index();
+        index.Bake(TextWriter.Null);
+        Assert.Equal([live], Recall.Lines(index, "이론으로 적자", new SameMeaning(), 5).Select(l => l.Path));
     }
 
     [Fact]

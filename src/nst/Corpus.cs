@@ -119,21 +119,28 @@ public static class Corpus
     /// six digits, since a number that long is an id or a time, never what a line is about; a piece of encoded data is no word.</summary>
     public static HashSet<string> Words(TextReader reader)
     {
-        var words = new HashSet<string>(StringComparer.Ordinal);
-        // A word met again is looked up by its characters, so only a word met the first time becomes a string.
-        var seen = words.GetAlternateLookup<ReadOnlySpan<char>>();
+        var words = new WordReader();
         var buffer = new char[1 << 16];
-        var word = new char[MaxWord + 1];
-        int length = 0, digits = 0, read;
-        void Close()
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0) words.Read(buffer.AsSpan(0, read));
+        return words.End();
+    }
+
+    /// <summary>Reads words out of text given in pieces, keeping each once.</summary>
+    sealed class WordReader
+    {
+        readonly HashSet<string> words = new(StringComparer.Ordinal);
+        readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> seen;
+        readonly char[] word = new char[MaxWord + 1];
+        int length, digits;
+
+        // A word met again is looked up by its characters, so only a word met the first time becomes a string.
+        public WordReader() => seen = words.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        public void Read(ReadOnlySpan<char> text)
         {
-            if (length is >= 2 and <= MaxWord && digits < 6 && !Encoded(word.AsSpan(0, length), digits)) seen.Add(word.AsSpan(0, length));
-            length = digits = 0;
-        }
-        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
-            for (var i = 0; i < read; i++)
+            foreach (var c in text)
             {
-                var c = buffer[i];
                 if (char.IsLetterOrDigit(c))
                 {
                     if (length <= MaxWord) word[length++] = char.ToLowerInvariant(c);
@@ -141,8 +148,19 @@ public static class Corpus
                 }
                 else if (length > 0) Close();
             }
-        if (length > 0) Close();
-        return words;
+        }
+
+        public HashSet<string> End()
+        {
+            if (length > 0) Close();
+            return words;
+        }
+
+        void Close()
+        {
+            if (length is >= 2 and <= MaxWord && digits < 6 && !Encoded(word.AsSpan(0, length), digits)) seen.Add(word.AsSpan(0, length));
+            length = digits = 0;
+        }
     }
 
     /// <summary>Whether word, lower-cased letters and digits, is a piece of encoded data, such as base64 or a hash, rather than a
@@ -166,7 +184,37 @@ public static class Corpus
     }
 
     /// <summary>The words of text, as Words reads them.</summary>
-    public static HashSet<string> Words(string text) => Words(new StringReader(text));
+    public static HashSet<string> Words(string text)
+    {
+        var words = new WordReader();
+        words.Read(text);
+        return words.End();
+    }
+
+    /// <summary>How well a word of a query names word of a text: 2 when they are the same word, a Korean word with or without a
+    /// particle of up to two syllables among them, as 간격 and 간격은; 1 when Names holds otherwise; else 0. A word itself says
+    /// more than a word that only shares its stem.</summary>
+    public static int Match(string query, string word)
+    {
+        if (word == query) return 2;
+        if (!Names(query, word)) return 0;
+        var (longer, shorter) = word.Length > query.Length ? (word, query) : (query, word);
+        return longer.Length - shorter.Length <= 2 && longer[shorter.Length..].All(c => c is >= '\uAC00' and <= '\uD7A3') ? 2 : 1;
+    }
+
+    /// <summary>What words name of query, as two sets of bits, one bit a query word: those named at all in the low half, and those
+    /// named by the word itself in the high half.</summary>
+    public static ulong Named(IEnumerable<string> words, IReadOnlyList<string> query)
+    {
+        ulong named = 0;
+        foreach (var word in words)
+            for (var q = 0; q < query.Count && q < 32; q++)
+                named |= Match(query[q], word) switch { 2 => (1ul << q) | (1ul << (q + 32)), 1 => 1ul << q, _ => 0 };
+        return named;
+    }
+
+    /// <summary>A score of named bits: each query word named counts one, and one more when named by the word itself.</summary>
+    public static int Score(ulong named) => System.Numerics.BitOperations.PopCount(named);
 
     /// <summary>Whether a word of a query names word of a text: the text's word starts with it, as a stem its ending follows, or it is
     /// the text's word with an ending of at most two characters, as a Korean particle.</summary>
@@ -206,9 +254,11 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
     public (int Files, int Text, int Read) Bake(TextWriter progress)
     {
         var (dictionary, old) = Load(withWords: true);
-        var ids = new ConcurrentDictionary<string, int>(dictionary.Select((w, i) => KeyValuePair.Create(w, i)), StringComparer.Ordinal);
+        // An id drawn by two files at once leaves an empty place in the dictionary; empty places are no words and keep no id.
+        var ids = new ConcurrentDictionary<string, int>(dictionary.Select((w, i) => KeyValuePair.Create(w, i)).Where(p => p.Key.Length > 0), StringComparer.Ordinal);
         var next = dictionary.Count;
-        var known = old.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
+        // Exact case: a folder Windows was told to treat as case-sensitive can hold two names that differ only in case.
+        var known = old.ToDictionary(e => e.Path, StringComparer.Ordinal);
         var entries = new ConcurrentBag<Entry>();
         var read = 0;
         foreach (var root in roots)
@@ -397,25 +447,21 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
         File.Move(Temp(Stamps), Stamps, overwrite: true);
     }
 
-    /// <summary>The text files that name the most words of query, at most max of them, each with the query words it names as bits:
-    /// a word counts when the file holds it or its path does. More words first, then more of them in the path, since a file named
-    /// by a word is about it, then the shorter file, since a short file that names every word is about them and a long one may
-    /// only pass them by.</summary>
-    public IReadOnlyList<(string Path, uint Named)> Candidates(IReadOnlyList<string> query, int max)
+    /// <summary>The text files that name the query best, at most max of them, each with what it names as Corpus.Named bits: a word
+    /// counts when the file holds it or its path does, more when the file holds the word itself, not only its stem, and twice
+    /// when its path names it, since a file named by a word is about it.
+    /// The best score first, then more words named in the path, then the shorter
+    /// file, since a short file that names every word is about them and a long one may only pass them by.</summary>
+    public IReadOnlyList<(string Path, ulong Named)> Candidates(IReadOnlyList<string> query, int max)
     {
         var dictionary = Words();
-        var bits = new Dictionary<int, uint>();
+        var bits = new Dictionary<int, ulong>();
         for (var id = 0; id < dictionary.Count; id++)
-        {
-            uint named = 0;
-            for (var q = 0; q < query.Count && q < 32; q++)
-                if (Corpus.Names(query[q], dictionary[id])) named |= 1u << q;
-            if (named != 0) bits[id] = named;
-        }
+            if (Corpus.Named([dictionary[id]], query) is var named && named != 0) bits[id] = named;
         // Ordered so the worst candidate is the least, as the queue hands out its least first.
-        var order = Comparer<(int Count, int ByPath, long Length)>.Create((a, b) =>
-            a.Count != b.Count ? a.Count.CompareTo(b.Count) : a.ByPath != b.ByPath ? a.ByPath.CompareTo(b.ByPath) : b.Length.CompareTo(a.Length));
-        var best = new PriorityQueue<(string Path, uint Named), (int Count, int ByPath, long Length)>(order);
+        var order = Comparer<(int Score, int ByPath, long Length)>.Create((a, b) =>
+            a.Score != b.Score ? a.Score.CompareTo(b.Score) : a.ByPath != b.ByPath ? a.ByPath.CompareTo(b.ByPath) : b.Length.CompareTo(a.Length));
+        var best = new PriorityQueue<(string Path, ulong Named), (int Score, int ByPath, long Length)>(order);
         EachText((path, length, ids) =>
         {
             var byPath = PathBits(path, query);
@@ -423,24 +469,17 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
             foreach (var id in ids)
                 if (bits.TryGetValue(id, out var b)) named |= b;
             if (named == 0) return;
-            var key = (System.Numerics.BitOperations.PopCount(named), System.Numerics.BitOperations.PopCount(byPath), length);
+            var key = (Corpus.Score(named) + Corpus.Score(byPath), Corpus.Score(byPath), length);
             if (best.Count < max) best.Enqueue((path, named), key);
             else if (best.TryPeek(out _, out var worst) && order.Compare(key, worst) > 0) best.EnqueueDequeue((path, named), key);
         });
-        var list = new List<((string, uint) Item, (int, int, long) Key)>();
+        var list = new List<((string, ulong) Item, (int, int, long) Key)>();
         while (best.TryDequeue(out var item, out var key)) list.Add((item, key));
         return [.. list.OrderByDescending(x => x.Key, order).Select(x => x.Item)];
     }
 
-    /// <summary>The query words a file's path names, as bits.</summary>
-    public static uint PathBits(string path, IReadOnlyList<string> query)
-    {
-        uint named = 0;
-        var words = Corpus.Words(path);
-        for (var q = 0; q < query.Count && q < 32; q++)
-            if (words.Any(w => Corpus.Names(query[q], w))) named |= 1u << q;
-        return named;
-    }
+    /// <summary>What a file's path names of query, as Corpus.Named bits.</summary>
+    public static ulong PathBits(string path, IReadOnlyList<string> query) => Corpus.Named(Corpus.Words(path), query);
 
     [NstAction("index", "walk the work roots and index their text files again, reading only the files whose stamp changed", 2)]
     public static int IndexAction(TextWriter output)
