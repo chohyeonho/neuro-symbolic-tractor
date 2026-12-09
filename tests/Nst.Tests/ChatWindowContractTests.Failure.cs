@@ -106,8 +106,10 @@ public sealed partial class ChatWindowContractTests
         new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Sent, 0, Session: "a"));
         producer.Land("hi", reads: 60);
         // The unknown line is about 230 characters, so the pane closes inside the answer that follows it.
-        var first = new FakePane { HoldMs = 3000, CloseAfterChars = 600 };
+        // The owner types nothing until the transcript read that lands the message, however slow the reads before it are.
+        var first = new FakePane { HoldUntil = ("the read that lands the message", () => producer.Landed), CloseAfterChars = 600 };
         Window(first, producer).Run();
+        Assert.True(first.HoldFailure is null, first.HoldFailure);
         Assert.Equal(1, UnknownLines(first.Shown.ToString(), 1));
         Assert.Equal(0, Count(first.Shown.ToString(), Answered(1, answer)));
         Assert.Equal(ChatState.Delivered, Assert.Single(Journal()).State);
