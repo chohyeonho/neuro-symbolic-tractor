@@ -33,7 +33,9 @@ public sealed partial class Consumer
         index = knowledge.Select((k, i) => (k.Id, i)).ToDictionary(x => x.Id, x => x.i);
     }
 
-    [GeneratedRegex(@"[\p{L}\p{N}_.-]+")]
+    /// <summary>A word: letters, digits and '_', joined by '.' or '-' inside it, as in sha-256, but not ending in either, so the
+    /// period that ends a sentence is not part of its last word.</summary>
+    [GeneratedRegex(@"[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*")]
     private static partial Regex Word();
 
     /// <summary>The features of every (problem, knowledge) pair, problem after problem, Strategy.Width floats each:

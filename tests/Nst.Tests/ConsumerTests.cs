@@ -37,6 +37,10 @@ public sealed class ConsumerTests(InstalledModel model) : IDisposable
         Assert.Equal([0.5f, 0, 1], Feature(Over([]), "The Status of an ERROR and a test", 1));
 
     [Fact]
+    public void A_period_that_ends_the_sentence_is_not_part_of_the_last_word() =>
+        Assert.Equal([0.25f, 0, 0], Feature(Over([]), "Write the status.", 1));
+
+    [Fact]
     public void Scores_a_relation_as_the_best_keyword_score_of_the_knowledge_related_either_way() =>
         Assert.Equal([1, 0.25f, 0], Feature(Over([]), "a summary of the comment and the log", 2));
 

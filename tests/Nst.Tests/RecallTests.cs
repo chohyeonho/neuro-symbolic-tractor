@@ -28,10 +28,12 @@ public sealed class RecallTests(InstalledModel model) : IDisposable
         return store;
     }
 
-    string[] Recalled(EpisodeStore store, string turn)
+    string[] Recalled(EpisodeStore store, string turn) => Recalled(store, TurnOf(turn));
+
+    string[] Recalled(EpisodeStore store, Turn turn)
     {
         using var embedder = new Embedder(model.Home);
-        return [.. new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit")).For(TurnOf(turn), new Store(root).Strategy()).Select(r => r.Episode.Id)];
+        return [.. new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit")).For(turn, new Store(root).Strategy()).Select(r => r.Episode.Id)];
     }
 
     [Theory]
@@ -39,6 +41,14 @@ public sealed class RecallTests(InstalledModel model) : IDisposable
     [InlineData("intent")]
     public void Both_seeds_come_back_for_a_new_line_in_the_form_of_either(string turn) =>
         Assert.Equal(Seeds.Select(s => s.Id).Order(), Recalled(Holding(Seeds), turn).Order());
+
+    [Fact]
+    public void A_cue_that_ends_his_sentence_still_calls_up_its_episode()
+    {
+        // No feeling is stated, so only the cue anyway, followed by the period, can call the rushed seed up.
+        var turn = TurnOf("presumption") with { HisLine = "And you will not do the review anyway.", MyFeeling = Feeling.None };
+        Assert.Contains(Seeds[1].Id, Recalled(Holding(Seeds), turn));
+    }
 
     [Fact]
     public void An_unrelated_line_returns_neither() =>
