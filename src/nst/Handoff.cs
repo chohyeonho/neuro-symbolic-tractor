@@ -551,8 +551,8 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     public static HandoffLoop Over(IChatPane pane, Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, AgentFiles files)
     {
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
-        var (hooks, startMs) = (Settings.Full(Settings.Value("GuardHooks")), Settings.Positive("HerdrTimeoutMs"));
-        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, machine, hooks, files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
+        var startMs = Settings.Positive("HerdrTimeoutMs");
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine), files, startMs), orders, limits, TimeProvider.System), pane, StepMs);
     }
 
     public void Start()

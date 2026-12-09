@@ -265,7 +265,8 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
         pane = agent;
         if (agent is null) return false;
         // The agent's process names its session; until it has written that record, it cannot be followed and counts as not running.
-        // On Windows Herdr lists only the shell in the foreground, so the agent is looked for among the programs below it too.
+        // On Windows Herdr lists only one program in the foreground: the shell, so the agent is looked for among the programs below
+        // it too, or the engine nst agent runs, so it is looked for among the programs above that too.
         var foreground = herdr.Foreground(session, agent);
         var found = foreground.Select(files.Session).FirstOrDefault(s => s is not null);
         if (found is null && OperatingSystem.IsWindows()) found = Below(foreground);
@@ -274,12 +275,15 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
         return true;
     });
 
-    /// <summary>The session the first program below the foreground pids names, read from one snapshot of every process.</summary>
+    /// <summary>The session the first program below the foreground pids names, or else the first above them, read from one snapshot
+    /// of every process.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     string? Below(IReadOnlyList<long> foreground)
     {
         var snapshot = ShellChildren.Snapshot();
-        return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born)).Select(files.Session).FirstOrDefault(s => s is not null);
+        return foreground.SelectMany(p => ShellChildren.Below(snapshot, p, ShellChildren.Born))
+            .Concat(foreground.SelectMany(p => ShellChildren.Above(snapshot, p, ShellChildren.Born)))
+            .Select(files.Session).FirstOrDefault(s => s is not null);
     }
 
     public void Send(string text) => Call(herdr, session, () =>
@@ -313,9 +317,9 @@ public sealed class HerdrAgent(Herdr herdr, string session, string label, AgentF
     }
 }
 
-/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, its agent behind the guard.</summary>
+/// <summary>The consumer tabs of the running agents' session, reached through Herdr; each opens as nst consumer opens one, running program, nst agent.</summary>
 /// <remarks>Open waits up to startMs for the agent to run and name its session, so the task is not sent to a pane still starting it.</remarks>
-public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks, AgentFiles files, int startMs)
+public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyList<string> program, AgentFiles files, int startMs)
     : IConsumerTabs
 {
     /// <summary>The link of each tab found or opened, kept so its transcript is not read again from its start.</summary>
@@ -324,7 +328,6 @@ public sealed class HerdrConsumerTabs(Herdr herdr, string session, IReadOnlyDict
     public IConsumerLink Open(string folder, string label)
     {
         links.Remove(label);
-        var program = AgentPanes.GuardedProgram(machine, hooks);
         var panes = new AgentPanes(herdr);
         HerdrAgent.Call(herdr, session, () => panes.Consumer(program, session, folder, label));
         var link = new HerdrAgent(herdr, session, label, files);

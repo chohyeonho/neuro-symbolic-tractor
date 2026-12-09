@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace Nst;
 
 /// <summary>The agents' session: a Herdr session with a producer agent tab, and a consumer agent tab for each piece of work the producer opens one for.</summary>
-/// <remarks>Each tab runs this machine's agent program; the owner attaches to the session and opens any tab himself.</remarks>
+/// <remarks>Each agent tab runs nst agent, with this machine's agent program as its engine; the owner attaches to the session and opens any tab himself.</remarks>
 public sealed class AgentPanes(Herdr herdr)
 {
     /// <summary>An open agents' session and the producer agent's pane.</summary>
@@ -305,18 +305,13 @@ public sealed class AgentPanes(Herdr herdr)
 
     static string NoAgentProgram => $"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).";
 
-    /// <summary>The program a consumer tab runs: AgentProgram behind the guard, after writing the hooks file at hooks that it reads.</summary>
-    /// <remarks>Without AgentProgram or GuardArguments, or with a hooks file that cannot be written, it refuses with an InvalidOperationException.</remarks>
-    public static IReadOnlyList<string> GuardedProgram(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string hooks)
+    /// <summary>The program every agent tab runs: nst agent, nst being the harness that owns the loop and the only tools, and
+    /// AgentProgram its engine with no tool of its own.</summary>
+    /// <remarks>Without AgentProgram it refuses with an InvalidOperationException, since the session would have no engine.</remarks>
+    public static IReadOnlyList<string> AgentLaunch(IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
     {
         if (!machine.TryGetValue("AgentProgram", out var agent) || agent.Count == 0) throw new InvalidOperationException(NoAgentProgram);
-        var program = Guard.Consumer(agent, machine, hooks);
-        try { Guard.Write(hooks, Guard.Hooks(CommitHook.NstProgram())); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException($"nst opens no consumer tab without its guard, and the guard's hooks file {hooks} cannot be written: {e.Message}", e);
-        }
-        return program;
+        return NstProgram("agent");
     }
 
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach", 8)]
@@ -329,7 +324,8 @@ public sealed class AgentPanes(Herdr herdr)
         // Without a terminal the reply stays one JSON line, so what was written goes into it.
         var wrote = setup.ToString().Trim();
         var machine = Settings.Machine();
-        if (AgentProgram(machine, output) is not { } program) return 1;
+        if (AgentProgram(machine, output) is null) return 1;
+        var program = AgentLaunch(machine);
         var herdr = Herdr.Pinned();
         var folder = WorkFolder(machine, Environment.CurrentDirectory);
         var panes = new AgentPanes(herdr);
@@ -360,12 +356,12 @@ public sealed class AgentPanes(Herdr herdr)
         return 0;
     }
 
-    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, its agent behind nst guard-hook, and print the tab, its pane and its folder as JSON", 3)]
+    [NstAction("consumer", "open a consumer agent tab in the running agents' session, in folder, labeled name, running nst agent, and print the tab, its pane and its folder as JSON", 3)]
     public static int OpenConsumer(TextWriter output, string folder, string name = ConsumerTab)
     {
         var machine = Settings.Machine();
         if (AgentProgram(machine, output) is null) return 1;
-        var program = GuardedProgram(machine, Settings.Full(Settings.Value("GuardHooks")));
+        var program = AgentLaunch(machine);
         var session = SessionName(WorkFolder(machine, Environment.CurrentDirectory));
         var (pane, opened) = new AgentPanes(Herdr.Pinned()).Consumer(program, session, Path.GetFullPath(folder), name);
         Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = name, ["pane"] = pane, ["folder"] = opened });

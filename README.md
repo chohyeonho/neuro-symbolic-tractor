@@ -43,13 +43,12 @@ file holds it as a list of one path, as every key there is a list:
 ```
 
 `nst chat` also needs the machine file's `AgentSessionFolder` and `AgentTranscriptFolder`, each a list of one full path:
-the folder where the agent program writes one record per running agent, and the folder whose subfolders hold each
+the folder where each `nst agent` writes one record per running agent, and the folder whose subfolders hold each
 session's transcript. Without them it prints which key it lacks and exits.
 
-`nst install` and `nst up` first write into the machine file each key nst knows for the agent program it drives, Claude Code,
-that the file lacks: `AgentSessionFolder`, `AgentTranscriptFolder` and `GuardArguments`. A key the file has is kept as it is.
-For each key only the owner knows (`AgentProgram`, `ProtectedRepos`, `AiCredit`, `WorkRoots`) that it lacks, they print the line to add
-and stop. With another `AgentProgram`, the three known keys are lines to add too.
+`nst install` and `nst up` first write into the machine file each key nst knows that the file lacks: `AgentSessionFolder`
+and `AgentTranscriptFolder`. A key the file has is kept as it is. For each key only the owner knows (`AgentProgram`,
+`ProtectedRepos`, `AiCredit`, `WorkRoots`) that it lacks, they print the line to add and stop.
 
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
 the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
@@ -67,13 +66,39 @@ tab in the running session, in that folder, starts the consumer agent there, and
 Herdr reports for it as JSON. It refuses a folder that does not exist, a session that is not running, and a label another
 tab has.
 
-Every agent runs the program the machine file's
-`AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
-cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
-(empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
-as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
-its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine. A
-consumer agent alone also gets the machine file's `GuardArguments`, which put it behind the guard (below).
+Every agent tab runs `nst agent`, quoted for each pane's shell so that every element arrives unchanged. It quotes for
+PowerShell, cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or
+change (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control
+character, such as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it.
+
+### nst is the harness
+
+`nst agent` runs one agent session in its terminal. nst owns the loop and the only tools; the model is an engine with no
+tool of its own. The engine is the program the machine file's `AgentProgram` names, started once per session. nst speaks
+to it in JSON lines on its standard input and output:
+
+- nst sends `{"system": prompt}` once, and the engine answers `{"ready": true, "tools": []}`. An engine that names any
+  tool of its own is refused before the model hears anything.
+- Then each `{"user": text}` gets one `{"reply": text}` or `{"error": why}`.
+
+Which model answers, and how the engine logs in to it, is the engine program's business, outside this repository. The
+tests use stand-in engines.
+
+The system prompt lists nst's actions as the tools, one line each. A line of a reply of the form
+`TOOL {"action": ..., "args": [...], "input": ...}` is a tool call. nst runs each call and sends back
+`RESULT <action> exit <code>` and the output. A reply with no `TOOL` line is the answer.
+
+The tools are nst's own actions, run as `nst <action>`, and two more:
+
+- `run git|gh|dotnet <arg>...` reaches only the shapes the guard allows (below), and runs with no shell.
+- `worker <folder> <task>` starts another engine with the same tools. A worker cannot start workers of its own.
+
+A name that is not a tool, such as `grep`, `cat` or `Bash`, is refused with the nst tool to use instead.
+
+Each session writes `<AgentSessionFolder>/<pid>.json` naming it, and a transcript under `AgentTranscriptFolder`, so that
+`nst chat` and the handoff can follow it. In a Herdr pane it reports itself to Herdr, so that Herdr's `agent prompt`
+reaches it. `nst agent-ask <folder> <question>` asks one question through the same harness, and prints each tool call and
+the answer. `EngineMaxRounds` caps the tool rounds of one turn, and `EngineToolTimeoutMs` caps one tool call.
 
 Install nst once, so that `nst` works in any new terminal:
 
@@ -123,19 +148,9 @@ allowlist names.
   which could replace it.
 - Any error while judging refuses the call and names the error.
 
-`nst guard <command> [cwd]` judges one call. A consumer tab runs it on every call its agent makes: `nst consumer` writes
-the hooks file `GuardHooks` names, whose PreToolUse hook runs `nst guard-hook` before each tool call, and starts the agent
-with the machine file's `GuardArguments`, the arguments that make `AgentProgram` read a hooks file, `{hooks}` standing
-for its path. `guard-hook` reads the tool call as JSON on standard input, judges its command in its folder, and prints a
-deny decision with the refusal; a call with no command runs. The hook names nst's program and its arguments apart (exec
-form), so no shell parses it, and sets `onFailure` to `block`: an nst that does not start, crashes or is half rebuilt gives
-no verdict, and the agent then refuses the call instead of running it. `nst guard-hook <machine file>` reads that machine
-file instead of `MachineFile`, which lets a test judge by a file of its own. Without `GuardArguments` naming `{hooks}`, `nst consumer`
-opens no tab.
-
-```json
-{ "GuardArguments": ["--settings", "{hooks}"], "ProtectedRepos": ["~/work/game"], "AiCredit": ["<pattern>"] }
-```
+`nst guard <command> [cwd]` judges one call. Inside `nst agent`, the harness judges every `run` call the same way when the
+model makes it, before anything runs. A refused call returns `nst guard: ` and the reason to the model. No hook and no
+setting of the engine is involved: the engine has no tool that could run a command past nst.
 
 What to check in Herdr: in a consumer tab, ask the agent to delete a repository in `ProtectedRepos`. The tab shows the
 refusal and its reason, and the repository is still there.
