@@ -169,7 +169,7 @@ public static partial class AgentSession
         // wiki's theory sections the line touches.
         if (role == AgentPanes.ProducerTab)
             harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "",
-                line => FromOwner(line) ? Recall.Grounds(line) : "");
+                line => FromOwner(line) ? Recall.Grounds(line) : "", Recall.DecisionList());
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {
