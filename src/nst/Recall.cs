@@ -16,10 +16,11 @@ public sealed record Recalled(Episode Episode, float Score, bool ByCause);
 public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, int limit)
 {
     /// <summary>The episodes turn recalls under strategy, at most limit: each one a cue calls up, highest first, and right after it
-    /// the episodes linked to it by a shared cause or by id.</summary>
+    /// the episodes linked to it by a shared cause or by id. Only episodes in force take part, so one a later episode corrects is
+    /// neither called up nor brought by a link.</summary>
     public IReadOnlyList<Recalled> For(Turn turn, Strategy strategy)
     {
-        var episodes = store.All();
+        var episodes = Episode.InForce(store.All());
         if (episodes.Count == 0) return [];
         var links = Episode.Links(episodes);
         var byId = episodes.ToDictionary(e => e.Id);
@@ -72,7 +73,8 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
 
     /// <summary>What nst hands the engine with his line: each episode his line, my last act and my feeling recall, with what I
     /// wrote, his line, the principle line it broke, the cause and what I should have done; empty when the hippocampus recalls none.</summary>
-    /// <remarks>Recall picks the episodes by their cues, so no model judges which to hand. A recall that cannot run says why in
+    /// <remarks>Recall picks the episodes by their cues, so no model judges which to hand, and hands none a later episode
+    /// corrects. A recall that cannot run says why in
     /// what it hands, so the turn still goes on.</remarks>
     public static string Handed(string line, string act, Feeling feeling, EpisodeStore store)
     {
