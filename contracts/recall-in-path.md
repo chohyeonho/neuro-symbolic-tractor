@@ -61,12 +61,15 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
 
 - **R10** `nst up` registers the hook for the producer agent of the session it opens, and only there. It writes the
   session's settings file `<session>.producer-settings.json`, beside the machine file, with one UserPromptSubmit
-  command hook that runs nst as `recall-hook` (exec form, no `onFailure`), and starts the producer with the machine
-  file's `GuardArguments`, `{hooks}` standing for that file's path, so Claude Code reads it beside his own settings.
-  Every other key and hook in that file stays as it is, and an earlier `recall-hook` entry is replaced, so running
-  `nst up` again, or after the producer tab closed, leaves exactly one. His own settings, such as
-  `~/.claude/settings.json`, are never written. Without `GuardArguments` naming `{hooks}`, the producer starts with
-  `AgentProgram` alone and no hook; `nst up` then says so, and prints `producerSettings` as null.
+  command hook that runs nst as `recall-hook` (exec form, no `onFailure`), and starts the producer with
+  `AgentProgram` and then the machine file's `GuardArguments`, `{hooks}` standing for that file's path, so Claude Code
+  reads it beside his own settings. A machine file without `GuardArguments`, such as his, gets
+  `["--settings","{hooks}"]`: the producer still starts with `--settings` and that file, and `nst up` prints the file
+  as `producerSettings`. A machine file that has `GuardArguments` keeps its own. Every other key and hook in that file
+  stays as it is, and an earlier `recall-hook` entry is replaced, so running `nst up` again, or after the producer tab
+  closed, leaves exactly one. His own settings, such as `~/.claude/settings.json`, and his machine file are never
+  written. Only `GuardArguments` that name no `{hooks}` leave the producer with `AgentProgram` alone and no hook;
+  `nst up` then says so, and prints `producerSettings` as null.
 
 ## Not covered
 

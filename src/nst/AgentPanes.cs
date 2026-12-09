@@ -323,10 +323,15 @@ public sealed class AgentPanes(Herdr herdr)
     public static string ProducerSettings(string session, string machineFile) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(machineFile))!, session + ".producer-settings.json");
 
-    /// <summary>The program the producer's tab runs: program, then the machine file's GuardArguments with {hooks} as settings, the
-    /// producer's settings file; null without GuardArguments naming {hooks}, since the agent then reads no settings file of nst's.</summary>
+    /// <summary>The arguments that make the producer agent read its settings file, for a machine file without GuardArguments.</summary>
+    public static readonly IReadOnlyList<string> ProducerSettingsArguments = ["--settings", "{hooks}"];
+
+    /// <summary>The program the producer's tab runs: program, then the machine file's GuardArguments, or ProducerSettingsArguments
+    /// without any, with {hooks} as settings, the producer's settings file; null when the GuardArguments name no {hooks}, since
+    /// the agent then reads no settings file of nst's.</summary>
     public static IReadOnlyList<string>? ProducerProgram(IReadOnlyList<string> program, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string settings) =>
-        Guard.Arguments(machine, settings) is { } args ? [.. program, .. args] : null;
+        Guard.Arguments(machine.ContainsKey("GuardArguments") ? machine : new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ProducerSettingsArguments }, settings)
+            is { } args ? [.. program, .. args] : null;
 
     [NstAction("up", "open the agents' nst session in Herdr with the producer agent's tab, its recall hook in its session's settings, and the chat tab, in the machine file's WorkFolder or else this folder, or find it running, and attach")]
     public static int Launch(TextWriter output)
@@ -349,7 +354,7 @@ public sealed class AgentPanes(Herdr herdr)
         else
         {
             settings = null;
-            if (InTerminal) output.WriteLine($"nst: the producer runs without nst recall-hook: add GuardArguments to this machine's file ({Settings.Value("MachineFile")}), the arguments that make AgentProgram read a settings file, with {{hooks}} where its path goes.");
+            if (InTerminal) output.WriteLine($"nst: the producer runs without nst recall-hook: the GuardArguments in this machine's file ({Settings.Value("MachineFile")}) name no {{hooks}}, where the path of the settings file AgentProgram reads goes.");
         }
         var panes = new AgentPanes(herdr);
         var (name, opened) = panes.Reuse(program, folder);
