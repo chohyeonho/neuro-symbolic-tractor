@@ -240,20 +240,26 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
         IReadOnlyList<Recalled> recalled = cases.All().Count == 0
             ? []
             : new Recall(cases, made ??= embedder(), Gpu.Shared, Settings.Positive("RecallLimit")).ForProblem(new Problem(query, []), strategies.Strategy());
-        // The last cases are left out until the reply fits the output caps whole (R6).
-        for (var n = recalled.Count; n > 0; n--)
-        {
-            var reply = new JsonObject
-            {
-                ["hookSpecificOutput"] = new JsonObject { ["hookEventName"] = "UserPromptSubmit", ["additionalContext"] = Context(recalled.Take(n)) },
-            }.ToJsonString();
-            if (reply.Length + Environment.NewLine.Length > Actions.MaxOutputChars - Actions.ReasonChars) continue;
-            recalls.Add(session, asked?.Id, query, [.. recalled.Take(n)]);
-            return reply;
-        }
-        recalls.Add(session, asked?.Id, query, []);
-        return null;
+        var shown = Shown(recalled);
+        recalls.Add(session, asked?.Id, query, shown);
+        return shown.Count == 0 ? null : Json(shown);
     }
+
+    /// <summary>The cases of recalled the hook shows: the longest first part of them whose reply fits the output caps whole (R6).</summary>
+    /// <remarks>The Verifier's retrieval cuts by this too, so it judges what the hook would have shown (R9).</remarks>
+    public static IReadOnlyList<Recalled> Shown(IReadOnlyList<Recalled> recalled)
+    {
+        for (var n = recalled.Count; n > 0; n--)
+            if (Json(recalled.Take(n)).Length + Environment.NewLine.Length <= Actions.MaxOutputChars - Actions.ReasonChars)
+                return [.. recalled.Take(n)];
+        return [];
+    }
+
+    /// <summary>The hook's reply that hands the cases to the agent as context.</summary>
+    static string Json(IEnumerable<Recalled> shown) => new JsonObject
+    {
+        ["hookSpecificOutput"] = new JsonObject { ["hookEventName"] = "UserPromptSubmit", ["additionalContext"] = Context(shown) },
+    }.ToJsonString();
 
     static string? Text(JsonObject o, string key) => o[key] switch
     {

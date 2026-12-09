@@ -35,9 +35,10 @@ public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, 
         return [.. recalled.Take(limit)];
     }
 
-    /// <summary>The ids of the episodes each strategy recalls for each problem: result[s][p] for strategy s and problem p.</summary>
+    /// <summary>The ids of the episodes each strategy recalls for each problem and the recall hook would show: result[s][p] for
+    /// strategy s and problem p.</summary>
     public string[][][] Retrieve(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
-        [.. strategies.Select(s => problems.Select(p => ForProblem(p, s).Select(r => r.Episode.Id).ToArray()).ToArray())];
+        [.. strategies.Select(s => problems.Select(p => RecallHook.Shown(ForProblem(p, s)).Select(r => r.Episode.Id).ToArray()).ToArray())];
 
     /// <summary>The episode with this id as the producer reads it in the recall hook's context; an id nobody kept throws.</summary>
     public string Text(string id) =>

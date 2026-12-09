@@ -181,6 +181,27 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         Assert.Empty(journal.Misfits());
     }
 
+    [Fact]
+    public void R09_the_verifier_counts_only_the_cases_the_hook_shows()
+    {
+        // Three cases of one form whose fields escape to six characters each ('<' is <): the hook's reply fits two of them.
+        var store = new EpisodeStore(Path.Combine(root, "hippocampus"));
+        var wide = new string('<', 300);
+        foreach (var id in new[] { "wide-1", "wide-2", "wide-3" })
+            store.Add(new Episode(id, new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), new Situation(["keystone"], wide), wide, Feeling.None, wide, wide, []));
+        var strategies = new Store(Path.Combine(root, "store"));
+        var journals = new PromptJournals(new ChatJournal(Path.Combine(root, "chat.json")), new OrderJournal(Path.Combine(root, "orders.json")),
+            new RecallJournal(Path.Combine(root, "recall.jsonl")));
+        using var hook = new RecallHook(store, strategies, () => new Embedder(model.Home));
+        Assert.NotNull(hook.Reply(Payload("keystone", "s-1", root, Path.Combine(root, "t.jsonl")), _ => journals));
+        var row = Assert.Single(journals.Recalls.Recalls());
+        Assert.Equal(2, row.Cases.Length);
+        // The Verifier's retrieval for the recall's query is what the hook showed, not the third case it left out.
+        using var embedder = new Embedder(model.Home);
+        var recall = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
+        Assert.Equal(row.Cases, recall.Retrieve([new Problem(row.Query, [])], [strategies.Strategy()])[0][0]);
+    }
+
     /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home and input on standard input.</summary>
     (int Code, string Out) Run(string cwd, string input, params string[] args)
     {
