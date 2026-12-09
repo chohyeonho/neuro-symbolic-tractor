@@ -1,8 +1,10 @@
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Nst.Tests;
 
-/// <summary>An episode file the hippocampus cannot read fails as one InvalidOperationException naming that file.</summary>
+/// <summary>An episode file the hippocampus cannot read fails as one InvalidOperationException naming that file, and an episode
+/// with a part missing is refused with the reason and not kept.</summary>
 public sealed class EpisodeStoreTests : IDisposable
 {
     /// <summary>This test's own hippocampus, in a fresh folder named by the time it was made, deleted when the test ends.</summary>
@@ -27,5 +29,33 @@ public sealed class EpisodeStoreTests : IDisposable
         using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var e = Assert.Throws<InvalidOperationException>(() => new EpisodeStore(root).All());
         Assert.Contains(file, e.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The first seed episode of data/hippocampus.json, as JSON to change.</summary>
+    static JsonObject Seed() =>
+        Settings.Json(File.ReadAllText(Path.Combine(Repo.Root, "tests", "Nst.Tests", "data", "hippocampus.json")))!["episodes"]![0]!.DeepClone().AsObject();
+
+    /// <summary>What remember prints and returns for episode, and the files the hippocampus holds after it.</summary>
+    (int Code, string Output, string[] Kept) Remember(JsonObject episode)
+    {
+        var file = Path.Combine(root, "episode.json");
+        File.WriteAllText(file, episode.ToJsonString());
+        var store = new EpisodeStore(Path.Combine(root, "hippocampus"));
+        using var output = new StringWriter();
+        var code = EpisodeStore.RememberIn(output, file, store);
+        return (code, output.ToString(), Directory.Exists(store.Dir) ? Directory.GetFiles(store.Dir) : []);
+    }
+
+    [Theory]
+    [InlineData("at")]
+    [InlineData("feeling")]
+    public void An_episode_without_its_time_or_feeling_is_refused_and_not_kept(string part)
+    {
+        var episode = Seed();
+        episode.Remove(part);
+        var (code, output, kept) = Remember(episode);
+        Assert.Equal(1, code);
+        Assert.Contains(part, output, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(kept);
     }
 }
