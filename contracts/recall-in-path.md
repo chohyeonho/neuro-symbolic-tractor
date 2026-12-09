@@ -23,8 +23,9 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
 ## The query
 
 - **R4** The query is one problem text, its lines joined by a line feed: his prompt; then his earlier chat lines, the
-  last `PromptQueryLines` messages of the chat journal before the one whose text is the prompt; then the tasks of
-  the last `PromptQueryLines` open work orders (Queued, Handing or Handed) of the order journal, which is the
+  last `PromptQueryLines` messages of the chat journal before the prompt's message, which is the message the chat
+  window is sending with that text (its mark set, not yet delivered), else the latest with that text; then the tasks
+  of the last `PromptQueryLines` open work orders (Queued, Handing or Handed) of the order journal, which is the
   producer's work state. A line holds only what the journals hold; nothing is guessed.
 - **R5** The cases are what `Recall` gives for that problem under the strategy the Verifier last approved (`Store`,
   else `InitialStrategy`), at most `RecallLimit`. There is no threshold. A case is recalled when a cue of the query
@@ -43,8 +44,9 @@ The hook is `RecallHook` (`src/nst/RecallHook.cs`), the journal `RecallJournal` 
 ## The journal
 
 - **R7** Each recall appends one row to the recall journal, a JSON Lines file `<session>.recall.jsonl`: `row` is
-  `recall`, `id` the next recall id, `at`, `session` the payload's `session_id`, `prompt` the id of the chat message
-  whose text is the prompt (the latest such) or null when none is, `query` the problem text, `cases` the ids shown and
+  `recall`, `id` the next recall id, `at`, `session` the payload's `session_id`, `prompt` the id of the prompt's
+  message (R4: the message the chat window is sending with that text, its mark set, not yet delivered, else the latest
+  with that text) or null when none has it, `query` the problem text, `cases` the ids shown and
   `scores` their scores, in order. A recall with 0 cases is journaled too.
 - **R8** A misfit row marks a case a recall showed as a wrong fit: `row` is `misfit`, `recall` the recall id, `case`
   the case id, `by` who marked it (`owner` through `nst misfit`, or the said-vs-answer path), and `at`. A case the

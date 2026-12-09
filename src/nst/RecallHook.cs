@@ -232,7 +232,9 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
         // The query: his prompt, his chat lines before it, and the producer's open orders (R4).
         var lines = Settings.Positive("PromptQueryLines");
         var messages = chat.Records();
-        var asked = messages.LastOrDefault(m => m.Text == prompt);
+        // The message the window is sending (its mark set, not yet delivered), not a later one with the same text queued behind it.
+        var asked = messages.LastOrDefault(m => m.Text == prompt && m.Mark >= 0 && m.State is ChatState.Typed or ChatState.Sent)
+            ?? messages.LastOrDefault(m => m.Text == prompt);
         var earlier = messages.Where(m => asked is null || m.Id < asked.Id).TakeLast(lines).Select(m => m.Text);
         var work = orders.Records().Where(o => o.State is OrderState.Queued or OrderState.Handing or OrderState.Handed).TakeLast(lines).Select(o => o.Task);
         var query = string.Join('\n', [prompt, .. earlier, .. work]);

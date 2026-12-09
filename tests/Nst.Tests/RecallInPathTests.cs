@@ -202,6 +202,22 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         Assert.Equal(row.Cases, recall.Retrieve([new Problem(row.Query, [])], [strategies.Strategy()])[0][0]);
     }
 
+    [Fact]
+    public void R04_R07_a_prompt_queued_twice_is_the_message_the_chat_window_is_sending()
+    {
+        var journals = new PromptJournals(new ChatJournal(Path.Combine(root, "chat.json")), new OrderJournal(Path.Combine(root, "orders.json")),
+            new RecallJournal(Path.Combine(root, "recall.jsonl")));
+        // The window is sending the first "continue" (its mark is set); "check the build" and a second "continue" wait behind it.
+        journals.Chat.Put(new ChatRecord(1, "continue", ChatState.Typed, 5));
+        journals.Chat.Put(new ChatRecord(2, "check the build", ChatState.Typed, -1));
+        journals.Chat.Put(new ChatRecord(3, "continue", ChatState.Typed, -1));
+        using var hook = new RecallHook(new EpisodeStore(Path.Combine(root, "hippocampus")), new Store(Path.Combine(root, "store")), () => new Embedder(model.Home));
+        Assert.Null(hook.Reply(Payload("continue", "s-1", root, Path.Combine(root, "t.jsonl")), _ => journals));
+        var row = Assert.Single(journals.Recalls.Recalls());
+        Assert.Equal(1L, row.Prompt);
+        Assert.Equal("continue", row.Query);
+    }
+
     /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home and input on standard input.</summary>
     (int Code, string Out) Run(string cwd, string input, params string[] args)
     {
