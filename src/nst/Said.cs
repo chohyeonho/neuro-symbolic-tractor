@@ -93,12 +93,15 @@ public sealed partial class OrderCheck(IReplyCheck said, Func<IReadOnlyList<stri
     /// <summary>The fewest characters, white space collapsed, a quote of his earlier line must hold to count as a basis.</summary>
     const int QuoteMin = 6;
 
-    /// <summary>The states of a chat message the producer received: Typed, Sent, Unsent and Unknown ones may never have reached it.</summary>
-    static readonly ChatState[] Received = [ChatState.Delivered, ChatState.Printed, ChatState.Unanswered, ChatState.Refused];
+    /// <summary>The chat messages that reached the producer or are on their way to it: a Typed one with no mark is still queued,
+    /// and Unsent and Unknown ones may never have reached it.</summary>
+    static bool Received(ChatRecord r) =>
+        r.State is ChatState.Delivered or ChatState.Printed or ChatState.Unanswered or ChatState.Refused or ChatState.Sent
+        || r.State == ChatState.Typed && r.Mark >= 0;
 
-    /// <summary>The check nst order makes: said, with his messages the producer received read from chat each time it is asked.</summary>
+    /// <summary>The check nst order makes: said, with his messages the producer received or is being sent read from chat each time it is asked.</summary>
     public static OrderCheck Of(IReplyCheck said, ChatJournal chat) =>
-        new(said, () => [.. chat.Records().Where(r => Received.Contains(r.State)).Select(r => r.Text)]);
+        new(said, () => [.. chat.Records().Where(Received).Select(r => r.Text)]);
 
     /// <summary>Whether his line is a question: it ends with a question mark.</summary>
     public static bool IsQuestion(string line) => line.TrimEnd() is { Length: > 0 } t && t[^1] is '?' or '？';

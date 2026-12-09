@@ -325,6 +325,21 @@ public sealed class SaidContractTests : IDisposable
         Assert.Empty(rig.Transport.Sent);
     }
 
+    [Theory]
+    [InlineData(ChatState.Sent)]
+    [InlineData(ChatState.Typed)]
+    public void S9_his_question_the_window_is_sending_with_a_mark_is_his_newest_line(ChatState state)
+    {
+        var chat = new ChatJournal(JournalFile);
+        chat.Put(new ChatRecord(1, BuildLog, ChatState.Printed, 0));
+        chat.Put(new ChatRecord(2, SaidCase.Newest, state, 1));
+        var rig = new Rig();
+        var why = OrderCheck.Of(rig.Check, chat).Refusal(Order0150);
+        Assert.NotNull(why);
+        Assert.Contains("is a question", why);
+        Assert.Empty(rig.Transport.Sent);
+    }
+
     [Fact]
     public void S9_with_no_message_of_his_the_order_goes_out_unchecked()
     {
