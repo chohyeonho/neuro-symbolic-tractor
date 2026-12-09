@@ -20,8 +20,18 @@ public static class FileActions
     /// <summary>The places the actions may touch: the work roots and the current folder.</summary>
     static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
 
-    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; the whole file when left out", 6)]
-    public static int Read(TextWriter output, string file, string lines = "") => ReadIn(output, Places(), file, lines, MaxLines, MaxChars);
+    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; a file is never printed whole, so find the place with search first", 6)]
+    public static int Read(TextWriter output, string file, string lines = "") => Part(output, Places(), file, lines, MaxLines, MaxChars);
+
+    /// <summary>Prints the lines of file that lines names, as ReadIn does; with no lines it refuses, naming how many lines the file has.</summary>
+    /// <remarks>Nothing is read whole: a session finds the place with search, then reads only the lines it needs.</remarks>
+    public static int Part(TextWriter output, IReadOnlyList<string> places, string file, string lines, int maxLines, int maxChars)
+    {
+        if (lines.Trim().Length > 0) return ReadIn(output, places, file, lines, maxLines, maxChars);
+        var count = TextFile.Lines(TextFile.Load(Place(places, file)).Text).Count;
+        output.WriteLine($"nst read never prints a whole file ({Shown(file)} has {count} lines): find the place with nst search first, then pass N-M, or a hit line N");
+        return 1;
+    }
 
     [NstAction("edit", "replace the one place old text is in a text file with new text; refused when it is missing or there more than once, unless all is --all, which replaces every one", 4)]
     public static int Edit(TextWriter output, string file, string old, string @new, string all = "") => EditIn(output, Places(), file, old, @new, all);

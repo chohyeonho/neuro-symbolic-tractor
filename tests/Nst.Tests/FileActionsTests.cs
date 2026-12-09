@@ -220,4 +220,19 @@ public sealed class FileActionsTests : IDisposable
             Assert.EndsWith("\"WorkRoots\": [\"<folder>\", \"<another folder>\"]", missing.Message);
         }
     }
+
+    [Fact]
+    public void Read_never_prints_a_whole_file_and_says_to_search_first()
+    {
+        var file = File("big.md", Numbered(1, 30));
+        using var output = new StringWriter { NewLine = "\n" };
+        Assert.Equal(1, FileActions.Part(output, Places, file, "", 1000, 100_000));
+        Assert.Contains("nst read never prints a whole file", output.ToString());
+        Assert.Contains("has 30 lines", output.ToString());
+        Assert.Contains("nst search first, then pass N-M, or a hit line N", output.ToString());
+        Assert.DoesNotContain("line 1", output.ToString());
+        using var part = new StringWriter { NewLine = "\n" };
+        Assert.Equal(0, FileActions.Part(part, Places, file, "2-3", 1000, 100_000));
+        Assert.Contains("2: line 2", part.ToString());
+    }
 }
