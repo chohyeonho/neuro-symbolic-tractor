@@ -106,6 +106,10 @@ sealed class FakeProducer : IProducerLink
     /// <summary>The agent session the producer runs, whose transcript this is.</summary>
     public string? Session { get; set; } = "a";
 
+    /// <summary>When set while Session is null, the session the producer is found in by the first Running that answers true;
+    /// until then a read of the transcript looks for the producer first, as HerdrProducer does.</summary>
+    public string? FoundAs { get; set; }
+
     /// <summary>How many user entries in the transcript hold text.</summary>
     public int Delivered(string text) => transcript.Count(e => e.Role == "user" && e.Text == text);
 
@@ -130,8 +134,13 @@ sealed class FakeProducer : IProducerLink
     {
         Present();
         if (DownFor > 0) { DownFor--; return false; }
-        return !Down;
+        if (Down) return false;
+        if (Session is null && FoundAs is { } found) Session = found;
+        return true;
     }
+
+    /// <summary>Whether the transcript can be read: a producer not yet found is looked for first.</summary>
+    bool Found() => Session is not null || FoundAs is null || Running();
 
     public void Send(string text)
     {
@@ -165,12 +174,13 @@ sealed class FakeProducer : IProducerLink
     public long End()
     {
         Present();
-        return transcript.Count;
+        return Found() ? transcript.Count : 0;
     }
 
     public IReadOnlyList<TranscriptEntry> After(long position)
     {
         Present();
+        if (!Found()) return [];
         if (landing is { } l)
         {
             landing = l.Reads <= 1 ? null : (l.Text, l.Reads - 1);

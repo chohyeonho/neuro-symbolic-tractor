@@ -61,6 +61,8 @@ public sealed partial class ChatWindow
         // A mark indexes one session's transcript, so it is never read against another session's.
         if (m.Mark < 0 || Moved(m)) return (false, null);
         var entries = producer.After(m.Mark);
+        // Reading may find the producer's session for the first time, so the mark is checked against it again.
+        if (Moved(m)) return (false, null);
         var at = -1;
         for (var i = 0; i < entries.Count && at < 0; i++)
             if (entries[i].Role == "user" && Same(entries[i].Text, m.Text)) at = i;

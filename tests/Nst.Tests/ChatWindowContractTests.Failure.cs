@@ -158,6 +158,22 @@ public sealed partial class ChatWindowContractTests
     }
 
     [Fact]
+    public void C14_a_delivered_message_resumed_before_the_producer_is_found_never_takes_an_answer_of_the_session_it_is_found_in()
+    {
+        new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Delivered, 0, Session: "a"));
+        // The window starts while the producer cannot be found; the first read of its transcript finds it in session b,
+        // whose transcript holds the same text, as the owner typed it again in the producer's pane, and its answer.
+        var producer = new FakeProducer { Session = null, FoundAs = "b", DownFor = 1 };
+        producer.Record("hi");
+        var pane = new FakePane();
+        Window(pane, producer).Run();
+        var record = Assert.Single(Journal());
+        Assert.Equal((ChatState.Unanswered, "the producer's session changed after the message reached it; it is not sent again"), (record.State, record.Reason));
+        Assert.Equal(0, Count(pane.Shown.ToString(), "producer [1]:"));
+        Assert.Empty(producer.Sends);
+    }
+
+    [Fact]
     public void C14_a_delivered_message_from_another_producer_session_ends_unanswered_and_holds_no_new_message()
     {
         new ChatJournal(JournalFile).Put(new(1, "hi", ChatState.Delivered, 0, Session: "a"));
