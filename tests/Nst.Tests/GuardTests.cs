@@ -33,6 +33,32 @@ public sealed class GuardTests : IDisposable
     [InlineData("rm -rf {repo}/bin")]
     public void Lets_through_a_call_that_fits_the_allowlist(string call) => Assert.Null(Reason(call));
 
+    /// <summary>A consumer opens, updates, reads and comments on its pull request through gh, and gh runs nothing else.</summary>
+    [Theory]
+    [InlineData("gh pr create --draft --base main --title 'fix: the build' --body 'what changed'")]
+    [InlineData("gh pr edit 176 --body 'what changed'")]
+    [InlineData("gh pr view")]
+    [InlineData("gh pr view 176 --json state")]
+    [InlineData("gh pr comment 176 --body 'tests pass'")]
+    public void Lets_gh_create_edit_view_and_comment_on_a_pull_request(string call) => Assert.Null(Reason(call));
+
+    [Theory]
+    [InlineData("gh pr merge 176")]
+    [InlineData("gh pr close 176")]
+    [InlineData("gh pr ready 176")]
+    [InlineData("gh pr reopen 176")]
+    [InlineData("gh pr checkout 176")]
+    [InlineData("gh pr create")]
+    [InlineData("gh pr edit")]
+    [InlineData("gh pr comment")]
+    [InlineData("gh pr")]
+    [InlineData("gh repo delete owner/repo --yes")]
+    [InlineData("gh api -X DELETE repos/owner/repo")]
+    [InlineData("gh issue comment 1 --body x")]
+    [InlineData("gh auth token")]
+    [InlineData("gh --repo owner/repo pr merge 1")]
+    public void Refuses_any_gh_call_but_those_four_pull_request_shapes(string call) => Assert.Contains("fits no shape in Allow.gh", Reason(call));
+
     [Theory]
     [InlineData("git reset --hard")]
     [InlineData("git push -f")]
