@@ -130,9 +130,30 @@ public static partial class Search
     public static int Find(TextWriter output, string pattern, string where = "", string options = "")
     {
         var o = Parse(options);
-        IEnumerable<string> files = where.Length > 0 ? Files(Settings.Full(where), o) : Files(CorpusIndex.Shared(), o);
-        return Print(output, files, Pattern(pattern, o), o, $"{pattern} in {(where.Length > 0 ? where : "the work roots")}",
-            Actions.MaxOutputLines - Actions.ReasonLines, Actions.MaxOutputChars - Actions.ReasonChars);
+        var index = where.Length > 0 ? null : CorpusIndex.Shared();
+        var files = (index is null ? Files(Settings.Full(where), o) : Files(index, o)).ToList();
+        IReadOnlyList<string> roots = index is null ? [Settings.Full(where)] : index.Roots;
+        var regex = Pattern(pattern, o);
+        // A word that names only a folder or a file, such as a project's folder, is found by its name too.
+        var named = o.Mode == Mode.Lines ? Named(files, roots, regex) : [];
+        foreach (var path in named) output.WriteLine($"{path} (its name matches)");
+        var code = Print(output, files, regex, o, $"{pattern} in {(where.Length > 0 ? where : "the work roots")}",
+            Actions.MaxOutputLines - Actions.ReasonLines - named.Count, Actions.MaxOutputChars - Actions.ReasonChars - named.Sum(n => n.Length + 40));
+        return named.Count > 0 ? 0 : code;
+    }
+
+    /// <summary>The most folder and file names one search prints.</summary>
+    const int NamedMax = 10;
+
+    /// <summary>The folders and files among files and the folders above them, below roots, whose own name regex matches, shortest path first.</summary>
+    public static List<string> Named(IReadOnlyList<string> files, IReadOnlyList<string> roots, Regex regex)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+            for (var path = file; !string.IsNullOrEmpty(path) && !roots.Any(r => string.Equals(Path.TrimEndingDirectorySeparator(r), path, StringComparison.OrdinalIgnoreCase))
+                && Path.GetFileName(path) is { Length: > 0 } name; path = Path.GetDirectoryName(path))
+                if (regex.IsMatch(name)) found.Add(path);
+        return found.OrderBy(p => p.Length).ThenBy(p => p, StringComparer.OrdinalIgnoreCase).Take(NamedMax).ToList();
     }
 
     /// <summary>The text files under where, a file or folder: like grep -r, only .git is left out, and what the globs leave out.</summary>

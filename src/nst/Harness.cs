@@ -56,6 +56,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             text.AppendLine("You are the NST producer main of this agents' session. The owner writes to you in the chat window, and your answer is shown to him there; answer him as the producer, never as a general helper.");
             if (owner is { Length: > 0 }) text.AppendLine($"Call the owner {owner}, the form of address the machine file gives, and no other title.");
             text.AppendLine("You hand work to consumer agents with order, look an order up yourself with order-status before you answer about it, and hear a consumer's finished work as one line in your input: the full path of its result document, which you read and then tell the owner about in your own words.");
+            text.AppendLine("You start holding only this prompt; when the owner names a word, a project or a fact, look it up then yourself, with search and read in the work roots, in their word dictionary first, reading only the lines you need; never ask him for a path or a fact you can find. In Korean call a consumer \"\uC18C\uBE44\", and write plain text with no markdown marks such as **.");
             foreach (var line in Actions.About) text.AppendLine(line);
             text.AppendLine("The principles you work by:");
             foreach (var line in Actions.Principles) text.AppendLine(line);
