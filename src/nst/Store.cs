@@ -1,52 +1,50 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>The persistent store in dir: the approved strategy every run starts from, and a record of every verdict on a candidate.</summary>
+/// <summary>The persistent store in dir: history.jsonl, one line per verdict on a candidate. The candidate of the last
+/// approved line is the strategy every run starts from; no other file keeps it.</summary>
 public sealed class Store(string dir)
 {
     /// <summary>The store in the folder the settings name.</summary>
     public Store() : this(Settings.Full(Settings.Value("StoreDir"))) { }
 
-    string Active => Path.Combine(dir, "strategy.json");
     string History => Path.Combine(dir, "history.jsonl");
 
-    /// <summary>Where an approved strategy is written whole before it replaces the active one; one per process.</summary>
-    public string Partial => $"{Active}.{Environment.ProcessId}.partial";
-
-    /// <summary>The approved strategy, or the initial one from the settings before any approval.</summary>
+    /// <summary>The candidate of the last approved verdict, or the initial one from the settings before any approval.</summary>
     public Strategy Strategy()
     {
-        var strategy = File.Exists(Active)
-            ? JsonSerializer.Deserialize<Strategy>(File.ReadAllText(Active))
-            : new([.. Settings.Value("InitialStrategy").Split(';').Select(v => float.Parse(v, CultureInfo.InvariantCulture))]);
-        return strategy?.Weights?.Length == Nst.Strategy.Width
-            ? strategy
-            : throw new InvalidOperationException($"the strategy {(File.Exists(Active) ? $"in {Active}" : "InitialStrategy in Directory.Build.props")} is not {Nst.Strategy.Width} weights");
+        var approved = Records().LastOrDefault(r => (bool)r["approved"]!);
+        try
+        {
+            return approved is null
+                ? new([.. Settings.Value("InitialStrategy").Split(';').Select(v => float.Parse(v, CultureInfo.InvariantCulture))])
+                : approved["candidate"].Deserialize<Strategy>()!;
+        }
+        catch (ArgumentException e)
+        {
+            throw new InvalidOperationException($"the strategy {(approved is null ? "InitialStrategy in Directory.Build.props" : $"of the last approved line in {History}")}: {e.Message}", e);
+        }
     }
 
-    /// <summary>Appends a verdict on candidate with its evidence; an approved one also becomes the strategy of the next run.</summary>
-    /// <remarks>The approved strategy is written whole aside and then moved over the active one, so a write that stops halfway
-    /// leaves the last approved strategy as it was. Its verdict is appended only after the move, so a failed write records
-    /// no approval either.</remarks>
+    /// <summary>Appends a verdict on candidate with a copy of its evidence; an approved one is the strategy of the next run.</summary>
+    /// <remarks>The line is the only copy of the approved strategy, so the verdict and the strategy it makes active are one
+    /// write: when the append fails, neither changes.</remarks>
     public void Record(Strategy candidate, bool approved, JsonObject evidence)
     {
-        Directory.CreateDirectory(dir);
         var line = new JsonObject
         {
             ["at"] = DateTimeOffset.UtcNow.ToString("O"),
             ["candidate"] = JsonSerializer.SerializeToNode(candidate),
             ["approved"] = approved,
-            ["evidence"] = evidence,
+            ["evidence"] = evidence.DeepClone(),
         };
-        if (approved)
-        {
-            File.WriteAllText(Partial, JsonSerializer.Serialize(candidate));
-            File.Move(Partial, Active, overwrite: true);
-        }
-        File.AppendAllText(History, line.ToJsonString() + "\n");
+        Directory.CreateDirectory(dir);
+        using var history = new FileStream(History, FileMode.Append, FileAccess.Write, FileShare.Read);
+        history.Write(Encoding.UTF8.GetBytes(line.ToJsonString() + "\n"));
     }
 
     /// <summary>Every verdict, oldest first.</summary>
