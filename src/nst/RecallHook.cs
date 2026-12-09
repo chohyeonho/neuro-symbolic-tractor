@@ -225,6 +225,8 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
         if (hookEvent != "UserPromptSubmit") throw new InvalidOperationException($"nst recall-hook takes a UserPromptSubmit payload, not {hookEvent ?? "one without hook_event_name"}");
         var prompt = Text(hook, "prompt") ?? throw new InvalidOperationException("the payload has no prompt");
         var cwd = Text(hook, "cwd") ?? throw new InvalidOperationException("the payload has no cwd");
+        var session = Text(hook, "session_id") ?? throw new InvalidOperationException("the payload has no session_id");
+        _ = Text(hook, "transcript_path") ?? throw new InvalidOperationException("the payload has no transcript_path");
         var (chat, orders, recalls) = journals(cwd);
 
         // The query: his prompt, his chat lines before it, and the producer's open orders (R4).
@@ -246,10 +248,10 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
                 ["hookSpecificOutput"] = new JsonObject { ["hookEventName"] = "UserPromptSubmit", ["additionalContext"] = Context(recalled.Take(n)) },
             }.ToJsonString();
             if (reply.Length + Environment.NewLine.Length > Actions.MaxOutputChars - Actions.ReasonChars) continue;
-            recalls.Add(Text(hook, "session_id"), asked?.Id, query, [.. recalled.Take(n)]);
+            recalls.Add(session, asked?.Id, query, [.. recalled.Take(n)]);
             return reply;
         }
-        recalls.Add(Text(hook, "session_id"), asked?.Id, query, []);
+        recalls.Add(session, asked?.Id, query, []);
         return null;
     }
 

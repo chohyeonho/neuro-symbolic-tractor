@@ -164,6 +164,16 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         // R1: another event fails the action, which Claude Code does not take as a block.
         Assert.Equal(1, Run(work, Payload(line, "s-9", work, "t.jsonl").Replace("UserPromptSubmit", "PreToolUse", StringComparison.Ordinal), "recall-hook").Code);
         Assert.Single(journal.Recalls());
+        // R1: a payload without session_id or transcript_path, or with a transcript_path that is not a string, fails the action
+        // and journals nothing.
+        foreach (var (key, value) in new (string, JsonNode?)[] { ("session_id", null), ("transcript_path", null), ("transcript_path", 5) })
+        {
+            var payload = JsonNode.Parse(Payload(line, "s-9", work, "t.jsonl"))!.AsObject();
+            if (value is null) payload.Remove(key);
+            else payload[key] = value;
+            Assert.Equal((key, 1), (key, Run(work, payload.ToJsonString(), "recall-hook").Code));
+            Assert.Single(journal.Recalls());
+        }
         // R8: nst misfit refuses a case the recall did not show.
         var (code, said) = Run(work, "", "misfit", "1", Seeds[1].Id);
         Assert.Equal(1, code);
