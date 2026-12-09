@@ -22,6 +22,19 @@ public sealed class EpisodeStoreTests : IDisposable
         Assert.Contains(file, e.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A file already in the store, written before the refusal or by hand, is refused on reading as it is on keeping.</summary>
+    [Fact]
+    public void An_episode_file_with_an_empty_word_in_its_form_fails_naming_the_file()
+    {
+        var episode = Seed();
+        episode["situation"]!["form"] = JsonNode.Parse("[null]");
+        var file = Path.Combine(root, "bad.json");
+        File.WriteAllText(file, episode.ToJsonString());
+        var e = Assert.Throws<InvalidOperationException>(() => new EpisodeStore(root).All());
+        Assert.Contains(file, e.Message, StringComparison.Ordinal);
+        Assert.Contains("empty word", e.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_episode_file_that_cannot_be_read_fails_naming_the_file()
     {
