@@ -110,7 +110,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
     {
         try
         {
-            var wiki = Path.Combine(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory), Settings.Value("HomeWiki"));
+            var wiki = HomeWiki();
             var folders = Settings.Value("TheoryFolders").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var index = CorpusIndex.Shared();
             index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
@@ -129,6 +129,12 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             return $"nst could not find the wiki's theory sections for the line below: {e.Message}\n";
         }
     }
+
+    /// <summary>Home's wiki folder, which the HomeWiki setting names under Home.</summary>
+    static string HomeWiki() => Path.GetFullPath(Path.Combine(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory), Settings.Value("HomeWiki")));
+
+    /// <summary>The full path of the list in Home's wiki where the owner decides by ticking an option, as the DecisionList setting names it.</summary>
+    public static string DecisionList() => Path.GetFullPath(Path.Combine(HomeWiki(), Settings.Value("DecisionList")));
 
     /// <summary>Whether path is a note in wiki inside a folder one of folders names, at any depth, as engineering/wiki/decisions.</summary>
     static bool Theory(string path, string wiki, string[] folders)
