@@ -51,6 +51,8 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     public static string SystemPrompt(string role = "", string? owner = null)
     {
         var text = new StringBuilder();
+        // The owner's global line comes first, read word for word from his own file at start, so that file stays its only home.
+        if (Global(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) is { Length: > 0 } global) text.AppendLine(global).AppendLine();
         if (role == AgentPanes.ProducerTab)
         {
             text.AppendLine("You are the NST producer main of this agents' session. The owner writes to you in the chat window, and your answer is shown to him there; answer him as the producer, never as a general helper.");
@@ -77,12 +79,26 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         text.AppendLine();
         text.AppendLine("Tools (nst actions; args in this order, optional ones may be left out):");
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
+        text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session runs it first");
         text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows; no shell, no other program");
         text.AppendLine("- worker <folder> <task>  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel.");
         text.AppendLine();
         text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
         return text.ToString();
     }
+
+    /// <summary>The owner's global instructions for every engine session, the text of home's .claude/CLAUDE.md read word for word; empty when there is none.</summary>
+    public static string Global(string home)
+    {
+        var file = Path.Combine(home, ".claude", "CLAUDE.md");
+        return File.Exists(file) ? File.ReadAllText(file).Trim() : "";
+    }
+
+    /// <summary>The tool that runs nst with no arguments.</summary>
+    public const string Bare = "nst";
+
+    /// <summary>The message nst opens a new session with, so the engine's first act is to run nst with no arguments.</summary>
+    public const string FirstAct = "nst opened this session. Your first act: run nst with no arguments, with the line TOOL {\"action\":\"nst\",\"args\":[]}, read what it prints, then answer in one short line that you are ready.";
 
     /// <summary>Checks a turn about to end, given the calls in it that passed, its last reply, and the message that began it:
     /// a line saying why refuses the end, and null lets it end.</summary>
@@ -208,6 +224,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
         }
         if (call.Action == "run") return RunProgram(call.Args, folder);
+        if (call.Action == Bare) return call.Args.Count == 0 ? runAction(call, folder) : (1, $"{Bare} as a tool takes no args: it is nst with no arguments; for an action call it by its name");
         if (ActionNames().Contains(call.Action)) return runAction(call, folder);
         return (1, Instead.TryGetValue(call.Action, out var use)
             ? $"there is no tool {call.Action} in nst; use {use}"
@@ -235,7 +252,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     /// <summary>Runs an nst action as its own nst process in folder, the call's input on its standard input, under the trusted caps.</summary>
     public static (int Code, string Text) RunNst(ToolCall call, string folder)
     {
-        var program = AgentPanes.NstProgram([call.Action, .. call.Args]);
+        var program = AgentPanes.NstProgram(call.Action == Bare ? [] : [call.Action, .. call.Args]);
         var info = new ProcessStartInfo(program[0], program.Skip(1))
         {
             WorkingDirectory = folder,

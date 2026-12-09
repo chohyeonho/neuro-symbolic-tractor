@@ -84,7 +84,9 @@ to it in JSON lines on its standard input and output:
 Which model answers, and how the engine logs in to it, is the engine program's business, outside this repository. The
 tests use stand-in engines.
 
-The system prompt lists nst's actions as the tools, one line each. A line of a reply of the form
+The system prompt starts with the owner's global line, read word for word from `~/.claude/CLAUDE.md` when the session
+starts, then lists nst's actions as the tools, one line each, and `nst` itself, which runs nst with no arguments: a new
+session's first act is that call. A line of a reply of the form
 `TOOL {"action": ..., "args": [...], "input": ...}` is a tool call. nst runs each call and sends back
 `RESULT <action> exit <code>` and the output. A reply with no `TOOL` line is the answer.
 
