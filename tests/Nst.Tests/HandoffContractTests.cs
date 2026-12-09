@@ -475,6 +475,21 @@ public sealed class HandoffContractTests : IDisposable
     }
 
     [Fact]
+    public void C13_a_result_written_just_before_the_tab_closed_still_prints()
+    {
+        var tabs = new FakeTabs { Make = _ => new FakeConsumer { Answer = null } };
+        var pane = new FakePane();
+        Queue("fix");
+        var handoff = Make(pane, tabs);
+        Assert.True(handoff.Step());
+        tabs.Consumer("consumer-1").Reply("fixed");
+        tabs.Drop("consumer-1");
+        Drain(handoff);
+        Assert.Equal(Handed(1, Work) + Result(1, "fixed"), pane.Shown.ToString());
+        Assert.Equal(OrderState.Done, Assert.Single(Journal()).State);
+    }
+
+    [Fact]
     public void C14_no_result_in_time_fails_the_order_closes_its_tab_and_a_late_result_never_prints()
     {
         var tabs = new FakeTabs { Make = _ => new FakeConsumer { Answer = null } };

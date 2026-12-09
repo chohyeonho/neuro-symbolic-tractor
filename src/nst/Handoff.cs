@@ -257,6 +257,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>The order whose try is under way, as it was before that try; a gone session puts it back.</summary>
     OrderRecord? before;
 
+    /// <summary>The consumer link each handed order was sent to or found at in this run, by order id, until the order ends.</summary>
+    readonly Dictionary<long, IConsumerLink> links = [];
+
     /// <summary>Set once the pane closed or the session went, after which Step does nothing.</summary>
     bool stopped;
 
@@ -418,7 +421,13 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (r.HandedAt is null) r = Put(r with { HandedAt = clock.GetUtcNow() });
         r = Announce(r);
         link ??= tabs.Find(Label(r));
-        if (link is null) { Exited(r); return; }
+        if (link is null)
+        {
+            // The tab is gone, but a link held from this run still reads the transcript, where the result may have been written just before.
+            if (!links.TryGetValue(r.Id, out var held) || !Look(ref r, held)) Exited(r);
+            return;
+        }
+        links[r.Id] = link;
         if (Look(ref r, link)) return;
         if (!link.Running())
         {
@@ -473,6 +482,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Prints the lines an ended order has not printed yet.</summary>
     void End(OrderRecord r)
     {
+        links.Remove(r.Id);
         r = Announce(r);
         if (r.Reported) return;
         Show(r.State == OrderState.Done
