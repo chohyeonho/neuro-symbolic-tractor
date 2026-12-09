@@ -52,7 +52,10 @@ The same check runs before a work order goes out, since a worker that took a mis
 time the answer is checked. The case: order 0150 told a consumer to cut the EditMode tests because of his 01:39 question.
 
 - **S9** `nst order` checks the task before it journals it, with `OrderCheck`, against his newest message in the chat
-  journal of the agents' session. With no message there, the task is journaled unchecked.
+  journal of the agents' session. Only messages the producer received count: those that are `Delivered`, `Printed`,
+  `Unanswered` or `Refused`. A `Typed` message queued behind the one the producer is on, and a `Sent`, `Unsent` or
+  `Unknown` one, is not his newest message and not an earlier one either. With no message there, the task is journaled
+  unchecked.
 - **S10** His newest message is a question when it ends with a question mark. When it is a question, the task holds its
   text, and the task changes code (it says cut, remove, delete, drop, rewrite, refactor, replace, rename, revert, change,
   fix or branch), the order is refused unless the task quotes in double quotes six characters or more of an earlier
