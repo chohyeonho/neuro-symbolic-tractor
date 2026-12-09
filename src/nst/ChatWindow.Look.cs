@@ -65,7 +65,7 @@ public sealed partial class ChatWindow
         if (Moved(m)) return (false, null);
         var at = -1;
         for (var i = 0; i < entries.Count && at < 0; i++)
-            if (entries[i].Role == "user" && Same(entries[i].Text, m.Text)) at = i;
+            if (entries[i].Role == "user" && (Same(entries[i].Text, m.Text) || PromptRecall.Carries(Plain(entries[i].Text), Plain(m.Text)))) at = i;
         if (at < 0) return (false, null);
         var parts = new List<string>();
         for (var i = at + 1; i < entries.Count; i++)

@@ -170,61 +170,6 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
         finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
     }
 
-    [Fact]
-    public void Up_starts_the_producer_on_its_sessions_settings_which_register_the_recall_hook_once_however_often_it_runs() => UpRegistersTheRecallHookOnce(guardArguments: true);
-
-    [Fact]
-    public void Up_without_GuardArguments_in_the_machine_file_still_starts_the_producer_with_settings_holding_one_recall_hook() => UpRegistersTheRecallHookOnce(guardArguments: false);
-
-    /// <summary>Real nst up with a stand-in producer, its machine file with GuardArguments ["--settings","{hooks}"] or, as on his machine, none.</summary>
-    void UpRegistersTheRecallHookOnce(bool guardArguments)
-    {
-        var pinned = installed.Herdr;
-        var (home, work) = (Directory.CreateDirectory(Temp()).FullName, Directory.CreateDirectory(Temp()).FullName);
-        var name = AgentPanes.SessionName(work);
-        PinIn(pinned, home);
-        var machine = InHome(home, "MachineFile");
-        Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
-        // A stand-in for the producer agent: it writes the arguments nst added to AgentProgram, one per line, whole, and exits.
-        var (script, got) = (Path.Combine(root, "producer.ps1"), Path.Combine(root, "got.txt"));
-        File.WriteAllText(script, "param($got)\nSet-Content -LiteralPath \"$got.part\" -Value ($args -join \"`n\") -Encoding ascii\nMove-Item -LiteralPath \"$got.part\" -Destination $got -Force\n");
-        var machineJson = new System.Text.Json.Nodes.JsonObject
-        {
-            ["AgentProgram"] = new System.Text.Json.Nodes.JsonArray("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, got),
-            ["WorkFolder"] = new System.Text.Json.Nodes.JsonArray(work),
-        };
-        if (guardArguments) machineJson["GuardArguments"] = new System.Text.Json.Nodes.JsonArray("--settings", "{hooks}");
-        File.WriteAllText(machine, machineJson.ToJsonString());
-        // His own settings, outside the session, which nst up never writes.
-        var own = Path.Combine(home, ".claude", "settings.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(own)!);
-        const string ownText = """{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"his"}]}]}}""";
-        File.WriteAllText(own, ownText);
-        var settings = Path.Combine(Path.GetDirectoryName(machine)!, name + ".producer-settings.json");
-
-        int Recalls() => System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settings))!["hooks"]!["UserPromptSubmit"]!.AsArray()
-            .SelectMany(g => g!["hooks"]!.AsArray()).Count(h => (string?)h!["args"]!.AsArray()[^1] == "recall-hook");
-        try
-        {
-            var opened = RunNst(home, root, "up");
-            Assert.True((bool)opened["opened"]!);
-            Assert.True(Wait.Until(() => File.Exists(got), Settings.Positive("HerdrTimeoutMs"), 200), "the stand-in producer never started");
-            Assert.Equal(["--settings", settings], File.ReadAllLines(got));
-            Assert.Equal(settings, (string?)opened["producerSettings"]);
-            Assert.Equal(1, Recalls());
-            var first = File.ReadAllText(settings);
-            // Run again, and again after the owner closed the producer tab: still one recall hook, and his own settings unchanged.
-            Assert.False((bool)RunNst(home, root, "up")["opened"]!);
-            var producer = pinned.Tabs(name).Single(t => t.Label == AgentPanes.ProducerTab);
-            pinned.CloseTab(new(name, "", "", producer.Workspace), producer.Tab);
-            RunNst(home, root, "up");
-            Assert.Equal(first, File.ReadAllText(settings));
-            Assert.Equal(1, Recalls());
-            Assert.Equal(ownText, File.ReadAllText(own));
-        }
-        finally { if (pinned.Running(name)) pinned.Close(new(name, "")); }
-    }
-
     /// <summary>Where a setting's path under the user's home lands under home instead.</summary>
     internal static string InHome(string home, string setting) => Path.Combine(home, Settings.Value(setting).TrimStart('~', '/', '\\'));
 

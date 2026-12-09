@@ -35,14 +35,14 @@ public sealed class Recall(EpisodeStore store, ITextEmbedder embedder, Gpu gpu, 
         return [.. recalled.Take(limit)];
     }
 
-    /// <summary>The ids of the episodes each strategy recalls for each problem and the recall hook would show: result[s][p] for
-    /// strategy s and problem p.</summary>
+    /// <summary>The ids of the episodes each strategy recalls for each problem and the chat window would show under his line:
+    /// result[s][p] for strategy s and problem p.</summary>
     public string[][][] Retrieve(IReadOnlyList<Problem> problems, IReadOnlyList<Strategy> strategies) =>
-        [.. strategies.Select(s => problems.Select(p => RecallHook.Shown(ForProblem(p, s)).Select(r => r.Episode.Id).ToArray()).ToArray())];
+        [.. strategies.Select(s => problems.Select(p => PromptRecall.Shown(ForProblem(p, s)).Select(r => r.Episode.Id).ToArray()).ToArray())];
 
-    /// <summary>The episode with this id as the producer reads it in the recall hook's context; an id nobody kept throws.</summary>
+    /// <summary>The episode with this id as the producer reads it under his line; an id nobody kept throws.</summary>
     public string Text(string id) =>
-        store.All().FirstOrDefault(e => e.Id == id) is { } episode ? RecallHook.Case(episode) : throw new KeyNotFoundException($"no episode {id} is kept");
+        store.All().FirstOrDefault(e => e.Id == id) is { } episode ? PromptRecall.Case(episode) : throw new KeyNotFoundException($"no episode {id} is kept");
 
     [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall")]
     public static int Print(TextWriter output, string line, string act, string feeling)

@@ -62,14 +62,9 @@ Every agent runs the program the machine file's
 `AgentProgram` list names, quoted for each pane's shell so that every element arrives unchanged. It quotes for PowerShell,
 cmd, fish and the POSIX shells, and refuses any other shell. An element Windows PowerShell or cmd would drop or change
 (empty, holding a double quote, ending in a backslash, or a `%` or `!` in cmd) is refused. So is a control character, such
-as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. Beyond the settings
-files below, nst adds no argument of its own, so whatever the agents need, such as the permission mode they run in, is
-part of that list on each machine. A
-consumer agent also gets the machine file's `GuardArguments`, which put it behind the guard (below). The producer agent
-gets them too, with `{hooks}` standing for its session's settings file `<session>.producer-settings.json` beside the
-machine file, where `nst up` registers `nst recall-hook` as its one UserPromptSubmit hook
-(`contracts/recall-in-path.md` R10). A machine file without `GuardArguments` still gives the producer
-`--settings <that file>`, as `["--settings","{hooks}"]` would. His own settings and his machine file are never written.
+as a line break or an escape, in any shell: the line is typed into a terminal, which acts on it. nst adds no argument of
+its own, so whatever the agents need, such as the permission mode they run in, is part of that list on each machine. A
+consumer agent alone also gets the machine file's `GuardArguments`, which put it behind the guard (below).
 
 Install nst once, so that `nst` works in any new terminal:
 
@@ -206,6 +201,11 @@ Meaning orders the episodes but calls up none, since the embedding model puts an
 Right after each episode come those linked to it: those it names or that name it, and those with the same cause, so a
 turn like either of the episodes with one cause brings them all. It prints at most `RecallLimit` of them, each with his
 line, the cause and what to do instead.
+
+The same recall rides on what the chat window hands the producer: under his line, after a blank line, come the past
+cases his message calls up, between `[NST CASE MEMORY]` and `[/NST CASE MEMORY]`, the way skim's window wait prints
+memory lines under his line. No agent-program hook is involved. Each recall is journaled, and `nst misfit` marks a case
+shown as a wrong fit, which becomes a problem the Verifier judges weights against (`contracts/recall-in-path.md`).
 
 Before the chat window prints the producer's answer, it recalls his lines for his message and the answer, and asks Jev
 whether the answer's reading of his message contradicts or ignores each of them. At `JevFitFloor` or above the answer

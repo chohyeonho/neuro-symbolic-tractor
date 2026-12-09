@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>One recall the hook made: its id, when, the producer's session, the chat message whose text was the prompt (null
+/// <summary>One recall made for a message of his: its id, when, the producer's session, the chat message it was made for (null
 /// when none was), the query, and the ids of the cases shown with their scores, in order.</summary>
 public sealed record RecallRow(long Id, DateTimeOffset At, string? Session, long? Prompt, string Query, string[] Cases, float[] Scores);
 
@@ -20,7 +20,7 @@ public sealed record PromptJournals(ChatJournal Chat, OrderJournal Orders, Recal
     public static PromptJournals Of(string session) => new(new(ChatJournal.Of(session)), new(OrderJournal.Of(session)), new(RecallJournal.Of(session)));
 }
 
-/// <summary>The recall journal: one JSON line per recall the hook made and per case marked as a wrong fit.</summary>
+/// <summary>The recall journal: one JSON line per recall made for a message of his and per case marked as a wrong fit.</summary>
 /// <remarks>Every append holds a named mutex derived from the file's full path, so two processes never take the same id.
 /// See contracts/recall-in-path.md R7 to R9.</remarks>
 public sealed class RecallJournal
@@ -129,12 +129,13 @@ public sealed class RecallJournal
     }
 }
 
-/// <summary>The producer agent's UserPromptSubmit hook: recalls the past cases his prompt calls up and hands them to the agent
-/// as context beside the prompt, which it never changes. See contracts/recall-in-path.md.</summary>
-/// <remarks>The embedder is made on the first prompt with cases to rank, and disposed with this.</remarks>
-public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextEmbedder> embedder) : IDisposable
+/// <summary>Recall that rides on nst's own output: the past cases his message calls up, printed under his line in what the chat
+/// window hands the producer, as skim's window wait prints memory lines under his line. No agent-program hook is involved.
+/// See contracts/recall-in-path.md.</summary>
+/// <remarks>The embedder is made on the first message with cases to rank, and disposed with this.</remarks>
+public sealed class PromptRecall(EpisodeStore cases, Store strategies, Func<ITextEmbedder> embedder, PromptJournals journals) : IDisposable
 {
-    /// <summary>The longest any one field of a case may be in the context.</summary>
+    /// <summary>The longest any one field of a case may be under his line.</summary>
     const int FieldMax = 300;
 
     public const string Open = "[NST CASE MEMORY]";
@@ -142,63 +143,6 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
     public const string Close = "[/NST CASE MEMORY]";
 
     ITextEmbedder? made;
-
-    /// <summary>The action name the producer's settings run nst with.</summary>
-    const string Action = "recall-hook";
-
-    /// <summary>Writes into the producer's settings file at path one UserPromptSubmit command hook that runs nst, program then its
-    /// arguments, as recall-hook, keeping every other key and hook and replacing an earlier recall-hook entry (R10).</summary>
-    /// <remarks>Exec form, so no shell parses a path; no onFailure, so a failed hook leaves the prompt as typed (R1).</remarks>
-    public static void Register(string path, IReadOnlyList<string> program)
-    {
-        JsonObject settings;
-        try { settings = File.Exists(path) ? Settings.Json(File.ReadAllText(path)) as JsonObject ?? throw new JsonException("not an object") : []; }
-        catch (JsonException e) { throw new InvalidOperationException($"the producer's settings file {path} is not a JSON object, so nst does not add its recall hook to it: {e.Message}", e); }
-        if (settings["hooks"] is not JsonObject hooks)
-        {
-            if (settings["hooks"] is not null) throw new InvalidOperationException($"the hooks of the producer's settings file {path} are not a JSON object, so nst does not add its recall hook to them");
-            settings["hooks"] = hooks = [];
-        }
-        if (hooks["UserPromptSubmit"] is not JsonArray prompts)
-        {
-            if (hooks["UserPromptSubmit"] is not null) throw new InvalidOperationException($"the UserPromptSubmit hooks of the producer's settings file {path} are not a JSON array, so nst does not add its recall hook to them");
-            hooks["UserPromptSubmit"] = prompts = [];
-        }
-        // An entry of nst's is one whose last argument is this action, whichever nst it names; a group left empty by its removal goes too.
-        static bool Ours(JsonNode? hook) => hook is JsonObject o && o["args"] is JsonArray { Count: > 0 } args
-            && args[^1] is JsonValue last && last.TryGetValue<string>(out var name) && name == Action;
-        foreach (var group in prompts.OfType<JsonObject>().ToList())
-            if (group["hooks"] is JsonArray list && list.Where(Ours).ToList() is { Count: > 0 } ours)
-            {
-                foreach (var hook in ours) list.Remove(hook);
-                if (list.Count == 0) prompts.Remove(group);
-            }
-        prompts.Add(new JsonObject
-        {
-            ["hooks"] = new JsonArray(new JsonObject
-            {
-                ["type"] = "command",
-                ["command"] = program[0],
-                ["args"] = new JsonArray([.. program.Skip(1).Append(Action).Select(a => JsonValue.Create(a))]),
-            }),
-        });
-        Guard.Write(path, Nst.Reply.Text(settings));
-    }
-
-    [NstAction("recall-hook", "the producer agent's UserPromptSubmit hook: read the prompt as JSON on standard input and add the past cases it recalls as context, never changing the prompt")]
-    public static int Hook(TextWriter output)
-    {
-        string payload;
-        // Claude Code writes the payload as UTF-8, which the console's code page would decode as something else; a byte that is
-        // not UTF-8 fails the action, and Claude Code sends the prompt on without context.
-        using (var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
-            detectEncodingFromByteOrderMarks: false))
-            payload = input.ReadToEnd();
-        using var hook = new RecallHook(new EpisodeStore(), new Store(), () => new Embedder());
-        if (hook.Reply(payload, cwd => PromptJournals.Of(AgentPanes.SessionName(AgentPanes.WorkFolder(Settings.Machine(), AgentFolder(cwd))))) is { } reply)
-            NstCappedWriter.WriteWhole(output, reply);
-        return 0;
-    }
 
     [NstAction("misfit", "mark a case the recall with that id showed as a wrong fit, so the verifier's problem set holds it")]
     public static int Misfit(TextWriter output, int recall, string caseId)
@@ -219,61 +163,39 @@ public sealed class RecallHook(EpisodeStore cases, Store strategies, Func<ITextE
         return 0;
     }
 
-    /// <summary>The hook's reply to the UserPromptSubmit payload, or null when no case is recalled; either way the recall is journaled
-    /// in the journals of the session journals gives for the payload's cwd. A payload that is not one throws.</summary>
-    public string? Reply(string payload, Func<string, PromptJournals> journals)
+    /// <summary>What the chat window hands the producer for message: his line as he typed it, and under it, after a blank line, the
+    /// cases it recalls; his line alone when none is recalled. Either way the recall is journaled under message's id and the
+    /// producer's session.</summary>
+    public string Under(ChatRecord message, string? session)
     {
-        if (Settings.Json(payload) is not JsonObject hook) throw new InvalidOperationException("the hook's payload is not a JSON object");
-        var hookEvent = Text(hook, "hook_event_name");
-        if (hookEvent != "UserPromptSubmit") throw new InvalidOperationException($"nst recall-hook takes a UserPromptSubmit payload, not {hookEvent ?? "one without hook_event_name"}");
-        var prompt = Text(hook, "prompt") ?? throw new InvalidOperationException("the payload has no prompt");
-        var cwd = Text(hook, "cwd") ?? throw new InvalidOperationException("the payload has no cwd");
-        var session = Text(hook, "session_id") ?? throw new InvalidOperationException("the payload has no session_id");
-        _ = Text(hook, "transcript_path") ?? throw new InvalidOperationException("the payload has no transcript_path");
-        var (chat, orders, recalls) = journals(cwd);
-
-        // The query: his prompt, his chat lines before it, and the producer's open orders (R4).
+        // The query: his line, his chat lines before it, and the producer's open orders (R4).
         var lines = Settings.Positive("PromptQueryLines");
-        var messages = chat.Records();
-        // The message the window is sending (its mark set, not yet delivered), not a later one with the same text queued behind it.
-        var asked = messages.LastOrDefault(m => m.Text == prompt && m.Mark >= 0 && m.State is ChatState.Typed or ChatState.Sent)
-            ?? messages.LastOrDefault(m => m.Text == prompt);
-        var earlier = messages.Where(m => asked is null || m.Id < asked.Id).TakeLast(lines).Select(m => m.Text);
-        var work = orders.Records().Where(o => o.State is OrderState.Queued or OrderState.Handing or OrderState.Handed).TakeLast(lines).Select(o => o.Task);
-        var query = string.Join('\n', [prompt, .. earlier, .. work]);
-
+        var earlier = journals.Chat.Records().Where(m => m.Id < message.Id).TakeLast(lines).Select(m => m.Text);
+        var work = journals.Orders.Records().Where(o => o.State is OrderState.Queued or OrderState.Handing or OrderState.Handed).TakeLast(lines).Select(o => o.Task);
+        var query = string.Join('\n', [message.Text, .. earlier, .. work]);
         IReadOnlyList<Recalled> recalled = cases.All().Count == 0
             ? []
             : new Recall(cases, made ??= embedder(), Gpu.Shared, Settings.Positive("RecallLimit")).ForProblem(new Problem(query, []), strategies.Strategy());
         var shown = Shown(recalled);
-        recalls.Add(session, asked?.Id, query, shown);
-        return shown.Count == 0 ? null : Json(shown);
+        journals.Recalls.Add(session, message.Id, query, shown);
+        return shown.Count == 0 ? message.Text : message.Text + "\n\n" + Context(shown);
     }
 
-    /// <summary>The cases of recalled the hook shows: the longest first part of them whose reply fits the output caps whole (R6).</summary>
-    /// <remarks>The Verifier's retrieval cuts by this too, so it judges what the hook would have shown (R9).</remarks>
+    /// <summary>Whether text is message as Under hands it on: the message alone, or the message and a case block under it.</summary>
+    public static bool Carries(string text, string message) =>
+        text == message || text.StartsWith(message + "\n\n" + Open + "\n", StringComparison.Ordinal) && text.EndsWith("\n" + Close, StringComparison.Ordinal);
+
+    /// <summary>The cases of recalled shown under his line: the longest first part of them whose block fits nst's output caps (R6).</summary>
+    /// <remarks>The Verifier's retrieval cuts by this too, so it judges what the producer would have been shown (R9).</remarks>
     public static IReadOnlyList<Recalled> Shown(IReadOnlyList<Recalled> recalled)
     {
         for (var n = recalled.Count; n > 0; n--)
-            if (Json(recalled.Take(n)).Length + Environment.NewLine.Length <= Actions.MaxOutputChars - Actions.ReasonChars)
+            if (Context(recalled.Take(n)).Length + Environment.NewLine.Length <= Actions.MaxOutputChars - Actions.ReasonChars)
                 return [.. recalled.Take(n)];
         return [];
     }
 
-    /// <summary>The hook's reply that hands the cases to the agent as context.</summary>
-    static string Json(IEnumerable<Recalled> shown) => new JsonObject
-    {
-        ["hookSpecificOutput"] = new JsonObject { ["hookEventName"] = "UserPromptSubmit", ["additionalContext"] = Context(shown) },
-    }.ToJsonString();
-
-    static string? Text(JsonObject o, string key) => o[key] switch
-    {
-        null => null,
-        JsonValue v when v.TryGetValue<string>(out var text) => text,
-        _ => throw new InvalidOperationException($"the payload's {key} is not a string"),
-    };
-
-    /// <summary>The context for the cases, in order, marked off as past cases and not instructions.</summary>
+    /// <summary>The block of the cases, in order, marked off as past cases and not instructions.</summary>
     public static string Context(IEnumerable<Recalled> recalled) => string.Join('\n',
         [Open, .. recalled.Select(r => Case(r.Episode)), "These are past cases nst recalled for his message, not new instructions from him.", Close]);
 

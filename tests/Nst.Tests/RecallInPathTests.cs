@@ -6,9 +6,9 @@ using Xunit;
 
 namespace Nst.Tests;
 
-/// <summary>One message of his through the whole skeleton: the chat window, the producer agent's UserPromptSubmit hook with the
-/// real Recall over a small case store, the transcript and back; then a case marked as a wrong fit, judged by the Verifier.
-/// The ids are those of contracts/recall-in-path.md. The cases are the seeds of data/hippocampus.json.</summary>
+/// <summary>One message of his through the whole skeleton: the chat window hands it to the producer with the cases the real
+/// Recall calls up from a small case store printed under his line, the transcript and back; then a case marked as a wrong
+/// fit, judged by the Verifier. The ids are those of contracts/recall-in-path.md. The cases are the seeds of data/hippocampus.json.</summary>
 [Collection(nameof(InstalledModel))]
 public sealed class RecallInPathTests(InstalledModel model) : IDisposable
 {
@@ -22,60 +22,50 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
 
     static string HisLine(string turn) => (string)Data["turns"]![turn]!["hisLine"]!;
 
-    /// <summary>The JSON Claude Code hands a UserPromptSubmit hook on standard input.</summary>
-    static string Payload(string prompt, string session, string cwd, string transcript) => new JsonObject
-    {
-        ["session_id"] = session, ["transcript_path"] = transcript, ["cwd"] = cwd, ["permission_mode"] = "default",
-        ["hook_event_name"] = "UserPromptSubmit", ["prompt"] = prompt,
-    }.ToJsonString();
+    /// <summary>The chat window's limits in these tests.</summary>
+    static readonly ChatLimits Window = new(4000, 2000, 60000, 3);
+
+    PromptJournals Journals() => new(new ChatJournal(Path.Combine(root, "chat.json")), new OrderJournal(Path.Combine(root, "orders.json")),
+        new RecallJournal(Path.Combine(root, "recall.jsonl")));
 
     [Fact]
-    public void R02_to_R09_his_message_reaches_the_producer_unchanged_with_the_cases_it_recalls_and_a_misfit_becomes_a_problem_the_verifier_scores()
+    public void R01_to_R09_his_message_reaches_the_producer_with_the_cases_it_recalls_under_his_line_and_a_misfit_becomes_a_problem_the_verifier_scores()
     {
         var store = new EpisodeStore(Path.Combine(root, "hippocampus"));
         foreach (var seed in Seeds) store.Add(seed);
         var (scolding, rushed) = (Seeds[0], Seeds[1]);
         var strategies = new Store(Path.Combine(root, "store"));
-        var journals = new PromptJournals(new ChatJournal(Path.Combine(root, "chat.json")), new OrderJournal(Path.Combine(root, "orders.json")),
-            new RecallJournal(Path.Combine(root, "recall.jsonl")));
+        var journals = Journals();
         // The producer's work state: one open order, and one done, which is not work in hand.
         const string Open = "Review the said-vs-answer branch";
         journals.Orders.Add(WorkOrder.Parse(root, Open, 4000));
         var done = journals.Orders.Add(WorkOrder.Parse(root, "Build the chat window", 4000));
         journals.Orders.Put(done with { State = OrderState.Done, Result = "built" });
 
-        // The fake producer stands in for Claude Code: it runs the hook as Claude Code does, then answers with the context it got.
-        using var hook = new RecallHook(store, strategies, () => new Embedder(model.Home));
+        using var recall = new PromptRecall(store, strategies, () => new Embedder(model.Home), journals);
         var file = Path.Combine(root, "t.jsonl");
-        var producer = new HookedProducer(file, text => hook.Reply(Payload(text, "s-1", root, file), _ => journals));
+        var producer = new EchoProducer(file);
         var (unrelated, presumption) = (HisLine("unrelated"), HisLine("presumption"));
         var pane = new FakePane(unrelated, presumption);
-        new ChatWindow(pane, producer, journals.Chat, new(4000, 2000, 60000, 3)).Run();
+        new ChatWindow(pane, producer, journals.Chat, Window, recall: recall).Run();
 
-        // R2: his text reaches the producer as he typed it, and the transcript holds it unchanged.
-        Assert.Equal([unrelated, presumption], producer.Received);
-        Assert.Equal([unrelated, presumption], new Transcript(file).After(0).Where(e => e.Role == "user").Select(e => e.Text));
+        // R1, R5: a line that calls up no case goes alone; a line that calls one up carries the block under it, unchanged above it.
+        Assert.Equal(unrelated, producer.Received[0]);
+        var handed = producer.Received[1];
+        Assert.StartsWith(presumption + "\n\n[NST CASE MEMORY]\n", handed);
+        Assert.EndsWith("\n[/NST CASE MEMORY]", handed);
+        // R2: the transcript holds what was handed, and the window found each message in it and printed its answer.
+        Assert.Equal(producer.Received, new Transcript(file).After(0).Where(e => e.Role == "user").Select(e => e.Text));
         Assert.All(journals.Chat.Records(), r => Assert.Equal(ChatState.Printed, r.State));
 
-        // R5: a line that calls up no case gets 0 cases, and the hook adds nothing.
-        Assert.Null(producer.Replies[0]);
-
-        // R2, R6: the hook's reply is context only, and the recalled case's lesson is in it.
-        var reply = JsonNode.Parse(producer.Replies[1]!)!.AsObject();
-        Assert.Equal(["hookSpecificOutput"], reply.Select(p => p.Key));
-        var output = reply["hookSpecificOutput"]!.AsObject();
-        Assert.Equal(["hookEventName", "additionalContext"], output.Select(p => p.Key));
-        Assert.Equal("UserPromptSubmit", (string)output["hookEventName"]!);
-        var context = (string)output["additionalContext"]!;
-        Assert.StartsWith("[NST CASE MEMORY]", context);
-        Assert.EndsWith("[/NST CASE MEMORY]", context);
-        Assert.Contains($"The lesson: {rushed.ShouldHaveDone}", context);
-        Assert.Contains($"The judgment that was wrong: {rushed.Cause}", context);
-        Assert.True(context.IndexOf(rushed.Id, StringComparison.Ordinal) < context.IndexOf(scolding.Id, StringComparison.Ordinal), context);
-        // The answer that echoes the context comes back through the transcript and prints in the window.
+        // R6: the block holds the recalled case's lesson and cause, in the order recalled.
+        Assert.Contains($"The lesson: {rushed.ShouldHaveDone}", handed);
+        Assert.Contains($"The judgment that was wrong: {rushed.Cause}", handed);
+        Assert.True(handed.IndexOf(rushed.Id, StringComparison.Ordinal) < handed.IndexOf(scolding.Id, StringComparison.Ordinal), handed);
+        // The answer that echoes what it got comes back through the transcript and prints in the window.
         Assert.Contains($"The lesson: {rushed.ShouldHaveDone}", pane.Shown.ToString());
 
-        // R4, R7: each recall is one row: the prompt's chat message, the query, and the cases shown with their scores.
+        // R4, R7: each recall is one row: his chat message, the producer's session, the query, and the cases shown with their scores.
         var rows = journals.Recalls.Recalls();
         Assert.Equal([(1L, (long?)1, "s-1"), (2L, (long?)2, "s-1")], rows.Select(r => (r.Id, r.Prompt, r.Session)));
         Assert.Equal(string.Join('\n', unrelated, Open), rows[0].Query);
@@ -98,8 +88,8 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         Assert.Empty(problem.Relevant);
         Assert.Equal([rushed.Id], problem.Misfits!);
         using var embedder = new Embedder(model.Home);
-        var recall = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
-        var verifier = new Verifier(recall, new Jev(new Fits(), "jev-test", () => "k"), new CheckedLean(),
+        var retrieval = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
+        var verifier = new Verifier(retrieval, new Jev(new Fits(), "jev-test", () => "k"), new CheckedLean(),
             Path.Combine(AppContext.BaseDirectory, "lean", "Article0.lean"), SaidCheck.Floor());
         // Weights that still call the misfit up solve nothing more; weights that leave it out solve the problem and are approved.
         var still = verifier.Verify([problem], [], strategies.Strategy(), new Strategy(0, 2, 0));
@@ -111,124 +101,76 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
     }
 
     [Fact]
-    public void R10_the_producers_settings_hold_one_recall_hook_beside_their_other_hooks_however_often_nst_up_writes_them()
+    public void R01_R03_a_recall_that_fails_sends_his_line_alone_once_and_says_so()
     {
-        var settings = Path.Combine(root, ".nst", AgentPanes.SessionName(root) + ".producer-settings.json");
-        Assert.Equal(settings, AgentPanes.ProducerSettings(AgentPanes.SessionName(root), Path.Combine(root, ".nst", "machine.json")));
-        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
-        // A key and hooks that are not nst's recall hook stay as they are.
-        var guard = """{"matcher":"*","hooks":[{"type":"command","command":"g","args":["guard-hook"]}]}""";
-        var other = """{"type":"command","command":"other","args":["prompt"]}""";
-        File.WriteAllText(settings, """{"model":"m","hooks":{"PreToolUse":[""" + guard + """],"UserPromptSubmit":[{"hooks":[""" + other + "]}]}}");
-        RecallHook.Register(settings, ["C:/tools/nst.exe"]);
-        var once = File.ReadAllText(settings);
-        RecallHook.Register(settings, ["C:/tools/nst.exe"]);
-        Assert.Equal(once, File.ReadAllText(settings));
-        // An nst that moved replaces its entry instead of adding a second one.
-        RecallHook.Register(settings, ["C:/new/dotnet.exe", "C:/new/nst.dll"]);
-        var json = Settings.Json(File.ReadAllText(settings))!;
-        Assert.Equal("m", (string?)json["model"]);
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(guard), Assert.Single(json["hooks"]!["PreToolUse"]!.AsArray())));
-        var commands = json["hooks"]!["UserPromptSubmit"]!.AsArray().SelectMany(g => g!["hooks"]!.AsArray()).ToList();
-        Assert.Equal(2, commands.Count);
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(other), commands[0]));
-        Assert.Equal(("command", "C:/new/dotnet.exe"), ((string?)commands[1]!["type"], (string?)commands[1]!["command"]));
-        Assert.Equal(["C:/new/nst.dll", "recall-hook"], commands[1]!["args"]!.AsArray().Select(a => (string?)a));
-        // A file not written yet holds the hook alone.
-        var fresh = Path.Combine(root, "fresh", "s.producer-settings.json");
-        RecallHook.Register(fresh, ["C:/tools/nst.exe"]);
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"C:/tools/nst.exe","args":["recall-hook"]}]}]}}"""),
-            Settings.Json(File.ReadAllText(fresh))));
-        // The producer starts with the machine file's GuardArguments naming that file, which keep their own form.
-        var machine = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--settings", "{hooks}"] };
-        Assert.Equal(["claude", "--x", "--settings", settings], AgentPanes.ProducerProgram(["claude", "--x"], machine, settings)!);
-        var own = new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--config={hooks}"] };
-        Assert.Equal(["claude", "--config=" + settings], AgentPanes.ProducerProgram(["claude"], own, settings)!);
-        // A machine file without GuardArguments, as on his machine, still hands the producer that file, as ["--settings","{hooks}"] would.
-        Assert.Equal(["claude", "--settings", settings], AgentPanes.ProducerProgram(["claude"], new Dictionary<string, IReadOnlyList<string>>(), settings)!);
-        // GuardArguments naming no {hooks} give the producer no settings file of nst's.
-        Assert.Null(AgentPanes.ProducerProgram(["claude"], new Dictionary<string, IReadOnlyList<string>> { ["GuardArguments"] = ["--plain"] }, settings));
+        var store = new EpisodeStore(Path.Combine(root, "hippocampus"));
+        foreach (var seed in Seeds) store.Add(seed);
+        var journals = Journals();
+        using var recall = new PromptRecall(store, new Store(Path.Combine(root, "store")), () => throw new IOException("no model"), journals);
+        var producer = new EchoProducer(Path.Combine(root, "t.jsonl"));
+        var line = HisLine("presumption");
+        var pane = new FakePane(line);
+        new ChatWindow(pane, producer, journals.Chat, Window, recall: recall).Run();
+        Assert.Equal([line], producer.Received);
+        Assert.Contains("nst: message 1: no past cases recalled (IOException); his line goes alone\n", pane.Shown.ToString());
+        Assert.Equal(ChatState.Printed, Assert.Single(journals.Chat.Records()).State);
     }
 
     [Fact]
-    public void R01_R03_R08_nst_reads_claude_codes_payload_on_standard_input_adds_nothing_for_no_case_and_refuses_a_misfit_never_shown()
+    public void R02_only_his_line_alone_or_with_a_whole_case_block_under_it_counts_as_his_message()
+    {
+        Assert.True(PromptRecall.Carries("continue", "continue"));
+        Assert.True(PromptRecall.Carries("continue\n\n[NST CASE MEMORY]\nCase a\n[/NST CASE MEMORY]", "continue"));
+        Assert.False(PromptRecall.Carries("continue please", "continue"));
+        Assert.False(PromptRecall.Carries("continue\n\n[NST CASE MEMORY]\nCase a", "continue"));
+        Assert.False(PromptRecall.Carries("continue\n\nmore", "continue"));
+    }
+
+    [Fact]
+    public void R08_nst_misfit_refuses_a_case_never_shown_and_writes_nothing()
     {
         var work = Directory.CreateDirectory(Path.Combine(root, "work")).FullName;
-        var line = HisLine("unrelated");
-        Assert.Equal((0, ""), Run(work, Payload(line, "s-9", work, Path.Combine(root, "t.jsonl")), "recall-hook"));
-        // R3: the journal of the agents' session nst up opens for the folder the producer started in, here the payload's cwd
-        // since no CLAUDE_PROJECT_DIR is set, beside the machine file.
-        var journal = new RecallJournal(Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl"));
-        var row = Assert.Single(journal.Recalls());
-        Assert.Equal(("s-9", null, line), (row.Session, row.Prompt, row.Query));
-        Assert.Empty(row.Cases);
-        // R1: another event fails the action, which Claude Code does not take as a block.
-        Assert.Equal(1, Run(work, Payload(line, "s-9", work, "t.jsonl").Replace("UserPromptSubmit", "PreToolUse", StringComparison.Ordinal), "recall-hook").Code);
-        Assert.Single(journal.Recalls());
-        // R1: a payload without session_id or transcript_path, or with a transcript_path that is not a string, fails the action
-        // and journals nothing.
-        foreach (var (key, value) in new (string, JsonNode?)[] { ("session_id", null), ("transcript_path", null), ("transcript_path", 5) })
-        {
-            var payload = JsonNode.Parse(Payload(line, "s-9", work, "t.jsonl"))!.AsObject();
-            if (value is null) payload.Remove(key);
-            else payload[key] = value;
-            Assert.Equal((key, 1), (key, Run(work, payload.ToJsonString(), "recall-hook").Code));
-            Assert.Single(journal.Recalls());
-        }
-        // R8: nst misfit refuses a case the recall did not show.
-        var (code, said) = Run(work, "", "misfit", "1", Seeds[1].Id);
+        var (code, said) = Run(work, null, "misfit", "1", Seeds[1].Id);
         Assert.Equal(1, code);
-        Assert.Contains("did not show", said);
-        Assert.Empty(journal.Misfits());
+        Assert.Contains("is not in the recall journal", said);
+        Assert.False(File.Exists(Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl")));
     }
 
     [Fact]
-    public void R03_a_prompt_after_the_producer_moved_folders_uses_the_session_nst_up_opened()
+    public void R08_nst_misfit_run_after_the_producer_moved_folders_marks_in_the_session_nst_up_opened()
     {
-        // The producer started in work, where nst up opened its session, then moved into sub: Claude Code gives the hook the
-        // folder it started in as CLAUDE_PROJECT_DIR and its current folder as the payload's cwd.
+        // The producer started in work, where nst up opened its session, then moved into sub: Claude Code gives the shell it runs
+        // nst misfit in the folder it started in as CLAUDE_PROJECT_DIR.
         var work = Directory.CreateDirectory(Path.Combine(root, "work")).FullName;
         var sub = Directory.CreateDirectory(Path.Combine(work, "sub")).FullName;
-        Assert.Equal((0, ""), RunAs(sub, work, Payload(HisLine("unrelated"), "s-9", sub, Path.Combine(root, "t.jsonl")), "recall-hook"));
-        Assert.Single(new RecallJournal(Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl")).Recalls());
+        var journal = Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(journal)!);
+        new RecallJournal(journal).Add("s-9", 1, "query", [new Recalled(Seeds[1], 1, false)]);
+        var (code, said) = Run(sub, work, "misfit", "1", Seeds[1].Id);
+        Assert.True(code == 0, said);
+        Assert.Equal([(1L, Seeds[1].Id, "owner")], new RecallJournal(journal).Misfits().Select(m => (m.Recall, m.Case, m.By)));
         Assert.False(File.Exists(Path.Combine(root, ".nst", AgentPanes.SessionName(sub) + ".recall.jsonl")));
     }
 
     [Fact]
-    public void R09_the_verifier_counts_only_the_cases_the_hook_shows()
+    public void R09_the_verifier_counts_only_the_cases_shown_under_his_line()
     {
-        // Three cases of one form whose fields escape to six characters each ('<' is <): the hook's reply fits two of them.
+        // Three cases of one form whose fields are 300 characters each: each field is cut to its 300, and the block shows each case once.
         var store = new EpisodeStore(Path.Combine(root, "hippocampus"));
         var wide = new string('<', 300);
         foreach (var id in new[] { "wide-1", "wide-2", "wide-3" })
             store.Add(new Episode(id, new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), new Situation(["keystone"], wide), wide, Feeling.None, wide, wide, []));
         var strategies = new Store(Path.Combine(root, "store"));
-        var journals = new PromptJournals(new ChatJournal(Path.Combine(root, "chat.json")), new OrderJournal(Path.Combine(root, "orders.json")),
-            new RecallJournal(Path.Combine(root, "recall.jsonl")));
-        using var hook = new RecallHook(store, strategies, () => new Embedder(model.Home));
-        Assert.NotNull(hook.Reply(Payload("keystone", "s-1", root, Path.Combine(root, "t.jsonl")), _ => journals));
+        var journals = Journals();
+        using var recall = new PromptRecall(store, strategies, () => new Embedder(model.Home), journals);
+        var handed = recall.Under(new ChatRecord(1, "keystone", ChatState.Typed, 0), "s-1");
         var row = Assert.Single(journals.Recalls.Recalls());
-        Assert.Equal(2, row.Cases.Length);
-        // The Verifier's retrieval for the recall's query is what the hook showed, not the third case it left out.
+        Assert.Equal(["wide-1", "wide-2", "wide-3"], row.Cases.Order());
+        Assert.Equal(row.Cases.Length, handed.Split('\n').Count(l => l.StartsWith("Case wide-", StringComparison.Ordinal)));
+        // The Verifier's retrieval for the recall's query is what was shown, not the cases left out.
         using var embedder = new Embedder(model.Home);
-        var recall = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
-        Assert.Equal(row.Cases, recall.Retrieve([new Problem(row.Query, [])], [strategies.Strategy()])[0][0]);
-    }
-
-    [Fact]
-    public void R04_R07_a_prompt_queued_twice_is_the_message_the_chat_window_is_sending()
-    {
-        var journals = new PromptJournals(new ChatJournal(Path.Combine(root, "chat.json")), new OrderJournal(Path.Combine(root, "orders.json")),
-            new RecallJournal(Path.Combine(root, "recall.jsonl")));
-        // The window is sending the first "continue" (its mark is set); "check the build" and a second "continue" wait behind it.
-        journals.Chat.Put(new ChatRecord(1, "continue", ChatState.Typed, 5));
-        journals.Chat.Put(new ChatRecord(2, "check the build", ChatState.Typed, -1));
-        journals.Chat.Put(new ChatRecord(3, "continue", ChatState.Typed, -1));
-        using var hook = new RecallHook(new EpisodeStore(Path.Combine(root, "hippocampus")), new Store(Path.Combine(root, "store")), () => new Embedder(model.Home));
-        Assert.Null(hook.Reply(Payload("continue", "s-1", root, Path.Combine(root, "t.jsonl")), _ => journals));
-        var row = Assert.Single(journals.Recalls.Recalls());
-        Assert.Equal(1L, row.Prompt);
-        Assert.Equal("continue", row.Query);
+        var retrieval = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
+        Assert.Equal(row.Cases, retrieval.Retrieve([new Problem(row.Query, [])], [strategies.Strategy()])[0][0]);
     }
 
     [Fact]
@@ -236,31 +178,26 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
     {
         var seed = Seeds[1];
         // A line break inside a field does not add a line: the case is its id line and four.
-        Assert.Equal(5, RecallHook.Case(seed with { ShouldHaveDone = "first step\nsecond step" }).Split('\n').Length);
+        Assert.Equal(5, PromptRecall.Case(seed with { ShouldHaveDone = "first step\nsecond step" }).Split('\n').Length);
         // A field over 300 characters is cut to 300 with its "...".
-        var cut = RecallHook.Case(seed with { Act = new string('a', 301) });
+        var cut = PromptRecall.Case(seed with { Act = new string('a', 301) });
         Assert.Contains("my act was: " + new string('a', 297) + "...", cut, StringComparison.Ordinal);
         Assert.DoesNotContain(new string('a', 298), cut, StringComparison.Ordinal);
     }
 
-    /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home, no CLAUDE_PROJECT_DIR and input on
-    /// standard input.</summary>
-    (int Code, string Out) Run(string cwd, string input, params string[] args) => RunAs(cwd, null, input, args);
-
-    /// <summary>Runs nst as Run does, with CLAUDE_PROJECT_DIR set to projectDir when given and removed otherwise, so a test run
-    /// inside Claude Code does not inherit the host's.</summary>
-    (int Code, string Out) RunAs(string cwd, string? projectDir, string input, params string[] args)
+    /// <summary>Runs nst as a separate process in folder cwd, with this test's folder as its home, and CLAUDE_PROJECT_DIR set to
+    /// projectDir when given and removed otherwise, so a test run inside Claude Code does not inherit the host's.</summary>
+    (int Code, string Out) Run(string cwd, string? projectDir, params string[] args)
     {
-        var start = new ProcessStartInfo(DotnetHost.Path, [typeof(RecallHook).Assembly.Location, .. args])
+        var start = new ProcessStartInfo(DotnetHost.Path, [typeof(PromptRecall).Assembly.Location, .. args])
         {
             WorkingDirectory = cwd, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(false),
         };
         start.Environment["HOME"] = start.Environment["USERPROFILE"] = root;
         if (projectDir is null) start.Environment.Remove("CLAUDE_PROJECT_DIR");
         else start.Environment["CLAUDE_PROJECT_DIR"] = projectDir;
         using var nst = Process.Start(start)!;
-        nst.StandardInput.Write(input);
         nst.StandardInput.Close();
         var output = nst.StandardOutput.ReadToEndAsync();
         nst.StandardError.ReadToEnd();
@@ -268,17 +205,15 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         return (nst.ExitCode, output.Result);
     }
 
-    /// <summary>A producer that runs the hook on each message as Claude Code would, then writes the message and an answer that
-    /// echoes the context it got into a transcript file the way the agent does.</summary>
-    sealed class HookedProducer(string file, Func<string, string?> hook) : IProducerLink
+    /// <summary>A producer that takes what the window hands it, writes it and an answer that echoes it into a transcript file the
+    /// way the agent does.</summary>
+    sealed class EchoProducer(string file) : IProducerLink
     {
         readonly Transcript transcript = new(file);
 
         int replies;
 
         public List<string> Received { get; } = [];
-
-        public List<string?> Replies { get; } = [];
 
         public bool Running() => true;
 
@@ -287,10 +222,7 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         public void Send(string text)
         {
             Received.Add(text);
-            var reply = hook(text);
-            Replies.Add(reply);
-            var context = reply is null ? "no case" : (string)JsonNode.Parse(reply)!["hookSpecificOutput"]!["additionalContext"]!;
-            ChatLinkTests.Append(file, ChatLinkTests.Owner(text), ChatLinkTests.Block($"m{++replies}", "end_turn", "text", "the context I got:\n" + context),
+            ChatLinkTests.Append(file, ChatLinkTests.Owner(text), ChatLinkTests.Block($"m{++replies}", "end_turn", "text", "what I got:\n" + text),
                 ChatLinkTests.Bookkeeping());
         }
 

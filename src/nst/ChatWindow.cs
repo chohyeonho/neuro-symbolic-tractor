@@ -4,7 +4,7 @@ using System.Text;
 namespace Nst;
 
 /// <summary>The chat window: sends each message typed in the pane to the producer and prints the answer in the same pane.</summary>
-public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits, IReplyCheck? check = null)
+public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits, IReplyCheck? check = null, PromptRecall? recall = null)
 {
     /// <summary>A line the pane gave, or why a line could not be read.</summary>
     sealed record Typed(string? Line, string? Unreadable);
@@ -27,6 +27,24 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
 
     /// <summary>Messages whose answer did not come in time, watched for it while the window runs.</summary>
     readonly List<ChatRecord> late = [];
+
+    /// <summary>What was handed the producer for each message, so a send tried again recalls and journals nothing twice.</summary>
+    readonly Dictionary<long, string> sent = [];
+
+    /// <summary>What the producer is handed for m: his line with the cases it recalls under it (contracts/recall-in-path.md), or
+    /// his line alone when there is no recall or it fails, which the window says.</summary>
+    string Sent(ChatRecord m)
+    {
+        if (sent.TryGetValue(m.Id, out var text)) return text;
+        try { text = recall?.Under(m, producer.Session) ?? m.Text; }
+        // Only the type: a message may hold a path or his words.
+        catch (Exception e) when (e is not SessionGone)
+        {
+            Say(m.Id, $"no past cases recalled ({e.GetType().Name}); his line goes alone");
+            text = m.Text;
+        }
+        return sent[m.Id] = text;
+    }
 
     long nextId = 1;
 
@@ -185,7 +203,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
                 return Put(m with { State = ChatState.Unanswered, Reason = reason });
             }
             m = Put(m with { Mark = producer.End(), Session = producer.Session });
-            try { producer.Send(m.Text); }
+            try { producer.Send(Sent(m)); }
             catch (InvalidOperationException e) when (e is not SessionGone)
             {
                 failures++;
@@ -340,7 +358,9 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             var pane = new LockedPane(console);
             var handoff = HandoffLoop.Over(pane, herdr, session, machine, files);
             handoff.Start();
-            try { new ChatWindow(pane, link, journal, limits, said).Run(); }
+            // The past cases each message of his recalls go under his line in what the producer is handed (contracts/recall-in-path.md).
+            using var recall = new PromptRecall(new EpisodeStore(), new Store(), () => new Embedder(), PromptJournals.Of(session));
+            try { new ChatWindow(pane, link, journal, limits, said, recall).Run(); }
             finally { handoff.Stop(); }
             return 0;
         }
