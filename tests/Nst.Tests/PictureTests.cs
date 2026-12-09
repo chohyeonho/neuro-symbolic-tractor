@@ -55,19 +55,6 @@ public sealed class PictureTests : IDisposable
     }
 
     [Fact]
-    public void The_engine_line_carries_each_picture_as_an_image_block()
-    {
-        var line = ProcessEngine.UserLine("what is this", [new Picture("image/png", Png)]);
-        Assert.Equal("what is this", (string?)line["user"]);
-        var block = Assert.Single(line["images"]!.AsArray())!;
-        Assert.Equal("image", (string?)block["type"]);
-        Assert.Equal("base64", (string?)block["source"]!["type"]);
-        Assert.Equal("image/png", (string?)block["source"]!["media_type"]);
-        Assert.Equal(Convert.ToBase64String(Png), (string?)block["source"]!["data"]);
-        Assert.Null(ProcessEngine.UserLine("no picture", [])["images"]);
-    }
-
-    [Fact]
     public void Look_hands_the_picture_to_the_engine_with_the_result()
     {
         var file = Path.Combine(root, "shot.png");

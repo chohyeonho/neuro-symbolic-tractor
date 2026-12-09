@@ -16,13 +16,13 @@ public static class MachineSetup
     [
         ("AgentSessionFolder", ["~/.nst/agents/sessions"]),
         ("AgentTranscriptFolder", ["~/.nst/agents/transcripts"]),
+        // claude itself is the engine: nst speaks its stream-json, so no program sits between them.
+        ("AgentProgram", ["claude"]),
     ];
 
-    /// <summary>The keys only the owner knows, each with the line that adds it: the engine program nst agent runs and its
-    /// arguments, the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
+    /// <summary>The keys only the owner knows, each with the line that adds it: the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
     static readonly IReadOnlyList<(string Key, string Line)> Owned =
     [
-        ("AgentProgram", "\"AgentProgram\": [\"<the engine program nst agent runs>\", \"<each of its arguments>\"]"),
         ("ProtectedRepos", "\"ProtectedRepos\": [\"<the full path of each repository no consumer may delete>\"]"),
         ("AiCredit", "\"AiCredit\": [\"<a pattern each AI credit line in a commit message matches>\"]"),
     ];

@@ -23,7 +23,6 @@ public sealed class MainSessionTests : IDisposable
         var again = AgentSession.Main(main, files, 2);
         Assert.Equal(first.Id, again.Id);
         Assert.Equal([("owner", "is this the nst producer main?"), ("answer", "yes, the producer main")], again.Earlier());
-        Assert.Contains("message: is this the nst producer main?", AgentSession.Resumed(again.Earlier()));
         again.Owner("and the order?");
         Assert.Equal(3, again.Earlier().Count);
         // A main whose transcript is gone is replaced, and the record names the new one.
@@ -32,7 +31,6 @@ public sealed class MainSessionTests : IDisposable
         Assert.NotEqual(first.Id, replaced.Id);
         Assert.Contains(replaced.Id, File.ReadAllText(main));
         Assert.Empty(replaced.Earlier());
-        Assert.Equal("", AgentSession.Resumed(replaced.Earlier()));
     }
 
     [Fact]

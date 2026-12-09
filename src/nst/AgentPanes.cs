@@ -379,7 +379,7 @@ public sealed class AgentPanes(Herdr herdr)
         // Each pane read the machine file when it started, so a session started with another one needs every pane started again.
         var restart = running ? MachineSetup.Older(file, stamp, name, herdr.Exe) : null;
         if (!running) MachineSetup.Record(file, stamp);
-        panes.Chat(NstProgram("chat"), name, folder, WindowLedger.InputProgram(machine, name));
+        panes.Chat(NstProgram("chat"), name, folder, NstProgram("chat-input"));
         // Without a terminal to attach, the caller gets the session and the line that attaches to it.
         if (InTerminal)
         {

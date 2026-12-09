@@ -128,14 +128,8 @@ public static partial class AgentSession
         return Converse(agent, folder, record, role);
     }
 
-    /// <summary>How many earlier lines a resumed session shows and gives its engine, and how long each may be there.</summary>
-    const int EarlierMax = 40, EarlierChars = 600;
-
-    /// <summary>The part of the system prompt that gives a resumed session its earlier lines; empty for a new session.</summary>
-    /// <remarks>The engine starts fresh each time, so nst, which keeps the transcript, gives it the conversation it resumes.</remarks>
-    public static string Resumed(IReadOnlyList<(string Who, string Text)> earlier) =>
-        earlier.Count == 0 ? "" : "\nYou are resuming this session; its earlier lines, oldest first:\n"
-            + string.Concat(earlier.Select(e => $"{(e.Who == "owner" ? "message" : "your answer")}: {(e.Text.Length > EarlierChars ? e.Text[..EarlierChars] + " ..." : e.Text)}\n"));
+    /// <summary>How many earlier lines a resumed session shows on its screen.</summary>
+    const int EarlierMax = 40;
 
     /// <summary>The main's session record: the session file main names, resumed with its earlier lines, or a new one that main then names.</summary>
     /// <remarks>The file changes only when the main is replaced, as when the transcript of the session it names is gone.</remarks>
@@ -158,17 +152,19 @@ public static partial class AgentSession
             using var screen = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             using var keys = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
             screen.WriteLine($"nst agent in {folder}: session {record.Id}; type a message and press Enter.");
-            // A resumed session shows its earlier lines, and its engine starts knowing them.
+            // A resumed session shows its earlier lines here; its engine goes on in the claude session of the same id, which holds them.
             var earlier = record.Earlier().TakeLast(EarlierMax).ToList();
             foreach (var (who, said) in earlier) screen.WriteLine($"{who}: {said}");
             // The session's own engine learns its role; workers it starts get the plain prompt.
-            using var engine = new ProcessEngine(agent, folder, Harness.SystemPrompt(role, Settings.Machine().TryGetValue("OwnerName", out var owner) && owner.Count == 1 ? owner[0] : null) + Resumed(earlier));
+            using var engine = new ClaudeEngine(agent, folder, Harness.SystemPrompt(role, Settings.Machine().TryGetValue("OwnerName", out var owner) && owner.Count == 1 ? owner[0] : null), record.Id);
             var lines = new BlockingCollection<string>();
             var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add(Typed(l)); lines.CompleteAdding(); }) { IsBackground = true };
             reader.Start();
             // A new session's engine first runs nst with no arguments, so it holds what nst is before it answers anyone;
             // the opening turn is nst's, not a task, so no turn check applies to it.
             if (earlier.Count == 0) Open(Configured(agent), engine, folder, record, screen);
+            // An engine that ended cannot answer again, so the session ends with it, and the next nst up opens it anew.
+            if (!engine.Alive) return 1;
             Report(screen, "idle");
             foreach (var first in lines.GetConsumingEnumerable())
             {
@@ -200,6 +196,7 @@ public static partial class AgentSession
                 {
                     record.Answer("nst: " + e.Message);
                     screen.WriteLine("nst: " + e.Message);
+                    if (!engine.Alive) return 1;
                 }
             }
             return 0;
@@ -290,7 +287,7 @@ public static partial class AgentSession
     static int[] NoteMax => Settings.Value("TabNoteMax").Split(';').Select(v => int.Parse(v.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>Starts engines of agent, each with nst's system prompt and no tool of its own.</summary>
-    public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ProcessEngine(agent, folder, Harness.SystemPrompt());
+    public static EngineStarter Start(IReadOnlyList<string> agent) => folder => new ClaudeEngine(agent, folder, Harness.SystemPrompt());
 
     [NstAction("agent-ask", "ask the agent one question in folder through nst's harness, the same engine and tools a session gets, and print each tool call and the answer", 3)]
     public static int Ask(TextWriter output, string folder, string question)
