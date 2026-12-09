@@ -159,7 +159,7 @@ public sealed class RecallInPathTests(InstalledModel model) : IDisposable
         // R3: the journal of the agents' session nst up opens for the payload's cwd, beside the machine file.
         var journal = new RecallJournal(Path.Combine(root, ".nst", AgentPanes.SessionName(work) + ".recall.jsonl"));
         var row = Assert.Single(journal.Recalls());
-        Assert.Equal(("s-9", (long?)null, line), (row.Session, row.Prompt, row.Query));
+        Assert.Equal(("s-9", null, line), (row.Session, row.Prompt, row.Query));
         Assert.Empty(row.Cases);
         // R1: another event fails the action, which Claude Code does not take as a block.
         Assert.Equal(1, Run(work, Payload(line, "s-9", work, "t.jsonl").Replace("UserPromptSubmit", "PreToolUse", StringComparison.Ordinal), "recall-hook").Code);
