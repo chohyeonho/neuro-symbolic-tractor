@@ -168,15 +168,15 @@ public sealed class AgentPanesTests(InstalledHerdr installed) : IDisposable
             Assert.Equal(name, (string?)found["session"]);
             Assert.True((bool)found["opened"]!);
             Assert.Equal([exe, "session", "attach", name], Attach(found));
-            Assert.Null(opened["restart"]);
-            Assert.Null(found["restart"]);
-            // Once the machine file changes, the running session's panes still hold the one they started with, and nst up says so.
+            Assert.Null(opened["restarted"]);
+            Assert.Null(found["restarted"]);
+            // Once the machine file changes, nst up starts the running session again, so every pane reads the new one.
             keys["AiCredit"] = List("credit", "another");
             File.WriteAllText(machine, keys.ToJsonString());
             var changed = Nst("up");
             Assert.Equal(name, (string?)changed["session"]);
-            Assert.Contains($"the agents' session {name} was started with an older machine file", (string?)changed["restart"]);
-            Assert.Contains("every pane must restart", (string?)changed["restart"]);
+            Assert.Equal([AgentPanes.ProducerTab], Assert.IsType<System.Text.Json.Nodes.JsonArray>(changed["restarted"]).Select(t => (string?)t));
+            Assert.True(pinned.Running(name));
             // nst consumer, which reads the same machine file, opens its tab in that session.
             var consumer = Nst("consumer", work, "worker");
             Assert.Equal(name, (string?)consumer["session"]);

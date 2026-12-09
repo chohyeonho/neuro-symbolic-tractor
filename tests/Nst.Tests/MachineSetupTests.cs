@@ -130,12 +130,10 @@ public sealed class MachineSetupTests : IDisposable
         File.WriteAllText(file, """{ "AiCredit": ["x"] }""");
         var stamp = MachineSetup.StampOf(file, "nst-s");
         Assert.Equal(Path.Combine(root, "nst-s.machine.sha256"), stamp);
-        var before = MachineSetup.Older(file, stamp, "nst-s", "herdr");
-        Assert.Equal($"nst: the agents' session nst-s was started before nst recorded which machine file it read, not {file} as it is now; every pane must restart to read it: stop the session with herdr --session nst-s session stop nst-s, then run nst up again", before);
+        Assert.True(MachineSetup.Older(file, stamp));
         MachineSetup.Record(file, stamp);
-        Assert.Null(MachineSetup.Older(file, stamp, "nst-s", "herdr"));
+        Assert.False(MachineSetup.Older(file, stamp));
         File.WriteAllText(file, """{ "AiCredit": ["x", "y"] }""");
-        Assert.Contains("nst-s was started with an older machine file, not", MachineSetup.Older(file, stamp, "nst-s", "herdr"));
-        Assert.Contains("every pane must restart", MachineSetup.Older(file, stamp, "nst-s", "herdr"));
+        Assert.True(MachineSetup.Older(file, stamp));
     }
 }
