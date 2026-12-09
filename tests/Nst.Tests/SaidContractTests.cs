@@ -221,14 +221,14 @@ public sealed class SaidContractTests : IDisposable
         Assert.Equal(2, rig.Transport.Sent.Count);
     }
 
-    static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3);
+    static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3, AnswerTries: 2);
 
     string JournalFile => Path.Combine(root, "chat.json");
 
     ChatWindow Window(FakePane pane, FakeProducer producer, IReplyCheck check) => new(pane, producer, new ChatJournal(JournalFile), Limits, check);
 
     [Fact]
-    public void S8_the_chat_window_prints_a_reason_quoting_his_line_in_place_of_a_refused_answer_and_never_resends()
+    public void S8_the_chat_window_prints_a_reason_quoting_his_line_in_place_of_each_refused_answer_and_asks_again_until_the_tries_run_out()
     {
         var rig = new Rig();
         var producer = new FakeProducer { Answer = _ => SaidCase.Wrong };
@@ -237,15 +237,124 @@ public sealed class SaidContractTests : IDisposable
         var shown = pane.Shown.ToString();
         Assert.DoesNotContain(SaidCase.Wrong, shown);
         Assert.DoesNotContain("producer [1]:", shown);
-        var reason = Assert.Single(shown.Split('\n'), l => l.StartsWith("nst: message 1:", StringComparison.Ordinal));
-        Assert.Contains(SaidCase.Shown, reason);
+        var reasons = shown.Split('\n').Where(l => l.StartsWith("nst: message 1:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(Limits.AnswerTries, reasons.Count);
+        Assert.All(reasons, r => Assert.Contains(SaidCase.Shown, r));
+        Assert.All(reasons[..^1], r => Assert.EndsWith("it stays open and the producer is asked to answer it again", r));
+        Assert.EndsWith($"{Limits.AnswerTries} answers to it were held back, so it is not asked again", reasons[^1]);
+        // His text goes once; each later send is the window asking for his message to be answered again.
+        Assert.Equal(SaidCase.Newest, producer.Sends[0]);
+        Assert.Equal(Limits.AnswerTries, producer.Sends.Count);
+        Assert.All(producer.Sends.Skip(1), s => Assert.StartsWith("nst: message 1 is still open:", s));
+        Assert.All(producer.Sends.Skip(1), s => Assert.Contains($"\"{SaidCase.Newest}\"", s));
         var record = Assert.Single(new ChatJournal(JournalFile).Records());
-        Assert.Equal(ChatState.Refused, record.State);
+        Assert.Equal((ChatState.Refused, Limits.AnswerTries), (record.State, record.Held));
         Assert.Contains(SaidCase.Shown, record.Reason);
         var again = new FakePane();
         Window(again, producer, rig.Check).Run();
-        Assert.Equal([SaidCase.Newest], producer.Sends);
+        Assert.Equal(Limits.AnswerTries, producer.Sends.Count);
         Assert.Equal("", again.Shown.ToString());
+    }
+
+    /// <summary>A reply check that holds back one reply, as the say check held back the reply to his 16:13 line.</summary>
+    sealed class HoldBack(string reply) : IReplyCheck
+    {
+        public string? Refusal(string hisLine, string answer) => answer == reply ? "the answer is held back: it puts the fault on him" : null;
+    }
+
+    /// <summary>His 16:13 and 16:15 lines of 12-09, the reply to the first that was held back, and what was sent after, in meaning only.</summary>
+    const string At1613 = "Why did the worker tab stop?", Shifted = "You never told me to keep it going.",
+        Resent = "It stopped because I missed its report; I started it again.", At1615 = "Did the build pass?", Built = "Yes, the build passed.";
+
+    /// <summary>A clock that gives each time in turn, in UTC, so the minute a message is typed at reads as given.</summary>
+    sealed class Minutes(params string[] times) : TimeProvider
+    {
+        readonly Queue<DateTimeOffset> next = new(times.Select(t => DateTimeOffset.Parse($"2026-12-09T{t}:00Z", CultureInfo.InvariantCulture)));
+        DateTimeOffset last = DateTimeOffset.UnixEpoch;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+        public override DateTimeOffset GetUtcNow() => last = next.TryDequeue(out var t) ? t : last;
+    }
+
+    [Fact]
+    public void S12_a_refused_answer_keeps_his_line_open_and_the_answer_to_the_ask_again_prints_under_his_message()
+    {
+        var producer = new FakeProducer { Answer = text => text.StartsWith("nst: message 1 is still open:", StringComparison.Ordinal) ? Resent : Shifted };
+        var pane = new FakePane(At1613);
+        Window(pane, producer, new HoldBack(Shifted)).Run();
+        Assert.Equal("nst: message 1: the answer is held back: it puts the fault on him; it stays open and the producer is asked to answer it again\n"
+            + $"producer [1]:\n{Resent}\n\n", pane.Shown.ToString());
+        Assert.Equal(2, producer.Sends.Count);
+        Assert.Equal(At1613, producer.Sends[0]);
+        Assert.StartsWith("nst: message 1 is still open: his message", producer.Sends[1]);
+        Assert.Contains("the answer is held back: it puts the fault on him", producer.Sends[1]);
+        Assert.Equal((ChatState.Printed, 1), Assert.Single(new ChatJournal(JournalFile).Records()) is var r ? (r.State, r.Held) : default);
+    }
+
+    [Fact]
+    public void S14_the_1613_and_1615_replay_refuses_the_1615_answer_naming_the_open_1613_line_then_both_print_oldest_first()
+    {
+        var producer = new FakeProducer { Silent = true };
+        long asked = -1;
+        // The producer is slow on the ask again for 16:13 and answers 16:15 first, as on 12-09.
+        producer.AfterSend = text =>
+        {
+            var at = producer.End() - 1;
+            if (text == At1613) producer.Reply(Shifted, at);
+            else if (text.StartsWith("nst: message 1 is still open:", StringComparison.Ordinal)) asked = at;
+            else if (text == At1615 || text.StartsWith("nst: message 2 is still open:", StringComparison.Ordinal)) producer.Reply(Built, at);
+        };
+        var pane = new FakePane(At1613, At1615)
+        {
+            HoldMs = 3000,
+            // Its answer to the ask again for 16:13 comes once its 16:15 answer was held back.
+            AfterWrite = s => { if (s.StartsWith("nst: message 2:", StringComparison.Ordinal)) producer.Reply(Resent, asked); },
+        };
+        new ChatWindow(pane, producer, new ChatJournal(JournalFile), Limits, new HoldBack(Shifted), new Minutes("16:13", "16:15")).Run();
+        var shown = pane.Shown.ToString();
+        TestContext.Current.TestOutputHelper?.WriteLine(shown);
+        var lines = shown.Split('\n');
+        Assert.Equal("nst: message 1: the answer is held back: it puts the fault on him; it stays open and the producer is asked to answer it again", lines[0]);
+        Assert.Contains($"nst: message 2: the answer is held back: his message 1 of 16:13 \"{At1613}\" is still open, and his messages are answered oldest first; "
+            + "it stays open and the producer is asked to answer it again", lines);
+        var held1615 = shown.IndexOf("nst: message 2:", StringComparison.Ordinal);
+        var printed1613 = shown.IndexOf($"producer [1]:\n{Resent}\n\n", StringComparison.Ordinal);
+        var printed1615 = shown.IndexOf($"producer [2]:\n{Built}\n\n", StringComparison.Ordinal);
+        Assert.True(held1615 >= 0 && held1615 < printed1613 && printed1613 < printed1615, shown);
+        Assert.DoesNotContain(Shifted, shown);
+        Assert.Equal(4, producer.Sends.Count);
+        Assert.Equal((At1613, At1615), (producer.Sends[0], producer.Sends[2]));
+        Assert.StartsWith("nst: message 1 is still open: his message of 16:13", producer.Sends[1]);
+        Assert.StartsWith("nst: message 2 is still open: his message of 16:15", producer.Sends[3]);
+        Assert.Equal([(ChatState.Printed, 1), (ChatState.Printed, 1)], new ChatJournal(JournalFile).Records().Select(r => (r.State, r.Held)));
+    }
+
+    [Fact]
+    public void S12_a_held_back_message_resumes_open_at_the_next_start_and_is_asked_again_with_its_time_kept()
+    {
+        File.WriteAllText(JournalFile, """{"messages":[{"id":1,"text":"Why did the worker tab stop?","state":"Refused","mark":-1,"reason":"the answer is held back: it puts the fault on him","at":"2026-12-09T16:13:00.0000000+00:00","held":1}]}""");
+        var producer = new FakeProducer { Answer = _ => Resent };
+        var pane = new FakePane();
+        Window(pane, producer, new HoldBack(Shifted)).Run();
+        Assert.Equal($"producer [1]:\n{Resent}\n\n", pane.Shown.ToString());
+        Assert.StartsWith("nst: message 1 is still open: his message of 16:13", Assert.Single(producer.Sends));
+        Assert.Equal(ChatState.Printed, Assert.Single(new ChatJournal(JournalFile).Records()).State);
+    }
+
+    [Fact]
+    public void S13_with_no_check_an_answer_to_a_later_message_is_held_back_while_an_earlier_one_has_no_answer()
+    {
+        // The producer has not answered his first message within the wait, and answers his second.
+        var producer = new FakeProducer { Silent = true };
+        producer.AfterSend = text => { if (text == At1615) producer.Reply(Built, producer.End() - 1); };
+        var pane = new FakePane(At1613, At1615);
+        new ChatWindow(pane, producer, new ChatJournal(JournalFile), Limits, time: new Minutes("16:13", "16:15")).Run();
+        Assert.Contains($"nst: message 2: the answer is held back: his message 1 of 16:13 \"{At1613}\" is still open, and his messages are answered oldest first; "
+            + "it stays open and the producer is asked to answer it again\n", pane.Shown.ToString());
+        Assert.DoesNotContain(Built, pane.Shown.ToString());
+        Assert.Equal([At1613, At1615], producer.Sends);
+        Assert.Equal([(ChatState.Delivered, 0), (ChatState.Refused, 1)], new ChatJournal(JournalFile).Records().Select(r => (r.State, r.Held)));
     }
 
     [Fact]

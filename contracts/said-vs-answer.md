@@ -44,8 +44,32 @@ calls the Jev web API.
 
 - **S8** The chat window checks each answer before it prints it. A refused answer does not print. One reason line
   `nst: message N: ...` prints in its place, quoting the line it went against when Jev's probability refused it (S5),
-  or saying it was not checked when Jev gave no answer (S6), and the message ends as `Refused` with the reason kept.
-  The answer stays in the producer's transcript, and the message is not sent again.
+  or saying it was not checked when Jev gave no answer (S6). The message is journaled `Refused` with the reason kept, and
+  the answer stays in the producer's transcript. His message is never sent again as his text; S12 says what follows.
+
+## His open messages
+
+A refused answer must not drop his message. The case: on 12-09 the reply to his 16:13 line was refused, the producer
+went on to answer his 16:15 line, and the 16:13 line was never answered. A message of his stays open until an answer to
+it goes out to him, and his messages are answered oldest first. These clauses hold for every refusal, by the check or
+by S13, and for a window with no check at all.
+
+- **S12** A refused answer keeps its message open. The reason line ends `; it stays open and the producer is asked to
+  answer it again`, and the window sends the producer one line that starts `nst: message N is still open:`, quotes his
+  message and the minute he typed it, and gives the reason. The producer's answer to that line is his message's answer:
+  it goes through the same checks, and when it passes it prints under the message's id and the message is `Printed`.
+  Once `ChatAnswerTries` answers to one message were held back, the last reason line ends `; K answers to it were held
+  back, so it is not asked again`, and the message ends `Refused`. A window that stops while a message is open resumes it
+  at the next start and asks again, the minute he typed it kept.
+- **S13** An earlier message of his is open while the producer took it or is taking it and no answer to it went out:
+  it is `Sent` or `Delivered`, `Typed` with a mark, or `Refused` and still to be asked again. While one is open, an
+  answer to a later message does not print. Its reason line names the oldest open message, its minute and its text:
+  `the answer is held back: his message M of HH:MM "<text>" is still open, and his messages are answered oldest first`,
+  and the later message is held back by S12. It is asked again only once no earlier message is open, so the earlier
+  answer prints first.
+- **S14** The replay of 12-09: his 16:13 line gets an answer the check refuses (S12); the producer is slow on the ask
+  again and answers his 16:15 line first, which is refused naming the 16:13 line (S13); its answer to the 16:13 ask again
+  then prints, and only after it the answer to the 16:15 ask again.
 
 ## At the hand-off
 

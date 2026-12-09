@@ -13,7 +13,7 @@ public sealed partial class ChatWindowContractTests : IDisposable
 
     string JournalFile => Path.Combine(root, "chat.json");
 
-    static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3);
+    static readonly ChatLimits Limits = new(MessageMax: 4000, DeliveryMs: 200, AnswerMs: 200, SendTries: 3, AnswerTries: 2);
 
     /// <summary>Korean words, as escapes, since this repository holds no Hangul: hello, and next.</summary>
     const string Hello = "\uC548\uB155\uD558\uC138\uC694", Next = "\uB2E4\uC74C";

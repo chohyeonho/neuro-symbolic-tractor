@@ -30,7 +30,19 @@ public sealed partial class ChatWindow
                 m = Put(m with { State = ChatState.Delivered, Reason = null });
                 late[late.IndexOf(watched)] = m;
             }
-            if (answer is not null) { late.Remove(m); Print(m, answer); }
+            if (answer is not null)
+            {
+                late.Remove(m);
+                if (Print(m, answer) is { } again) late.Add(again);
+            }
+        }
+        // A held-back message waits here while an earlier one is open, and is asked again, oldest first, once none is.
+        foreach (var m in late.Where(r => r.State == ChatState.Refused).OrderBy(r => r.Id).ToList())
+        {
+            if (!EarlierAnswered(m)) continue;
+            late.Remove(m);
+            var at = open.FindIndex(r => r.Id > m.Id);
+            open.Insert(at < 0 ? open.Count : at, m);
         }
     }
 
@@ -65,7 +77,7 @@ public sealed partial class ChatWindow
         if (Moved(m)) return (false, null);
         var at = -1;
         for (var i = 0; i < entries.Count && at < 0; i++)
-            if (entries[i].Role == "user" && Same(entries[i].Text, m.Text)) at = i;
+            if (entries[i].Role == "user" && (m.Held > 0 ? Plain(entries[i].Text).StartsWith(AskedAgain(m), StringComparison.Ordinal) : Same(entries[i].Text, m.Text))) at = i;
         if (at < 0) return (false, null);
         var parts = new List<string>();
         for (var i = at + 1; i < entries.Count; i++)

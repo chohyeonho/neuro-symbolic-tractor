@@ -48,11 +48,13 @@
     <!-- The chat window, nst chat. The longest message, in UTF-16 code units, keeps the herdr call that carries it under the
          32767 characters of a Windows command line even when quoting doubles it. A failed send is looked for in the transcript
          for ChatDeliveryMs before it is sent again, and after ChatSendTries failed sends the message is Unsent; an answer is waited
-         for ChatAnswerMs. -->
+         for ChatAnswerMs. An answer held back (contracts/said-vs-answer.md) keeps the message open and the producer is asked to
+         answer it again; once ChatAnswerTries answers to one message were held back, it ends Refused. -->
     <NstSetting Include="ChatMessageMax" Value="14000" />
     <NstSetting Include="ChatDeliveryMs" Value="12000" />
     <NstSetting Include="ChatAnswerMs" Value="600000" />
     <NstSetting Include="ChatSendTries" Value="5" />
+    <NstSetting Include="ChatAnswerTries" Value="6" />
     <!-- The handoff, which hands nst order's work orders to consumer tabs. A task travels in a herdr call as a chat message
          does, so OrderTaskMax keeps that call under a Windows command line for the same reason. At most ConsumerMax orders
          are out with consumers at once; an order is tried OrderHandTries times, and its consumer has OrderResultMs to finish.

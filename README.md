@@ -205,7 +205,10 @@ line, the cause and what to do instead.
 Before the chat window prints the producer's answer, it recalls his lines for his message and the answer, and asks Jev
 whether the answer's reading of his message contradicts or ignores each of them. At `JevFitFloor` or above the answer
 does not print: a reason line quotes his line it went against. When Jev gives no answer it does not print either, and
-the reason line says it was not checked. Either way the message ends as `Refused`. `nst order` holds a work order the
+the reason line says it was not checked. Either way his message stays open, and the window asks
+the producer to answer it again, up to `ChatAnswerTries` held-back answers. While a message of his is open, an answer
+to a later one does not print either: its reason line names the open message and the minute he typed it, so his
+messages are answered oldest first. `nst order` holds a work order the
 same way before it journals it, and also refuses one that changes code because of a question of his unless it quotes
 an earlier line of his as its basis. `contracts/said-vs-answer.md` states each clause, and `SaidContractTests` tests
 them.

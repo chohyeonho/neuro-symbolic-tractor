@@ -157,7 +157,7 @@ public sealed class ChatLinkTests : IDisposable
         var file = Path.Combine(root, "t.jsonl");
         var producer = new ChainProducer(file);
         var pane = new FakePane("hi");
-        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2)).Run();
         Assert.Equal("producer [1]:\nanswer: hi\n\n", pane.Shown.ToString());
     }
 
@@ -235,7 +235,7 @@ public sealed class ChatLinkTests : IDisposable
         var file = Path.Combine(root, "t.jsonl");
         var producer = new BlockedProducer(file, attachment);
         var pane = new FakePane("hi");
-        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2)).Run();
         Assert.Equal("producer [1]:\nfirst try\n\nanswer: hi\n\n", pane.Shown.ToString());
         Assert.Equal(ChatState.Printed, Assert.Single(new ChatJournal(Path.Combine(root, "chat.json")).Records()).State);
     }
@@ -319,7 +319,7 @@ public sealed class ChatLinkTests : IDisposable
         var orders = new OrderJournal(Path.Combine(root, "orders.json"));
         var producer = new TranscriptProducer(Path.Combine(root, "t.jsonl"), text => orders.Add(WorkOrder.Parse(root, "act on: " + text.Replace('\n', ' '), 4000)));
         var pane = new FakePane("first\\", "second", "again");
-        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3)).Run();
+        new ChatWindow(pane, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2)).Run();
         Assert.Equal("producer [1]:\nworking on it\n\nfirst\nsecond done\n\nproducer [2]:\nworking on it\n\nagain done\n\n", pane.Shown.ToString());
         Assert.All(new ChatJournal(Path.Combine(root, "chat.json")).Records(), r => Assert.Equal(ChatState.Printed, r.State));
         var handoff = new Handoff(pane, new FakeTabs(), orders, new(4000, 2, 1, 60_000, 200), TimeProvider.System);
@@ -328,9 +328,12 @@ public sealed class ChatLinkTests : IDisposable
         // The next message comes back through the same producer and transcript; Jev finds its answer against a past line of his.
         var held = new FakePane("cut the tests");
         var check = new SaidCheck(new PastLine("[12-08 19:35] Move the tests out of the editor."), new Jev(new Against(), "jev-test", () => "k"), SaidCheck.Floor());
-        new ChatWindow(held, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3), check).Run();
-        Assert.Equal((ChatState.Refused, "nst: message 3: the answer is held back: its reading of his line \"cut the tests\" contradicts or ignores his line "
-            + "\"[12-08 19:35] Move the tests out of the editor.\" (Jev 0.9)\n"), (new ChatJournal(Path.Combine(root, "chat.json")).Records()[^1].State, held.Shown.ToString()));
+        new ChatWindow(held, producer, new ChatJournal(Path.Combine(root, "chat.json")), new(4000, 200, 2000, 3, 2), check).Run();
+        // The answer is held back, so the producer is asked again, and the answer to that is held back too.
+        const string HeldBack = "nst: message 3: the answer is held back: its reading of his line \"cut the tests\" contradicts or ignores his line "
+            + "\"[12-08 19:35] Move the tests out of the editor.\" (Jev 0.9)";
+        Assert.Equal((ChatState.Refused, $"{HeldBack}; it stays open and the producer is asked to answer it again\n{HeldBack}; 2 answers to it were held back, so it is not asked again\n"),
+            (new ChatJournal(Path.Combine(root, "chat.json")).Records()[^1].State, held.Shown.ToString()));
     }
 
     /// <summary>His one past line, recalled for every turn.</summary>
