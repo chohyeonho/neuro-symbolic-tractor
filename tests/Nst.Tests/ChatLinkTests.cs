@@ -433,27 +433,38 @@ public sealed class ChatLinkTests : IDisposable
     public void A_journal_held_open_for_reading_for_a_moment_does_not_fail_the_next_put()
     {
         var file = Path.Combine(root, "chat.json");
-        var chat = new ChatJournal(file);
-        chat.Put(new ChatRecord(1, "a", ChatState.Typed, -1));
+        new ChatJournal(file).Put(new ChatRecord(1, "a", ChatState.Typed, -1));
         var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var release = new Timer(_ => held.Dispose(), null, 100, Timeout.Infinite);
+        // The reader lets go when Put's first move is refused, not after a set time, so the next try finds the file free.
+        var refused = 0;
+        var chat = new ChatJournal(file, () => { if (++refused == 1) held.Dispose(); });
         try { chat.Put(new ChatRecord(2, "b", ChatState.Typed, -1)); }
         finally { held.Dispose(); }
+        Assert.True(refused > 0, "the reader held open did not refuse the move");
         Assert.Equal([1L, 2L], chat.Records().Select(r => r.Id));
     }
 
     [Fact]
-    public void A_journal_another_process_reads_while_the_window_writes_it_takes_every_put()
+    public async Task A_journal_another_process_reads_while_the_window_writes_it_takes_every_put()
     {
         var file = Path.Combine(root, "chat.json");
         var chat = new ChatJournal(file);
         chat.Put(new ChatRecord(1, "a", ChatState.Typed, -1));
         using var stop = new CancellationTokenSource();
-        // nst order reads the journal through its own ChatJournal while the window replaces the file.
-        var reader = Task.Run(() => { var reads = 0; while (!stop.IsCancellationRequested) { new ChatJournal(file).Records(); reads++; } return reads; });
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // nst order reads the journal through its own ChatJournal while the window replaces the file. It reads until
+        // the Puts end, and the Puts start only once it has read, so they overlap its reads however the threads run.
+        var reader = Task.Factory.StartNew(() =>
+        {
+            var reads = 0;
+            do { new ChatJournal(file).Records(); reads++; firstRead.TrySetResult(); } while (!stop.IsCancellationRequested);
+            return reads;
+        }, TaskCreationOptions.LongRunning);
+        // A reader that fails before its first read ends the wait and fails the test with its error.
+        if (await Task.WhenAny(firstRead.Task, reader) == reader) await reader;
         try { for (var id = 2; id <= 200; id++) chat.Put(new ChatRecord(id, "b", ChatState.Typed, -1)); }
         finally { stop.Cancel(); }
-        Assert.True(reader.GetAwaiter().GetResult() > 0);
+        Assert.True(await reader > 0);
         Assert.Equal(200, chat.Records().Count);
     }
 

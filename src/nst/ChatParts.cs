@@ -135,7 +135,10 @@ public sealed class ChatConsole(Stream input, Stream output) : IChatPane, IDispo
 }
 
 /// <summary>The JSON file holding every accepted message and its state, replaced whole on each change.</summary>
-public sealed class ChatJournal(string file)
+/// <param name="file">The journal's path.</param>
+/// <param name="moveRefused">Called each time the file system refuses Put's move of the new file over the journal and
+/// Put is about to wait and try again; a test releases a reader on it. nst itself passes none.</param>
+public sealed class ChatJournal(string file, Action? moveRefused = null)
 {
     /// <summary>The chat journal of the agents' session, next to the machine file.</summary>
     public static string Of(string session) => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".chat.json");
@@ -185,7 +188,7 @@ public sealed class ChatJournal(string file)
             for (var tries = 1; ; tries++)
             {
                 try { File.Move(next, file, overwrite: true); break; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < MoveTries) { Thread.Sleep(MoveWaitMs); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < MoveTries) { moveRefused?.Invoke(); Thread.Sleep(MoveWaitMs); }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
