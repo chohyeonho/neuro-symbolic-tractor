@@ -24,23 +24,11 @@
   </PropertyGroup>
   <!-- nst settings, read at run time through Nst.Settings. A leading ~ is the user's home folder. -->
   <ItemGroup>
-    <!-- What only this machine knows lives in this file: the program each agent pane runs, the arguments that hand it the
-         guard's hooks file, its protected repositories, and the AI credit patterns a commit may not carry. -->
+    <!-- What only this machine knows lives in this file, such as the program each agent pane runs. -->
     <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
-    <!-- The guard's allowlist: Allow.<program> lists, split by |, the shapes of that program's calls nst lets run; any other
-         call is refused. {name} is a branch or file name, {path} a path no program reads as a switch, {deleted} such a path the call deletes, which may not hold
-         a protected repository, {text} a word that is not a flag, {any} any word; ... after one matches one or more words.
-         It holds what the harness and the consumer run today: building and testing, installing this repository's nst from its own folder (src/nst, no other project), running its actions, committing, and
-         opening, updating, reading and commenting on a pull request; gh runs nothing else, so it neither merges nor closes one. -->
-    <NstSetting Include="Allow.dotnet" Value="build | build {path} -c Release | test | test --project {path} | test --project {path} -c Release | run --project src/nst -c Release -- install" />
-    <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | log | log -n {text} | log --oneline -n {text} | log --oneline --all | log --oneline -n {text} --all | branch | branch -a | branch -v | branch -vv | branch --list | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch | fetch origin | rebase origin/{name} | push origin HEAD:{name}" />
-    <NstSetting Include="Allow.gh" Value="pr create {any}... | pr edit {any}... | pr view | pr view {any}... | pr comment {any}..." />
-    <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
     <!-- The harness: an agent session runs at most EngineMaxRounds rounds of tool calls in one turn, and one tool call at most EngineToolTimeoutMs. -->
     <NstSetting Include="EngineMaxRounds" Value="60" />
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
-    <!-- A consumer leaves in its own tab only a note for its own memory: TabNoteMax is its most lines, then its most characters. -->
-    <NstSetting Include="TabNoteMax" Value="4;280" />
     <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
          a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
     <NstSetting Include="EarlierChars" Value="120000" />
