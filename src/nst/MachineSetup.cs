@@ -16,8 +16,9 @@ public static class MachineSetup
     [
         ("AgentSessionFolder", ["~/.nst/agents/sessions"]),
         ("AgentTranscriptFolder", ["~/.nst/agents/transcripts"]),
-        // claude itself is the engine: nst speaks its stream-json, so no program sits between them.
-        ("AgentProgram", ["claude"]),
+        // claude itself is the engine: nst speaks its stream-json, so no program sits between them. Every engine, producer,
+        // consumer and worker, runs Opus at high effort, so no work is done twice after a weaker model's slip.
+        ("AgentProgram", ["claude", "--model", "opus", "--effort", "high"]),
     ];
 
     /// <summary>The keys only the owner knows, each with the line that adds it: the repositories no consumer may delete, the AI credit lines a commit may not carry, and the folders nst may work in.</summary>
