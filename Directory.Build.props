@@ -36,6 +36,11 @@
     <NstSetting Include="Allow.git" Value="status | diff | diff {path}... | diff --stat | log --oneline | add {path}... | commit -m {text} | push | push -u origin {name} | switch {name} | switch -c {name} | fetch" />
     <NstSetting Include="Allow.gh" Value="pr create {any}... | pr edit {any}... | pr view | pr view {any}... | pr comment {any}..." />
     <NstSetting Include="Allow.rm" Value="{deleted}... | -r {deleted}... | -rf {deleted}..." />
+    <!-- skim, the owner's private program, as nst skim runs it: what the producer and its subs read and answer with. That is finding, code
+         outlines, reading lines, his window lines (wait, lines, next, recent, say, report, close, close-key, prio), the handoff list and
+         its close, worker and queue status, and checking a pull request's body. Nothing here deploys, deletes, installs, launches a session,
+         commits, opens a window or runs code: skim deploy, rm, watch, hook, gate, build, commit, bye, unity, switch and chatgpt fit no shape. -->
+    <NstSetting Include="Allow.skim" Value="find {any}... | code outline {any}... | code def {any}... | code uses {any}... | read {any}... | window wait | window wait {any}... | window lines | window next | window recent | window recent {any}... | window say {any}... | window report {any}... | window close {any}... | window close-key {any}... | window prio {any}... | handoffs | handoffs --all | handoffs --main {text} | handoffs close {any}... | worker status | worker status {any}... | queue status | pr-body check {any}..." />
     <!-- The hooks file nst writes for a consumer agent: before each of its tool calls, the agent runs nst guard-hook. -->
     <NstSetting Include="GuardHooks" Value="~/.nst/guard-hooks.json" />
     <!-- nst install publishes nst from this project as one exe into NstBin and, on Windows, puts NstBin on the user PATH; elsewhere it prints the line to add. -->
