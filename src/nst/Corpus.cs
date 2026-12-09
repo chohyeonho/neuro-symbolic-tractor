@@ -15,7 +15,7 @@ public static class Corpus
     /// <summary>Files under root, depth first. A link is not followed: it leads to a place walked already or outside the roots.
     /// .git is always left out; with leaveOut, so is every folder LeftOut names.</summary>
     /// <remarks>A folder that cannot be read is passed over, as it holds nothing nst could read either.</remarks>
-    public static IEnumerable<Found> Walk(string root, bool leaveOut)
+    public static IEnumerable<Found> Walk(string root, bool leaveOut, IReadOnlyCollection<string>? skip = null)
     {
         if (File.Exists(root))
         {
@@ -42,7 +42,8 @@ public static class Corpus
             foreach (var sub in entries.Where(e => e.Folder).OrderByDescending(e => e.Path, StringComparer.Ordinal))
             {
                 var name = System.IO.Path.GetFileName(sub.Path);
-                if (name.Equals(".git", StringComparison.OrdinalIgnoreCase) || (leaveOut && LeftOut(sub.Path, names) is not null)) continue;
+                if (name.Equals(".git", StringComparison.OrdinalIgnoreCase) || (leaveOut && LeftOut(sub.Path, names) is not null)
+                    || (skip is not null && skip.Any(s => string.Equals(Path.TrimEndingDirectorySeparator(s), sub.Path, StringComparison.OrdinalIgnoreCase)))) continue;
                 folders.Push(sub.Path);
             }
         }
@@ -224,10 +225,52 @@ public static class Corpus
 
 /// <summary>The index of the text files under the roots, in folder dir: each file's stamp, whether it is text, and the words it
 /// holds. A bake reads again only the files whose stamp changed, so a later bake costs a walk, not a read of every file.</summary>
-public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
+public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir, IReadOnlyList<string>? skip = null)
 {
-    /// <summary>The index of the work roots in the store the settings name.</summary>
-    public static CorpusIndex Shared() => new(WorkRoots.Read(), Path.Combine(Settings.Full(Settings.Value("StoreDir")), "corpus"));
+    /// <summary>The index of Home and the work roots in the store the settings name, leaving out the machine file's Output, where
+    /// builds go: a build's files are made again from what the roots hold, and a big one makes every bake long.</summary>
+    public static CorpusIndex Shared()
+    {
+        var machine = Settings.Machine();
+        var output = machine.TryGetValue(MachineSetup.OutputKey, out var o) ? o.Select(Settings.Full).ToList() : [];
+        var roots = WorkRoots.Read().Prepend(AgentPanes.Home(machine, Environment.CurrentDirectory)).Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Where(r => !output.Any(x => Under(r, x))).ToList();
+        // A root inside another is walked with it.
+        roots = [.. roots.Where(r => !roots.Any(other => !string.Equals(other, r, StringComparison.OrdinalIgnoreCase) && Under(r, other)))];
+        return new(roots, Path.Combine(Settings.Full(Settings.Value("StoreDir")), "corpus"), output);
+    }
+
+    static bool Under(string path, string folder) =>
+        (Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar).StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The file a bake holds open the whole time it runs, so a second bake started meanwhile leaves the work to it.</summary>
+    string LockFile => Path.Combine(dir, "bake.lock");
+
+    /// <summary>Starts a bake as its own nst process, in the background, when the index is missing, older than fresh or baked over
+    /// other roots, and no bake runs already; returns at once. So a search or a recall never waits for a walk.</summary>
+    public void RefreshBehind(TimeSpan fresh)
+    {
+        if (Baked is { } at && DateTime.UtcNow - at < fresh && SameRoots()) return;
+        if (Baking()) return;
+        var program = AgentPanes.NstProgram(["index"]);
+        // On Windows the shell starts it, which hands it none of this process's handles: an inherited output pipe would keep the
+        // caller of this search reading until the bake ends. Elsewhere it gets pipes of its own, which it never writes to.
+        var info = new ProcessStartInfo(program[0], program.Skip(1)) { WorkingDirectory = Environment.CurrentDirectory };
+        if (OperatingSystem.IsWindows()) { info.UseShellExecute = true; info.WindowStyle = ProcessWindowStyle.Hidden; }
+        else { info.RedirectStandardOutput = info.RedirectStandardError = info.RedirectStandardInput = true; }
+        using var p = Process.Start(info);
+    }
+
+    /// <summary>The folder the index is kept in.</summary>
+    public string Dir => dir;
+
+    /// <summary>Whether a bake holds the lock file now.</summary>
+    bool Baking()
+    {
+        if (!File.Exists(LockFile)) return false;
+        try { using var _ = new FileStream(LockFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None); return false; }
+        catch (IOException) { return true; }
+    }
 
     public IReadOnlyList<string> Roots => roots;
 
@@ -261,6 +304,11 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
     /// every half minute while a root takes long.</summary>
     public (int Files, int Text, int Read) Bake(TextWriter progress)
     {
+        Directory.CreateDirectory(dir);
+        FileStream held;
+        try { held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { throw new InvalidOperationException($"a bake of the index in {dir} runs already; it ends on its own"); }
+        using var _ = held;
         var (dictionary, old) = Load(withWords: true);
         // An id drawn by two files at once leaves an empty place in the dictionary; empty places are no words and keep no id.
         var ids = new ConcurrentDictionary<string, int>(dictionary.Select((w, i) => KeyValuePair.Create(w, i)).Where(p => p.Key.Length > 0), StringComparer.Ordinal);
@@ -490,11 +538,15 @@ public sealed class CorpusIndex(IReadOnlyList<string> roots, string dir)
     /// <summary>What a file's path names of query, as Corpus.Named bits.</summary>
     public static ulong PathBits(string path, IReadOnlyList<string> query) => Corpus.Named(Corpus.Words(path), query);
 
-    [NstAction("index", "walk the work roots and index their text files again, reading only the files whose stamp changed", 2)]
+    [NstAction("index", "walk Home and the work roots and index their text files again, reading only the files whose stamp changed", 2)]
     public static int IndexAction(TextWriter output)
     {
-        var (files, text, read) = Shared().Bake(output);
-        output.WriteLine($"{files} files under the work roots, {text} of them text; {read} read again");
+        // Started behind a search or a recall, whose process may end first, so the bake writes to a file beside the index, never to output.
+        var index = Shared();
+        Directory.CreateDirectory(index.Dir);
+        using var log = new StreamWriter(Path.Combine(index.Dir, "bake.log"), append: false, new UTF8Encoding(false)) { AutoFlush = true };
+        var (files, text, read) = index.Bake(log);
+        log.WriteLine($"{files} files under Home and the work roots, {text} of them text; {read} read again");
         return 0;
     }
 }

@@ -24,7 +24,7 @@ public sealed partial class Recall
     /// calls none up. A line that several files hold word for word is one piece of knowledge and comes once, from the newest file.</summary>
     /// <remarks>Meaning alone cannot call a line up: multilingual-e5-small puts any two short Korean lines at a cosine of about 0.75
     /// or more. So the index picks the files that name the query best, each file gives its best line, and meaning breaks ties.</remarks>
-    public static IReadOnlyList<RecalledLine> Lines(CorpusIndex index, string query, ITextEmbedder embedder, int limit)
+    public static IReadOnlyList<RecalledLine> Lines(CorpusIndex index, string query, ITextEmbedder? embedder, int limit)
     {
         var words = QueryWords(query);
         if (words.Count == 0) return [];
@@ -42,7 +42,7 @@ public sealed partial class Recall
         if (shown.Count == 0) return [];
         var last = shown[^1];
         var tied = ranked.Where(b => (b.Named, b.Mention, b.Phrase, b.ByPath, b.Length) == (last.Named, last.Mention, last.Phrase, last.ByPath, last.Length)).ToList();
-        if (tied.Count > 1)
+        if (tied.Count > 1 && embedder is not null)
         {
             var vectors = embedder.Embed([.. tied.Select(b => b.Text)], query: false);
             var q = embedder.Embed([phrase], query: true)[0];
