@@ -1,35 +1,19 @@
-using System.Text.RegularExpressions;
-
 namespace Nst;
 
-/// <summary>The one shape an order's task takes: what to make and how to know it is done, and nothing else.</summary>
-/// <remarks>A task is a "Purpose:" line, then one or more fix lines, each "- " then the place it changes (a path, as
-/// src/nst/Search.cs:129 or tests/) then what changes there, then a "When done:" line; blank lines may stand between them.
-/// Any other line is refused by its shape alone, so a line that only tells the consumer what not to do has no field to sit in:
-/// what the consumer cannot do is already what nst's actions do not offer it.
-/// The order action owns this check at its entrance; the journal and the handoff take the task as it was checked.</remarks>
-public static partial class OrderShape
+/// <summary>The one place an order's task is written: nst writes it from the order action's inputs, so the engine fills named
+/// inputs and never writes a line shape that could be refused.</summary>
+/// <remarks>The order action owns its inputs and hands them here; the journal and the handoff take the task as written here.</remarks>
+public static class OrderShape
 {
-    public const string Purpose = "Purpose:";
-    public const string Done = "When done:";
+    /// <summary>The order action's inputs as its description names them, so the engine sees them before it writes an order.</summary>
+    public const string Inputs = "purpose, why the work is wanted; fixes, one fix per line, each the place it changes (a path such as src/x.cs:12 or tests/) then what changes there; done, how to know it is done";
 
-    /// <summary>How the task is written, as the order action's description and its refusals say it.</summary>
-    public const string Form = "\"Purpose: why\", then lines \"- <place> <what changes there>\" with place a path such as src/x.cs:12 or tests/, then \"When done: how to know it is done\"";
-
-    /// <summary>Why task does not take the order shape, naming the first line that breaks it, or null when it does.</summary>
-    public static string? Refusal(string task)
+    /// <summary>The task nst writes from the inputs: a Purpose line, a "- " line for each non-blank line of fixes, and a When done line.</summary>
+    /// <remarks>A fix line the engine already began with "- " keeps one dash, so a habit of writing the old shape changes nothing.</remarks>
+    public static string Task(string purpose, string fixes, string done)
     {
-        var lines = task.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
-        if (lines.Count < 3) return $"an order is {Form}; this task has {lines.Count} line(s); nothing was journaled";
-        if (!lines[0].StartsWith(Purpose, StringComparison.Ordinal)) return $"an order starts with a \"{Purpose}\" line, not \"{lines[0]}\"; it is {Form}; nothing was journaled";
-        if (!lines[^1].StartsWith(Done, StringComparison.Ordinal)) return $"an order ends with a \"{Done}\" line, not \"{lines[^1]}\"; it is {Form}; nothing was journaled";
-        foreach (var line in lines.Skip(1).SkipLast(1))
-            if (!FixLine().IsMatch(line)) return $"\"{line}\" is not a fix line \"- <place> <what changes there>\" naming a path first; an order is {Form}; nothing was journaled";
-        return null;
+        var lines = fixes.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)
+            .Select(l => "- " + (l.StartsWith("- ", StringComparison.Ordinal) ? l[2..].TrimStart() : l));
+        return string.Join('\n', [$"Purpose: {purpose.Trim()}", .. lines, $"When done: {done.Trim()}"]);
     }
-
-    /// <summary>"- ", a place that is a path (it holds a / or \, or is a file name with an extension, with :line after it if
-    /// given, in backquotes or not), then what changes there.</summary>
-    [GeneratedRegex(@"^- `?(?=[^`\s]*(?:[/\\]|\.[A-Za-z]))[^`\s]+`?\s+\S")]
-    private static partial Regex FixLine();
 }

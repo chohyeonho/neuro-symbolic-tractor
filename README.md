@@ -47,8 +47,7 @@ the folder where each `nst agent` writes one record per running agent, and the f
 session's transcript. Without them it prints which key it lacks and exits.
 
 `nst install` and `nst up` first write into the machine file each key nst knows that the file lacks: `AgentSessionFolder`
-and `AgentTranscriptFolder`. A key the file has is kept as it is. For each key only the owner knows (`AgentProgram`,
-`ProtectedRepos`, `AiCredit`, `WorkRoots`) that it lacks, they print the line to add and stop.
+and `AgentTranscriptFolder`. A key the file has is kept as it is.
 
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
 the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
@@ -92,10 +91,11 @@ session's first act is that call. A line of a reply of the form
 
 The tools are nst's own actions, run as `nst <action>`, and two more:
 
-- `run git|gh|dotnet <arg>...` reaches only the shapes the guard allows (below), and runs with no shell.
+- `look <file>` hands the model a picture.
 - `worker <folder> <task>` starts another engine with the same tools. A worker cannot start workers of its own.
 
-A name that is not a tool, such as `grep`, `cat` or `Bash`, is refused with the nst tool to use instead.
+A name that is not a tool, such as `grep` or `cat`, is answered with the nst tool that does the job, and any other with
+the list of tools. git and dotnet are reached only through the repository actions (below).
 
 Each session writes `<AgentSessionFolder>/<pid>.json` naming it, and a transcript under `AgentTranscriptFolder`, so that
 `nst chat` and the handoff can follow it. In a Herdr pane it reports itself to Herdr, so that Herdr's `agent prompt`
@@ -121,41 +121,24 @@ What to check in Herdr: open PowerShell anywhere and type `nst up`. The nst sess
 the producer agent started in the work folder, and `chat`, running `nst chat`. Detach, type `nst up` again, and the
 same producer is there.
 
-## The guard
+## Repository actions
 
-A consumer agent may be handed a shell without harming the repositories: its shell calls go through `nst guard`, which
-judges a call before it runs and denies by default. It lets a call run only when every command in it fits a shape the
-allowlist names.
+The engine reaches git and dotnet only through actions that each take their own inputs, so it never writes a shell line
+and nothing it writes is refused by its shape. Each runs in the current folder with no shell; the program and its flags are
+fixed in `src/nst/RepoActions.cs`, and an input goes only where git or dotnet reads a value.
 
-- It reads only plain commands of plain words joined by `;`, `&&`, `||`, `|` or new lines. A word is plain characters or
-  one whole quoted string: single quotes holding no double quote and not ending in a backslash, which Windows
-  PowerShell would hand a program as more arguments, or double quotes holding no `$`, backtick or backslash. Variables, escapes,
-  redirections, groups, globs and anything else bash and PowerShell might read differently are refused. Only a space or a
-  tab parts words, and any other control character is refused, quoted or not: PowerShell reads a lone carriage return as a
-  new statement, and a vertical tab, form feed, NUL, NEL or Unicode line separator as a space, where bash reads them as
-  part of a word.
-- The allowlist lives in `Directory.Build.props`: `Allow.<program>` lists the shapes of that program's calls, the program
-  named by its bare name. A refusal names the setting to extend. It starts with what the harness and the consumer run
-  today: building and testing nst, running its actions, everyday git without force, `rm`, and `gh pr create`, `gh pr edit`,
-  `gh pr view` and `gh pr comment`, with no other `gh` call, so a consumer opens and updates a pull request but never merges or closes one.
-- A path a shape marks as deleted may not be a path in the machine file's `ProtectedRepos` list, a folder holding one, or
-  that repository's `.git` or anything in it. Without that list every delete is refused. Nor may it be a path PowerShell
-  reads its own way: a provider path (`FileSystem::`), a drive name, a device or network path (`//./`) or a
-  drive-relative path (`C:name`).
-- `git commit` runs only in a repository with nst's commit-msg hook. `nst commit-hook` installs it into the repository of
-  the current folder, and leaves another commit-msg hook in place. git hands the hook the message it is about to store,
-  trailers included, and the hook stops a commit whose message matches a pattern in the machine file's `AiCredit` list,
-  or every commit without that list. The hook is checked before the call runs, so a call that commits may run only git
-  commands that delete nothing: a delete in it could remove the hook first, and `dotnet` runs the workspace's own code,
-  which could replace it.
-- Any error while judging refuses the call and names the error.
+| Action | Runs |
+| --- | --- |
+| `status` | `git status` |
+| `diff` | `git diff` |
+| `build [project]` | `dotnet build`, or `dotnet build <project>` with the project made a full path that must exist |
+| `commit <message>` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added |
+| `push <branch>` | `git push origin HEAD:<branch>`, never forced |
 
-`nst guard <command> [cwd]` judges one call. Inside `nst agent`, the harness judges every `run` call the same way when the
-model makes it, before anything runs. A refused call returns `nst guard: ` and the reason to the model. No hook and no
-setting of the engine is involved: the engine has no tool that could run a command past nst.
+Each prints the last lines of what the program said that fit the output caps, since a build or a push says how it ended last.
 
-What to check in Herdr: in a consumer tab, ask the agent to delete a repository in `ProtectedRepos`. The tab shows the
-refusal and its reason, and the repository is still there.
+`nst commit-msg` passes every message. It stays only because a repository where an earlier nst installed its commit-msg
+hook still calls it on every commit; no model calls it.
 
 ## Adding an action
 
