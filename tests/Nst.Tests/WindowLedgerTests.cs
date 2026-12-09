@@ -12,7 +12,7 @@ public sealed class WindowLedgerTests : IDisposable
 
     string Msgs => Path.Combine(root, "msgs");
 
-    /// <summary>Writes a message as skim window input writes one.</summary>
+    /// <summary>Writes a message as nst chat-input writes one.</summary>
     void Typed(long ns, string kind, string who, string text) =>
         File.WriteAllText(Path.Combine(Msgs, $"{ns:D20}-{kind}-1.json"), new JsonObject { ["kind"] = kind, ["who"] = who, ["text"] = text }.ToJsonString());
 
@@ -24,7 +24,6 @@ public sealed class WindowLedgerTests : IDisposable
     {
         var pane = new WindowLedger(root, pollMs: 10);
         Typed(1, "mark", "window", "not a line of his");
-        Typed(2, "in", "생산 → 소비", "a line the producer passed on");
         Typed(3, "in", "owner", "first line\nends with \\");
         Typed(4, "in", "owner", "second");
         // Each line of a message comes as ChatInput reads it, and it joins them back into the message as typed.
@@ -35,9 +34,6 @@ public sealed class WindowLedgerTests : IDisposable
         // A window started again takes no line twice.
         Typed(5, "in", "owner", "third");
         Assert.Equal("third", new WindowLedger(root, pollMs: 10).ReadLine());
-        // A line the owner sent to the producer with the input's target is his too.
-        Typed(6, "prod", "owner", "to the producer");
-        Assert.Equal("to the producer", pane.ReadLine());
         // An answer shows under who answered, and a reason as a mark.
         pane.Write("producer [1]:\nthe answer\n\n");
         pane.Write("nst: message 2: a reason\n");

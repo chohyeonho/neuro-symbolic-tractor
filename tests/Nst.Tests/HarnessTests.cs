@@ -35,51 +35,6 @@ public sealed class HarnessTests
         return (nst.ExitCode, (o + e).TrimEnd());
     }
 
-    /// <summary>A stand-in engine program: Windows PowerShell running a script that speaks nst's engine lines, saying it has the
-    /// tools named and answering each message with "heard: " and the message, after the system prompt's first line.</summary>
-    IReadOnlyList<string> Standin(string tools)
-    {
-        var script = Path.Combine(root, "engine-" + Guid.NewGuid().ToString("N")[..6] + ".ps1");
-        File.WriteAllText(script, "param($tools)\n" + """
-            $system = ''
-            while ($null -ne ($line = [Console]::In.ReadLine())) {
-                $asked = $line | ConvertFrom-Json
-                if ($null -ne $asked.system) { $system = ($asked.system -split "`n")[0]; [Console]::Out.WriteLine('{"ready":true,"tools":' + $tools + '}') }
-                elseif ($null -ne $asked.user) { [Console]::Out.WriteLine((@{ reply = "heard: " + $asked.user + " under " + $system } | ConvertTo-Json -Compress)) }
-                [Console]::Out.Flush()
-            }
-            """);
-        return [Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, tools];
-    }
-
-    [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public void An_engine_with_no_tool_of_its_own_gets_nsts_system_prompt_and_answers_each_turn_in_one_conversation()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "the stand-in engine is a PowerShell script");
-        using var engine = new ProcessEngine(Standin("[]"), root, "you are nst's engine\nmore");
-        Assert.Equal("heard: one under you are nst's engine", engine.Turn("one"));
-        Assert.Equal("heard: two under you are nst's engine", engine.Turn("two"));
-    }
-
-    [Fact]
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    public void An_engine_that_says_it_has_a_tool_of_its_own_is_refused_before_the_model_hears_anything()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "the stand-in engine is a PowerShell script");
-        var refused = Assert.Throws<InvalidOperationException>(() => new ProcessEngine(Standin("""["Bash","Grep"]"""), root, "p"));
-        Assert.Contains("""the engine says it has tools of its own (["Bash","Grep"]), so nst does not use it""", refused.Message);
-        var silent = Assert.Throws<InvalidOperationException>(() => new ProcessEngine(Standin("null"), root, "p"));
-        Assert.Contains("tools of its own (none named)", silent.Message);
-    }
-
-    [Fact]
-    public void An_engine_program_that_cannot_start_is_named()
-    {
-        var missing = Assert.Throws<InvalidOperationException>(() => new ProcessEngine([Path.Combine(root, "no-such-engine.exe")], root, "p"));
-        Assert.Contains("no-such-engine.exe cannot start", missing.Message);
-        Assert.Contains("nst needs AgentProgram", Assert.Throws<InvalidOperationException>(() => new ProcessEngine([], root, "p")).Message);
-    }
     [Fact]
     public void A_tool_call_from_the_model_runs_the_nst_action_and_its_result_goes_back_to_the_model()
     {

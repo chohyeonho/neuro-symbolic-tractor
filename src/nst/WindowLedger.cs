@@ -4,16 +4,15 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
-/// <summary>The chat pane over a skim window folder, so the chat tab shows the owner's window: skim window show draws the
-/// conversation in the upper pane and skim window input takes his lines in the lower one, and nst only reads and writes the folder.</summary>
+/// <summary>The chat's lines, kept in a folder of nst's own beside the machine file: the chat window takes the owner's lines from it
+/// and posts its answers to it, the input pane (nst chat-input) posts the owner's lines, and the view draws it in the upper pane.</summary>
 /// <remarks>The folder holds one JSON file per message under msgs, named by a time that sorts, its kind, and the writer's process:
 /// {"id","kind","at","who","text"}. The owner's lines come as kind in; answers go out as kind out under who answered, and
 /// reasons as kind mark. The last line taken is kept in the folder, so a window started again never takes a line twice.</remarks>
 public sealed class WindowLedger : IChatPane
 {
-    /// <summary>The kinds skim window input gives a line the owner sends, to the plain recipient or to the producer, and the sender it
-    /// gives a line a producer passed on, which is not the owner's.</summary>
-    const string ToPlain = "in", ToProducer = "prod", PassedOn = "생산 → 소비";
+    /// <summary>The kind of a line the owner sent.</summary>
+    const string FromOwner = "in";
     /// <summary>The file that keeps the last line taken.</summary>
     const string CursorFile = "nst.cursor";
 
@@ -35,18 +34,6 @@ public sealed class WindowLedger : IChatPane
     public static string Folder(string session) =>
         Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, session + ".window");
 
-    /// <summary>The skim program the machine file's Skim key names, or null when it names none.</summary>
-    public static string? Skim(IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
-        machine.TryGetValue("Skim", out var exe) && exe.Count == 1 && exe[0].Length > 0 ? Settings.Full(exe[0]) : null;
-
-    /// <summary>The program of the chat tab's lower pane, skim window input over the session's folder, or null without skim.</summary>
-    public static IReadOnlyList<string>? InputProgram(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, string session) =>
-        Skim(machine) is { } skim ? [skim, "window", "input", "--dir", Folder(session)] : null;
-
-    /// <summary>Binds main as the window's main, the session the owner's lines go to, so the view's header names it.</summary>
-    public void Bind(string main) =>
-        File.WriteAllText(Path.Combine(folder, "claim.json"), new JsonObject { ["session"] = main, ["name"] = main }.ToJsonString(), new UTF8Encoding(false));
-
     /// <summary>The next line the owner sent, waiting for one; a message of several lines comes as continued lines, as ChatInput reads them.</summary>
     public string? ReadLine()
     {
@@ -63,11 +50,11 @@ public sealed class WindowLedger : IChatPane
         var cursor = File.Exists(Path.Combine(folder, CursorFile)) ? File.ReadAllText(Path.Combine(folder, CursorFile)).Trim() : "";
         foreach (var id in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(i => string.CompareOrdinal(i, cursor) > 0).Order(StringComparer.Ordinal))
         {
-            if (id.Split('-') is not [_, ToPlain or ToProducer, ..]) continue;
+            if (id.Split('-') is not [_, FromOwner, ..]) continue;
             // A file still being written is read on the next look, so the cursor stops before it.
             if (Read(id) is not { } msg) return false;
             Move(id);
-            if ((string?)msg["who"] == PassedOn || (string?)msg["text"] is not { } text) continue;
+            if ((string?)msg["text"] is not { } text) continue;
             Feed(text);
             return true;
         }
@@ -101,11 +88,29 @@ public sealed class WindowLedger : IChatPane
         else Post("mark", "nst", body);
     }
 
-    /// <summary>The producer's word in the window, as skim's input names it.</summary>
+    /// <summary>The producer's word in the chat, as the owner calls it.</summary>
     const string Producer = "생산";
 
-    /// <summary>Who answered, as the window names him: the producer by its word alone, since the time already tells its lines apart.</summary>
+    /// <summary>Who answered, as the chat names him: the producer by its word alone, since the time already tells its lines apart.</summary>
     static string Who(string head) => head.StartsWith(AgentPanes.ProducerTab + " [", StringComparison.Ordinal) ? Producer : head;
+
+    /// <summary>Posts a line the owner sent, under who, the name he goes by in the chat.</summary>
+    public void Owner(string who, string text) => Post(FromOwner, who, text);
+
+    /// <summary>One message as the view draws it: its id, which sorts, when it was posted, its kind, who wrote it, and its text.</summary>
+    public sealed record Message(string Id, string At, string Kind, string Who, string Text);
+
+    /// <summary>The whole messages whose id sorts after id, oldest first; a file still being written is left for the next look.</summary>
+    public IReadOnlyList<Message> After(string id)
+    {
+        var found = new List<Message>();
+        foreach (var name in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(i => string.CompareOrdinal(i, id) > 0).Order(StringComparer.Ordinal))
+        {
+            if (Read(name) is not { } m) break;
+            found.Add(new(name, (string?)m["at"] ?? "", (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["text"] ?? ""));
+        }
+        return found;
+    }
 
     /// <summary>Writes one message whole under a name that sorts after every one before it, so the upper pane never reads half of one.</summary>
     void Post(string kind, string who, string text)
