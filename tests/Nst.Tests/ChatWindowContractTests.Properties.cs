@@ -146,10 +146,13 @@ public sealed partial class ChatWindowContractTests
         };
         var pane = new FakePane("one", "two")
         {
-            HoldMs = 1000,
+            // The owner types nothing until the next idle pass has read message 2 again after the replies landed, however
+            // slow the reads are: the first pass reads 2 then 1, the replies landing on that second read.
+            HoldUntil = ("the third read after message 2 waited its limit", () => Volatile.Read(ref calls) >= 3),
             AfterWrite = text => { if (text.StartsWith("nst: message 2: no answer", StringComparison.Ordinal)) calls = 0; },
         };
         Window(pane, producer, Limits with { AnswerMs = 100 }).Run();
+        Assert.True(pane.HoldFailure is null, pane.HoldFailure);
         var shown = pane.Shown.ToString();
         var first = shown.IndexOf(Answered(1, "answer: one"), StringComparison.Ordinal);
         var second = shown.IndexOf(Answered(2, "answer: two"), StringComparison.Ordinal);
