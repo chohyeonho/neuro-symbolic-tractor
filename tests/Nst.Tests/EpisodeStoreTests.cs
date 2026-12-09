@@ -88,4 +88,23 @@ public sealed class EpisodeStoreTests : IDisposable
         Assert.Equal((1, refusal + Environment.NewLine), (code, output));
         Assert.Empty(kept);
     }
+
+    /// <summary>A feeling is one of the five names: a list of names or a number, which an enum reads as a sum of names, is refused
+    /// rather than kept as a feeling nobody stated.</summary>
+    [Theory]
+    [InlineData("\"Shame, Gratitude\"")]
+    [InlineData("\"3\"")]
+    [InlineData("3")]
+    public void An_episode_whose_feeling_is_a_list_of_names_or_a_number_is_refused_and_not_kept(string value)
+    {
+        var episode = Seed();
+        episode["feeling"] = JsonNode.Parse(value);
+        var file = Path.Combine(root, "episode.json");
+        File.WriteAllText(file, episode.ToJsonString());
+        var store = new EpisodeStore(Path.Combine(root, "store"));
+        using var output = new StringWriter();
+        Assert.Equal(1, EpisodeStore.RememberIn(output, file, store));
+        Assert.Contains("feeling", output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(store.All());
+    }
 }
