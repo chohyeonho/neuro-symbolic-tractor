@@ -9,7 +9,9 @@ __global__ void score(const float* features, int rows, int width, const float* w
     const float* w = weights + (i / rows) * width;
     const float* f = features + (i % rows) * width;
     float sum = 0.0f;
-    for (int k = 0; k < width; k++) sum += w[k] * f[k];
+    // Each product is rounded before it is added, as on the CPU: a fused multiply-add, which nvcc makes of sum += w * f by
+    // default, keeps the product exact and can leave a score just above zero where the CPU's is zero.
+    for (int k = 0; k < width; k++) sum = __fadd_rn(sum, __fmul_rn(w[k], f[k]));
     scores[i] = sum;
 }
 
