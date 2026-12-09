@@ -52,6 +52,17 @@ public sealed class HandoffLinkTests : IDisposable
         Assert.All(records, r => Assert.Equal(OrderState.Queued, r.State));
     }
 
+    [Fact]
+    public void Nst_order_checks_the_task_against_his_newest_chat_message_and_journals_nothing_when_refused()
+    {
+        new ChatJournal(Path.Combine(root, ".nst", AgentPanes.SessionName(Cwd) + ".chat.json")).Put(new ChatRecord(1, "189 EditMode tests?", ChatState.Delivered, 0));
+        var (code, said) = Order(root, "Cut the EditMode tests because of \"189 EditMode tests?\".");
+        Assert.Equal(1, code);
+        Assert.StartsWith("nst: ", said);
+        Assert.Contains("is a question", said);
+        Assert.False(File.Exists(Journal));
+    }
+
     [Theory]
     [InlineData("relative", "task", "is not a full path")]
     [InlineData("{root}/missing", "task", "does not exist")]

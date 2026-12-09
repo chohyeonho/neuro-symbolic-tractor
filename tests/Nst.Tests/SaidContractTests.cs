@@ -350,7 +350,7 @@ public sealed class SaidContractTests : IDisposable
     }
 
     [Fact]
-    public void S11_nst_order_journals_nothing_for_a_refused_order_and_prints_why()
+    public void S11_order_in_journals_nothing_for_a_refused_order_and_prints_why()
     {
         var journal = new OrderJournal(Path.Combine(root, "orders.json"));
         using var output = new StringWriter();
