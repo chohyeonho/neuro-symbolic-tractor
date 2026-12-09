@@ -107,6 +107,27 @@ public sealed class CorpusTests : IDisposable
         public float[][] Embed(IReadOnlyList<string> texts, bool query) => [.. texts.Select(_ => new[] { 1f })];
     }
 
+    [Theory]
+    [InlineData("zz3og7mannrvkq", true)]
+    [InlineData("mgqpqxeywaophqctkdedve", true)]
+    [InlineData("tnbxbkzswvltvgxbgahulpvl", true)]
+    [InlineData("getalternatelookup", false)]
+    [InlineData("strengths", false)]
+    [InlineData("sha256", false)]
+    [InlineData("피보나치", false)]
+    public void A_piece_of_encoded_data_is_no_word(string word, bool encoded) =>
+        Assert.Equal(encoded, !Corpus.Words(word).Contains(word));
+
+    [Fact]
+    public void A_line_that_answers_comes_before_one_that_only_quotes_the_query()
+    {
+        Put("first/brief.md", "a recall for \"이론으로 적자\" returns the note\n");
+        var note = Put("second/note.md", "- roots (\"이론으로 적자. 실제 출처로 적지 말고\")\n");
+        var index = Index();
+        index.Bake(TextWriter.Null);
+        Assert.Equal(note, Recall.Lines(index, "이론으로 적자", new SameMeaning(), 2)[0].Path);
+    }
+
     [Fact]
     public void Recall_returns_the_line_that_names_the_words_with_its_number()
     {
