@@ -83,7 +83,7 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
         text.AppendLine();
         text.AppendLine("Tools (nst actions; args in this order, optional ones may be left out):");
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
-        text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session runs it first");
+        text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session opens already holding its output");
         text.AppendLine("- run <program> <arg>...  run git, gh or dotnet in one of the shapes nst allows");
         text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
         text.AppendLine("- worker <folder> <task>  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel.");
@@ -102,8 +102,18 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
     /// <summary>The tool that runs nst with no arguments.</summary>
     public const string Bare = "nst";
 
-    /// <summary>The message nst opens a new session with, so the engine's first act is to run nst with no arguments.</summary>
-    public const string FirstAct = "nst opened this session. Your first act is to run nst with no arguments: reply with exactly this one line and nothing else\n" + BareCall + "\nthen, after its RESULT, answer in one short line that you are ready.";
+    /// <summary>The message nst opens a new session with: it carries what nst with no arguments prints, so the engine holds what nst
+    /// is and the principles it works by from its first message, with no call to fetch them.</summary>
+    public static string FirstAct() =>
+        "nst opened this session. This is what nst with no arguments prints; you hold it from here, so you need not run it:\n" + BareOutput() + "\nAnswer in one short line that you are ready.";
+
+    /// <summary>What nst with no arguments prints, read from the actions that own that text, as one block with \n line ends.</summary>
+    static string BareOutput()
+    {
+        var output = new StringWriter();
+        if (Actions.Run([], output) != 0) throw new InvalidOperationException("nst with no arguments failed, so the session opens without it: " + output.ToString().Trim());
+        return output.ToString().ReplaceLineEndings("\n").TrimEnd();
+    }
 
     /// <summary>The tool that hands the model a picture to see.</summary>
     public const string Look = "look";
@@ -147,13 +157,6 @@ public sealed partial class Harness(EngineStarter start, Func<ToolCall, string, 
             ? (0, $"{full}: {type}, {bytes.Length} bytes; the picture comes with this message", new Picture(type, bytes))
             : (1, $"{full} is no PNG, JPEG, GIF or WebP picture", null);
     }
-
-    /// <summary>The tool line that runs nst with no arguments.</summary>
-    public const string BareCall = "TOOL {\"action\":\"" + Bare + "\",\"args\":[]}";
-
-    /// <summary>The check a new session's opening turn gets: it ends only once nst with no arguments has run in it.</summary>
-    public static string? OpeningEnd(IReadOnlyList<ToolCall> passed, string reply, string request) =>
-        passed.Any(c => c.Action == Bare) ? null : "nst refuses to end this turn: nst with no arguments has not run yet; reply with exactly this one line and nothing else\n" + BareCall;
 
     /// <summary>This harness with check as its turn check in place of its own.</summary>
     public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, guard, maxRounds, workerDepth) { TurnCheck = check };
