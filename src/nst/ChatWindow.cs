@@ -322,23 +322,16 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         try { if (!one.WaitOne(0)) { output.WriteLine($"nst: another chat window runs for the agents' session {session}"); return 1; } }
         catch (AbandonedMutexException) { }
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
-        System.Diagnostics.Process? view = null;
+        using var stopView = new CancellationTokenSource();
         try
         {
             Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            using var console = ChatConsole.Standard();
-            IChatPane pane = console;
-            // With skim on this machine, the conversation is skim's window: this pane shows it, the input pane below sends to it, and it opens on a clear pane under the producer as its main.
-            if (WindowLedger.Skim(machine) is { } skim)
-            {
-                var folder = WindowLedger.Folder(session);
-                var ledger = new WindowLedger(folder);
-                ledger.Bind($"nst {AgentPanes.ProducerTab}");
-                pane = ledger;
-                // The view starts on a clear pane, so the line that launched it does not stay above the conversation.
-                console.Write("\x1b[2J\x1b[3J\x1b[H");
-                view = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(skim, ["window", "show", "--dir", folder]) { UseShellExecute = false });
-            }
+            // The conversation lives in the session's ledger: this pane draws it, the input pane below (nst chat-input) posts the
+            // owner's lines to it, and the chat window answers into it.
+            var pane = new WindowLedger(WindowLedger.Folder(session));
+            // The view starts on a clear pane, so the line that launched it does not stay above the conversation.
+            output.Write("\x1b[2J\x1b[3J\x1b[H");
+            ChatPanes.View(pane, output, machine.TryGetValue("OwnerName", out var name) && name.Count == 1 ? name[0] : "owner", stopView.Token);
             // The chat holds only the owner and the producer: the handoff logs its lines and types a failed order into the producer's pane.
             var inbox = new ProducerInbox(new OrderLog(OrderLog.Of(session)), new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files).Send);
             var handoff = HandoffLoop.Over(inbox, herdr, session, machine, files);
@@ -349,7 +342,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         }
         finally
         {
-            try { view?.Kill(); } catch (InvalidOperationException) { }
+            stopView.Cancel();
             (Console.InputEncoding, Console.OutputEncoding) = (inCode, outCode);
             one.ReleaseMutex();
         }
