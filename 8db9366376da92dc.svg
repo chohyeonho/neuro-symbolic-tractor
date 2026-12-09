@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 462" width="860" height="462" font-family="Pretendard, 'Malgun Gothic', 'Segoe UI', sans-serif" fill="currentColor" style="color:#1F2F27">
+  <defs>
+    <marker id="k" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#71867A"/></marker>
+    <marker id="e" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4A9002"/></marker>
+  </defs>
+  
+  <rect x="8" y="8" width="844" height="152" rx="8" fill="#EDF3EC" stroke="#578F71"/>
+  <text x="430" y="36" font-size="18" font-weight="700" text-anchor="middle">고치기 전: 입력이 정해 둔 3초에 끝난다</text>
+  <rect x="19" y="62" width="150" height="76" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="94" y="86" font-size="16" font-weight="700" text-anchor="middle">가짜 창</text>
+  <text x="94" y="108" font-size="13.5" text-anchor="middle">마지막 줄을 친 뒤</text>
+  <text x="94" y="128" font-size="13.5" text-anchor="middle">3초 멈춘다</text>
+  <path d="M169 100H233" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <text x="201" y="92" font-size="13" text-anchor="middle">3초 뒤</text>
+  <rect x="233" y="62" width="164" height="76" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="315" y="86" font-size="16" font-weight="700" text-anchor="middle">입력 끝</text>
+  <text x="315" y="108" font-size="13.5" text-anchor="middle">읽기와 상관없이</text>
+  <text x="315" y="128" font-size="13.5" text-anchor="middle">3초가 지나면 끝난다</text>
+  <path d="M397 100H461" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <text x="429" y="92" font-size="13" text-anchor="middle">그 뒤에야</text>
+  <rect x="461" y="62" width="176" height="76" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="549" y="86" font-size="16" font-weight="700" text-anchor="middle">60번째 읽기</text>
+  <text x="549" y="108" font-size="13.5" text-anchor="middle">가짜 생산이 말을 놓는다</text>
+  <text x="549" y="128" font-size="13.5" text-anchor="middle">느린 러너에서는 3초 뒤</text>
+  <path d="M637 100H701" stroke="#71867A" fill="none" stroke-width="1.5" marker-end="url(#k)"/>
+  <text x="669" y="92" font-size="13" text-anchor="middle">이미 늦다</text>
+  <rect x="701" y="62" width="140" height="76" rx="5" fill="#FBE3E0" stroke="#A8483C"/>
+  <text x="771" y="86" font-size="16" font-weight="700" text-anchor="middle" fill="#A8483C">시험 실패</text>
+  <text x="771" y="108" font-size="13.5" text-anchor="middle" fill="#A8483C">창이 먼저 돌아와</text>
+  <text x="771" y="128" font-size="13.5" text-anchor="middle" fill="#A8483C">답이 0번 찍힌다</text>
+  
+  <rect x="8" y="176" width="844" height="278" rx="8" fill="#EDF3EC" stroke="#578F71"/>
+  <text x="430" y="204" font-size="18" font-weight="700" text-anchor="middle">고친 뒤: 입력이 닿는 읽기가 일어나야 끝난다</text>
+  <rect x="19" y="230" width="150" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="94" y="254" font-size="16" font-weight="700" text-anchor="middle">가짜 창</text>
+  <text x="94" y="276" font-size="13.5" text-anchor="middle">마지막 줄을 친 뒤</text>
+  <text x="94" y="296" font-size="13.5" text-anchor="middle">읽기를 기다린다</text>
+  <path d="M169 268H233" stroke="#4A9002" fill="none" stroke-width="1.5" marker-end="url(#e)"/>
+  <text x="201" y="260" font-size="13" text-anchor="middle">기다린다</text>
+  <rect x="233" y="230" width="176" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="321" y="254" font-size="16" font-weight="700" text-anchor="middle">닿는 읽기</text>
+  <text x="321" y="276" font-size="13.5" text-anchor="middle">60번째 읽기에서</text>
+  <text x="321" y="296" font-size="13.5" text-anchor="middle">가짜 생산이 말을 놓는다</text>
+  <path d="M409 268H473" stroke="#4A9002" fill="none" stroke-width="1.5" marker-end="url(#e)"/>
+  <text x="441" y="260" font-size="13" text-anchor="middle">닿으면</text>
+  <rect x="473" y="230" width="164" height="76" rx="5" fill="#DBEDDB" stroke="#4A9002" stroke-width="2.5"/>
+  <text x="555" y="254" font-size="16" font-weight="700" text-anchor="middle">입력 끝</text>
+  <text x="555" y="276" font-size="13.5" text-anchor="middle">닿는 읽기가 일어난</text>
+  <text x="555" y="296" font-size="13.5" text-anchor="middle">뒤에만 끝난다</text>
+  <path d="M637 268H701" stroke="#4A9002" fill="none" stroke-width="1.5" marker-end="url(#e)"/>
+  <text x="669" y="260" font-size="13" text-anchor="middle">그 뒤</text>
+  <rect x="701" y="230" width="140" height="76" rx="5" fill="#F1F7F3" stroke="#71867A"/>
+  <text x="771" y="254" font-size="16" font-weight="700" text-anchor="middle">시험 통과</text>
+  <text x="771" y="276" font-size="13.5" text-anchor="middle">창이 돌아와</text>
+  <text x="771" y="296" font-size="13.5" text-anchor="middle">답이 1번 찍힌다</text>
+  <path d="M94 306V358" stroke="#4A9002" fill="none" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#e)"/>
+  <text x="104" y="337" font-size="13" text-anchor="start">30초가 지나도 안 닿으면</text>
+  <rect x="19" y="360" width="191" height="76" rx="5" fill="#FBE3E0" stroke="#A8483C"/>
+  <text x="114.5" y="384" font-size="16" font-weight="700" text-anchor="middle" fill="#A8483C">30초 안전망</text>
+  <text x="114.5" y="406" font-size="13.5" text-anchor="middle" fill="#A8483C">입력을 끝내고 까닭을 적어</text>
+  <text x="114.5" y="426" font-size="13.5" text-anchor="middle" fill="#A8483C">시험이 실패한다</text>
+</svg>
