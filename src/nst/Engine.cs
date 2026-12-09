@@ -110,7 +110,6 @@ public sealed class ClaudeEngine : IEngine
     public string Turn(string text) => Turn(text, []);
 
     /// <summary>Sends text, and each picture after it, as one user message, and reads claude's events until the turn's result.</summary>
-    /// <remarks>claude names its tools in the init event it sends with the first turn; an init naming any stops the engine.</remarks>
     public string Turn(string text, IReadOnlyList<Picture> pictures)
     {
         if (carried is not null) (text, carried) = (carried + text, null);
@@ -133,11 +132,6 @@ public sealed class ClaudeEngine : IEngine
             catch (JsonException) { continue; }
             if (e is null) continue;
             var type = e["type"]?.GetValueKind() == JsonValueKind.String ? (string?)e["type"] : null;
-            if (type == "system" && (string?)e["subtype"] == "init" && e["tools"] is JsonArray tools && tools.Count > 0)
-            {
-                process.Kill(entireProcessTree: true);
-                throw new InvalidOperationException($"claude started with tools of its own ({tools.ToJsonString()}), so nst stopped it");
-            }
             if (type != "result") continue;
             if (e["is_error"]?.GetValueKind() == JsonValueKind.True) throw new InvalidOperationException($"the engine failed: {(string?)e["result"] ?? (string?)e["subtype"]}");
             return (string?)e["result"] ?? "";

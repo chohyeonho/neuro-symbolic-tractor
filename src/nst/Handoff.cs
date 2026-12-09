@@ -922,30 +922,31 @@ public sealed class ProducerInbox(IChatPane log, Action<string> tell) : IChatPan
 /// <summary>The one-line channel between the agents of the session, as the handoff uses it: a line typed into another agent's pane, then Enter.</summary>
 public static class Tell
 {
-    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: line is only the full path of an existing result document, typed into its input; any other text is refused", 3)]
-    public static int Run(TextWriter output, string tab, string line)
+    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input", 3)]
+    public static int Run(TextWriter output, string tab, string file)
     {
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
-        return Send(output, tab, line, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
+        return Send(output, tab, file, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
     }
 
-    /// <summary>Sends line to the agent of tab through send; refused for the chat tab and for anything but one line of text.</summary>
-    public static int Send(TextWriter output, string tab, string line, Action<string> send)
+    /// <summary>Sends the full path of the result document file to the agent of tab through send; the chat tab is the owner's and takes none.</summary>
+    /// <remarks>Sessions do not talk to each other, so neither context grows without end: the one input tell has is the result file, so what
+    /// goes between them is only its path.</remarks>
+    public static int Send(TextWriter output, string tab, string file, Action<string> send)
     {
         if (tab == AgentPanes.ChatTab) { output.WriteLine($"nst: the {AgentPanes.ChatTab} tab is the owner's; tell takes the producer or a consumer tab"); return 1; }
-        // Sessions do not talk to each other, so neither context grows without end: a line between them is only a finished work report.
-        if (!Report(line)) { output.WriteLine(NotReport); return 1; }
-        try { send(line); }
+        string path;
+        try { path = Path.GetFullPath(file.Trim()); }
+        catch (ArgumentException) { path = file; }
+        if (!File.Exists(path)) { output.WriteLine($"nst: no file {ChatWindow.Line(path)}"); return 1; }
+        try { send(path); }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         output.WriteLine($"told {tab}");
         return 0;
     }
 
-    /// <summary>Why tell refused a line that is not a report.</summary>
-    public const string NotReport = "nst: tell carries only a work report between sessions: one line that is the full path of an existing result document, with no other words; acknowledgements, agreement and questions are refused";
-
-    /// <summary>Whether line is a report: one line that is nothing but the full path of a file that exists.</summary>
+    /// <summary>Whether line is what tell sends: nothing but the full path of a file that exists, as the handoff and the producer recognise a report.</summary>
     public static bool Report(string line) =>
         line.Length > 0 && !line.Any(char.IsControl) && line == line.Trim() && Path.IsPathFullyQualified(line) && File.Exists(line);
 }
