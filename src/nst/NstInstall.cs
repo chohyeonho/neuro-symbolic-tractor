@@ -31,8 +31,10 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         try
         {
             // The SDK is picked by the global.json above the working folder, so publish runs from the project's folder, never the caller's.
+            // Native libraries ride inside the exe: only the exe is installed, and Windows carries an onnxruntime.dll of its own in
+            // System32 that nst would load instead of its own and crash in.
             var (code, o, e) = Proc.Run("dotnet", ["publish", project, "-c", "Release", "-r", RuntimeInformation.RuntimeIdentifier,
-                "--self-contained", "false", "-p:PublishSingleFile=true", "-o", built], Path.GetDirectoryName(Path.GetFullPath(project)));
+                "--self-contained", "false", "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-o", built], Path.GetDirectoryName(Path.GetFullPath(project)));
             if (code != 0)
             {
                 output.WriteLine($"dotnet publish {project} failed with exit {code}: {string.Join('\n', (o + e).Trim().Split('\n').TakeLast(5))}");
