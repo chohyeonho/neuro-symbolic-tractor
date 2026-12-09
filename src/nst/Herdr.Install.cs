@@ -148,6 +148,10 @@ public sealed partial class Herdr
         var lines = File.ReadAllText(stamp).Split('\n');
         // The pin, then one "sha path" line per file, the last one ended by a line end too.
         if (lines.Length < 3 || lines[0] != pinned || lines[^1] != "") return false;
+        // herdr-install before the ConPTY files were stamped wrote the pin and the exe's own SHA-256 alone; such an install is
+        // the pinned build while its exe still has that SHA-256, and is checked as that stamp checks it, never downloaded again for it.
+        if (lines is [_, var exeSha, ""] && !exeSha.Contains(' '))
+            return File.Exists(Path.Combine(dir, ExeName)) && Sha(File.ReadAllBytes(Path.Combine(dir, ExeName))) == exeSha;
         var files = lines[1..^1].Select(l => l.Split(' ', 2)).ToList();
         return files.All(f => f.Length == 2) && files.Any(f => f[1] == ExeName)
             // nosemgrep: csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine -- each path is one nst wrote into its own stamp
