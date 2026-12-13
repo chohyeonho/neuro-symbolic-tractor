@@ -1125,6 +1125,8 @@ public static class Tell
         try { path = Path.GetFullPath(file.Trim()); }
         catch (ArgumentException) { path = file; }
         if (!File.Exists(path)) { output.WriteLine($"nst: no file {ChatWindow.Line(path)}"); return 1; }
+        // A report under an output/reports/ folder counts as done only once it ends with its 문제 section.
+        if (ReportShape.IsReport(path) && ReportShape.Refusal(File.ReadAllText(path)) is { } why) { output.WriteLine($"nst: not told: {why}"); return 1; }
         try { send(path); }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         output.WriteLine($"told {tab}");

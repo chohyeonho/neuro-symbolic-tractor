@@ -213,7 +213,7 @@ public static class Decide
     /// out, so an input cannot break the entry's form.</summary>
     static string Plain(string text, string name)
     {
-        var plain = Regex.Replace(text.ReplaceLineEndings(" ").Replace("**", "").Replace("[ ]", "").Replace("[x]", ""), @"\s+", " ").Trim();
+        var plain = Normal(text);
         return plain.Length > 0 ? plain : throw new InvalidOperationException($"decide needs {name}, in plain words");
     }
 
@@ -223,9 +223,12 @@ public static class Decide
         var file = TextFile.Load(list);
         var lines = Split(file.Text);
         var used = Key.Matches(file.Text).Select(m => m.Value).ToHashSet();
-        var entry = new List<string> { $"- **{Plain(what, "what was decided")}**: {Plain(why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, nst decide)" };
-        entry.Add($"\t- [ ] {Fresh(used)} {Recommended} {Plain(taken, "the option taken")}");
-        foreach (var other in others.Where(o => o.Trim().Length > 0)) entry.Add($"\t- [ ] {Fresh(used)} {Plain(other, "an option not taken")}");
+        var question = Plain(what, "what was decided");
+        var entry = new List<string> { $"- **{question}**: {Plain(why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, nst decide)" };
+        var took = Plain(taken, "the option taken");
+        entry.Add($"\t- [ ] {Fresh(used, question, took)} {Recommended} {took}");
+        foreach (var other in others.Where(o => o.Trim().Length > 0).Select(o => Plain(o, "an option not taken")))
+            entry.Add($"\t- [ ] {Fresh(used, question, other)} {other}");
         var (start, end) = Section(lines, Doing, list);
         var last = Enumerable.Range(start + 1, end - start - 1).LastOrDefault(i => lines[i].Trim().Length > 0, start);
         // Under an entry the new one follows at once; under the section's own words it follows a blank line, as the list's entries do.
@@ -235,14 +238,32 @@ public static class Decide
         return entry;
     }
 
-    /// <summary>A key of four lowercase hex characters not in used, which then holds it.</summary>
-    static string Fresh(HashSet<string> used)
+    /// <summary>The key of option under question not in used, which then holds it: OptionKey's first key, or on a clash the next of its chain.</summary>
+    static string Fresh(HashSet<string> used, string question, string option)
     {
-        while (true)
-        {
-            var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(2)).ToLowerInvariant();
-            if (used.Add(key)) return key;
-        }
+        for (var n = 0; ; n++)
+            if (used.Add(OptionKey(question, option, n))) return OptionKey(question, option, n);
+    }
+
+    /// <summary>The key of an option: four lowercase hex characters, the first two bytes of the SHA-256 of the question and the option
+    /// as plain words, so the same option of the same question always gets the same key and a writer can label it without decide;
+    /// n, from 0, walks the chain decide takes when that key is already in the list.</summary>
+    public static string OptionKey(string question, string option, int n = 0)
+    {
+        var text = Normal(question) + "\n" + Normal(option) + (n == 0 ? "" : "\n" + n.ToString(CultureInfo.InvariantCulture));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, 2).ToLowerInvariant();
+    }
+
+    /// <summary>Words as a key reads them: Markdown marks and runs of space left out, as Plain writes them into the list.</summary>
+    static string Normal(string text) =>
+        Regex.Replace(text.ReplaceLineEndings(" ").Replace("**", "").Replace("[ ]", "").Replace("[x]", ""), @"\s+", " ").Trim();
+
+    [NstAction("option-key", "print the unique four-character key of an option, the key decide gives the same option of the same question, to label an option next to its name in a report or a table instead of letter labels that repeat across questions: option is the option's words, question the question it answers, as decide's what; skim option-key calls this", 2)]
+    public static int PrintKey(TextWriter output, string option, string question = "")
+    {
+        if (Normal(option).Length == 0) { output.WriteLine("nst: option-key needs the option's words"); return 1; }
+        output.WriteLine(OptionKey(question, option));
+        return 0;
     }
 
     /// <summary>Sets the box of option key in list and returns its line; refused unless exactly one option holds key.</summary>
