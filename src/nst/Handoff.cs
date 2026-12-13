@@ -62,6 +62,19 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>Whether the producer said its consumer only researches, so the consumer runs SonnetProgram.</summary>
     public bool Research { get; init; }
+
+    /// <summary>The label of the tab its consumer works in when it took over the idle worker of an earlier order; null for a tab of
+    /// its own, consumer-id.</summary>
+    public string? Tab { get; init; }
+
+    /// <summary>Whether its worker is the one idle worker: the order is done, and its tab stays open for the next order on its repository.</summary>
+    public bool Idle { get; init; }
+
+    /// <summary>Whether its folder is the empty slot: a worktree with no session and no uncommitted change, kept for the next order.</summary>
+    public bool Slot { get; init; }
+
+    /// <summary>When its folder became an empty slot; of two slots, the one empty longest is removed.</summary>
+    public DateTimeOffset? EmptySince { get; init; }
 }
 
 /// <summary>One checked work order: the folder a consumer works in, its task, and whether its consumer only researches.</summary>
@@ -239,6 +252,10 @@ public sealed class OrderJournal
         if (r.Reason is not null) node["reason"] = r.Reason;
         // Written only when set: a record without it is an order whose consumer runs AgentProgram.
         if (r.Research) node["research"] = true;
+        if (r.Tab is not null) node["tab"] = r.Tab;
+        if (r.Idle) node["idle"] = true;
+        if (r.Slot) node["slot"] = true;
+        if (r.EmptySince is { } empty) node["emptySince"] = empty.ToString("O", CultureInfo.InvariantCulture);
         return node;
     }
 
@@ -268,6 +285,10 @@ public sealed class OrderJournal
             Announced = Field<bool>("announced"),
             Reported = Field<bool>("reported"),
             Research = o["research"] is not null && Field<bool>("research"),
+            Tab = Optional<string>("tab"),
+            Idle = o["idle"] is not null && Field<bool>("idle"),
+            Slot = o["slot"] is not null && Field<bool>("slot"),
+            EmptySince = Moment("emptySince"),
         };
     }
 }
@@ -315,7 +336,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id as JSON", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout the order goes to the idle worker of that repository, else to the empty worktree slot, else to a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done its worker stays as the one idle worker and the one idle before it closes, its worktree kept as the empty slot, so what stays is the working workers, one idle worker and one empty slot", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -392,6 +413,10 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             if (Holding(output, here, id, session) is not { } held) return 1;
             label = Label(n, held.Earlier, held.Own);
         }
+        // An order that took over the idle worker works in that worker's tab.
+        else if (long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var own)
+            && new OrderJournal(OrderJournal.Of(here)).Records().FirstOrDefault(r => r.Id == own) is { Tab: { } took })
+            label = took;
         return TabIn(output, id, here, label);
     }
 
@@ -610,8 +635,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 Wait(r);
                 break;
             case OrderState.Queued:
+                if (Place(r) is not { } placed) break;
                 before = r;
-                Open(Put(r with { State = OrderState.Handing, Tries = r.Tries + 1, Mark = 0, SendFailedAt = null }));
+                Open(Put(placed with { State = OrderState.Handing, Tries = r.Tries + 1, Mark = 0, SendFailedAt = null }));
                 break;
             case OrderState.Handing:
                 before = r;
@@ -648,10 +674,61 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         Put(r with { Waited = true });
     }
 
-    /// <summary>Opens a fresh tab for r's try and sends it the task; a tab that fails to open spends the try.</summary>
+    /// <summary>Where queued order r is to be worked, as the worker lifecycle keeps it, with r journaled there; null while it must wait.</summary>
+    /// <remarks>On a repository, the idle worker of the same repository takes it, in its tab and folder. A folder the producer named
+    /// as a linked worktree is kept, and r waits while another consumer works there, so no worktree ever holds two working sessions.
+    /// A repository's own checkout is no worker's folder: r gets the empty slot of that repository, or else a new worktree.
+    /// A folder that is no repository is used as it is.</remarks>
+    OrderRecord? Place(OrderRecord r)
+    {
+        if (folders is null) return r;
+        string? repository;
+        bool linked;
+        try { (repository, linked) = (folders.Repository(r.Folder), folders.Linked(r.Folder)); }
+        catch (InvalidOperationException) { return r; }
+        if (repository is null) return r;
+        bool Busy(string folder) => orders.Any(o => o.Id != r.Id && Same(o.Folder, folder) && o.State is OrderState.Handing or OrderState.Handed);
+        bool Ours(string folder) { try { return folders.Repository(folder) is { } other && Same(other, repository); } catch (InvalidOperationException) { return false; } }
+        // An idle worker whose tab was closed, by hand or by a restart, is idle no more; its folder is then emptied like any other.
+        foreach (var gone in orders.Where(o => o.Idle && tabs.Find(Label(o)) is null).ToList())
+        {
+            Put(gone with { Idle = false });
+            Empty(Get(gone.Id));
+        }
+        var idle = orders.FirstOrDefault(o => o.Idle && o.Research == r.Research && (linked ? Same(o.Folder, r.Folder) : Ours(o.Folder)) && !Busy(o.Folder));
+        if (idle is not null)
+        {
+            Put(idle with { Idle = false });
+            return Put(r with { Folder = idle.Folder, Tab = Label(idle) });
+        }
+        if (linked)
+        {
+            if (!Busy(r.Folder)) return r;
+            if (!r.Waited) Show($"order [{r.Id}]: waits: another consumer works in {r.Folder}, and a worktree holds one working session\n");
+            Put(r with { Waited = true });
+            return null;
+        }
+        var slot = orders.Where(o => o.Slot && Directory.Exists(o.Folder) && !Busy(o.Folder) && Ours(o.Folder)).OrderBy(o => o.EmptySince).FirstOrDefault();
+        if (slot is not null)
+        {
+            Put(slot with { Slot = false, EmptySince = null });
+            return Put(r with { Folder = slot.Folder });
+        }
+        try { return Put(r with { Folder = folders.Add(r.Folder, Label(r)) }); }
+        catch (InvalidOperationException e)
+        {
+            Show($"nst: order {r.Id}: no new worktree could be made from {r.Folder} ({ChatWindow.Line(e.Message)}), so its consumer works there\n");
+            return r;
+        }
+    }
+
+    static bool Same(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Opens a fresh tab for r's try, or finds the idle worker's tab r took over, and sends it the task; a tab that fails to open spends the try.</summary>
     void Open(OrderRecord r)
     {
         IConsumerLink link;
+        if (r.Tab is not null && tabs.Find(Label(r)) is { } kept) { Send(r, kept); return; }
         try { link = tabs.Open(r.Folder, Label(r), r.Research); }
         catch (InvalidOperationException e) when (e is not SessionGone)
         {
@@ -820,25 +897,60 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (r.State == OrderState.Done) Release(r);
     }
 
-    /// <summary>Removes the worktree done order r worked in, keeping its branch, once no open order works there; a worktree holding
-    /// files not committed stays, and one line names them.</summary>
-    /// <remarks>Its tab closes first, since a folder a process stands in cannot be removed. A folder that is no linked worktree, such
-    /// as a repository's own checkout, was not made for an order and stays.</remarks>
+    /// <summary>Keeps the worker lifecycle once done order r ended: r's worker becomes the one idle worker, its tab left open for the
+    /// next order on its repository; the worker idle before it closes, its worktree kept as an empty slot; and of two empty slots the
+    /// one empty longest is removed, so what stays is the working workers, one idle and one empty slot.</summary>
     void Release(OrderRecord r)
     {
-        if (folders is null || orders.Any(o => o.Id != r.Id && o.Folder == r.Folder && o.State is OrderState.Queued or OrderState.Handing or OrderState.Handed)) return;
-        string? kept;
+        if (folders is null) return;
+        var earlier = orders.Where(o => o.Idle && o.Id != r.Id).ToList();
+        Put(Get(r.Id) with { Idle = true });
+        Show($"order [{r.Id}]: {Label(r)} stays open as the idle worker, in {r.Folder}\n");
+        foreach (var o in earlier)
+        {
+            Put(o with { Idle = false });
+            if (Label(o) != Label(r)) tabs.Close(Label(o));
+            Empty(Get(o.Id));
+        }
+        Trim();
+    }
+
+    /// <summary>Keeps o's folder, whose worker's tab closed, as an empty slot when it is a linked worktree no other consumer stands in
+    /// and holds no uncommitted change; one holding changes stays as it is, and one line says so.</summary>
+    void Empty(OrderRecord o)
+    {
+        if (folders is null || orders.Any(x => x.Id != o.Id && Same(x.Folder, o.Folder) && (x.Idle || x.State is OrderState.Queued or OrderState.Handing or OrderState.Handed))) return;
         try
         {
-            if (!folders.Linked(r.Folder)) return;
-            tabs.Close(Label(r));
-            var files = folders.Release(r.Folder);
-            kept = files.Count == 0 ? null : "it holds files not committed: " + string.Join(", ", files);
+            if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return;
+            if (!folders.Clean(o.Folder)) { Show($"nst: order {o.Id}: {Label(o)} closed; its folder {o.Folder} holds uncommitted changes, so it stays and is no empty slot\n"); return; }
         }
-        catch (InvalidOperationException e) { kept = ChatWindow.Line(e.Message); }
-        Show(kept is null
-            ? $"order [{r.Id}]: its folder {r.Folder} was removed; its branch stays\n"
-            : $"nst: order {r.Id}: done, but its folder {r.Folder} stays: {kept}\n");
+        catch (InvalidOperationException e) { Show($"nst: order {o.Id}: {Label(o)} closed; its folder {o.Folder} stays: {ChatWindow.Line(e.Message)}\n"); return; }
+        if (orders.Any(x => x.Slot && Same(x.Folder, o.Folder))) return;
+        Put(o with { Slot = true, EmptySince = clock.GetUtcNow() });
+        Show($"order [{o.Id}]: {Label(o)} closed; its folder {o.Folder} stays as an empty slot\n");
+    }
+
+    /// <summary>Removes empty slots, the one empty longest first, until one is left, each only after checking it holds no uncommitted
+    /// change and no commit missing from origin; one that fails either check holds work, so it stays and is no slot.</summary>
+    void Trim()
+    {
+        while (folders is not null && orders.Where(o => o.Slot).ToList() is { Count: >= 2 } slots)
+        {
+            var oldest = slots.OrderBy(o => o.EmptySince).First();
+            string? kept = null;
+            try
+            {
+                if (!folders.Clean(oldest.Folder)) kept = "it holds uncommitted changes";
+                else if (!folders.Pushed(oldest.Folder)) kept = "it holds commits missing from origin";
+                else if (folders.Release(oldest.Folder) is { Count: > 0 } files) kept = "it holds files not committed: " + string.Join(", ", files);
+            }
+            catch (InvalidOperationException e) { kept = ChatWindow.Line(e.Message); }
+            Put(oldest with { Slot = false, EmptySince = null });
+            Show(kept is null
+                ? $"order [{oldest.Id}]: its empty folder {oldest.Folder} was removed, since a newer empty slot stays; its branch stays\n"
+                : $"nst: order {oldest.Id}: its empty folder {oldest.Folder} stays, no longer a slot: {kept}\n");
+        }
     }
 
     /// <summary>Prints r's handed line once its task reached a consumer, unless it was printed.</summary>
@@ -849,7 +961,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return Put(r with { Announced = true });
     }
 
-    static string Label(OrderRecord r) => $"consumer-{r.Id}";
+    static string Label(OrderRecord r) => r.Tab ?? $"consumer-{r.Id}";
 
     OrderRecord Get(long id) => orders.First(r => r.Id == id);
 
@@ -876,11 +988,53 @@ public interface IWorkFolders
     /// <summary>Removes the worktree folder and keeps its branch, and returns no files; when it holds files not committed, keeps it and returns them.</summary>
     /// <remarks>An InvalidOperationException says why it could not be removed.</remarks>
     IReadOnlyList<string> Release(string folder);
+
+    /// <summary>The full path of the common git folder of the repository folder is in, its checkout or one of its worktrees; null when folder is in none.</summary>
+    string? Repository(string folder);
+
+    /// <summary>Whether folder holds no uncommitted change, untracked files included.</summary>
+    bool Clean(string folder);
+
+    /// <summary>Whether every commit folder's HEAD holds is on origin.</summary>
+    bool Pushed(string folder);
+
+    /// <summary>Makes a new worktree of the repository folder is in, detached at its checkout's HEAD, named after label, and returns its full path.</summary>
+    string Add(string folder, string label);
 }
 
-/// <summary>The work folders as git sees them.</summary>
-public sealed class GitWorkFolders : IWorkFolders
+/// <summary>The work folders as git sees them; new worktrees go under root, or, when none is given, beside the repository's checkout
+/// in a folder named after it with -wt.</summary>
+public sealed class GitWorkFolders(string? root = null) : IWorkFolders
 {
+    public string? Repository(string folder)
+    {
+        if (!Directory.Exists(folder)) return null;
+        var (code, said, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], folder, 30000);
+        return code == 0 && said.Trim().Length > 0 ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(said.Trim())) : null;
+    }
+
+    public bool Clean(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
+        return code == 0 ? said.Trim().Length == 0 : throw new InvalidOperationException($"git status failed: {(said + error).Trim()}");
+    }
+
+    public bool Pushed(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"], folder, 30000);
+        return code == 0 ? said.Trim() == "0" : throw new InvalidOperationException($"git rev-list failed: {(said + error).Trim()}");
+    }
+
+    public string Add(string folder, string label)
+    {
+        var main = Path.GetDirectoryName(Repository(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository"))!;
+        var under = root ?? main + "-wt";
+        var made = Path.Combine(under, $"{label}-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}");
+        Directory.CreateDirectory(under);
+        var (code, said, error) = Proc.Run("git", ["-C", main, "worktree", "add", "--detach", made], main, 120000);
+        return code == 0 ? made : throw new InvalidOperationException($"git worktree add failed: {(said + error).Trim()}");
+    }
+
     public bool Linked(string folder)
     {
         var (code, said, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], folder, 30000);
@@ -1007,6 +1161,9 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     /// <summary>How often nst chat steps its handoff.</summary>
     public const int StepMs = 250;
 
+    /// <summary>The machine file's key for the folder new order worktrees go under; without it they go beside the repository's checkout.</summary>
+    public const string WorktreeRootKey = "WorktreeRoot";
+
     readonly ManualResetEventSlim stop = new();
 
     Thread? thread;
@@ -1017,7 +1174,8 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
     {
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
         var startMs = Settings.Positive("HerdrTimeoutMs");
-        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), AgentPanes.AgentLaunch(machine, research: true), files, startMs), orders, limits, TimeProvider.System, new GitWorkFolders()), pane, StepMs);
+        return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), AgentPanes.AgentLaunch(machine, research: true), files, startMs), orders, limits, TimeProvider.System,
+            new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null)), pane, StepMs);
     }
 
     public void Start()
