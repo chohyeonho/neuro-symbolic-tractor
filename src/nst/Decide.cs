@@ -35,7 +35,7 @@ public static class Decide
     {
         var list = Recall.DecisionList();
         var options = others.ReplaceLineEndings("\n").Split('\n');
-        if (NotKorean(new(what, taken, [.. options.Where(o => o.Trim().Length > 0)], why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
+        if (Unfit(new(what, taken, [.. options.Where(o => o.Trim().Length > 0)], why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
         var entry = Add(list, what, taken, options, why, DateTime.Now);
         output.WriteLine($"nst added to {list}:");
         foreach (var line in entry) output.WriteLine(line);
@@ -83,7 +83,7 @@ public static class Decide
             var others = b.TryGetValue("others", out var o) ? o.Where(x => x.Length > 0).ToList() : [];
             if (others.Count == 0) throw new InvalidOperationException($"decided: decision {i + 1} needs at least one others: line, an option you did not take");
             var decision = new Decision(One("what"), One("taken"), others, One("why"));
-            return NotKorean(decision) is { } refused ? throw new InvalidOperationException($"decided: decision {i + 1}: {refused}") : decision;
+            return Unfit(decision) is { } refused ? throw new InvalidOperationException($"decided: decision {i + 1}: {refused}") : decision;
         })];
     }
 
@@ -95,6 +95,12 @@ public static class Decide
             .Where(f => f.Item2.Trim().Length > 0 && !f.Item2.Any(c => c is >= '가' and <= '힣'))
             .Select(f => $"{f.Item1} \"{ChatWindow.Line(f.Item2.Trim().Length > 60 ? f.Item2.Trim()[..60] + "…" : f.Item2.Trim())}\" holds no Korean: his decision list is read by him, so write {f.Item1} in plain Korean (names, paths and numbers inside it may stay as they are)")
             .FirstOrDefault();
+
+    /// <summary>Why a decision cannot go into his decision list as written: a field with no Korean, as NotKorean says, or a field with a
+    /// bare #number, which Obsidian shows as a tag; null when neither.</summary>
+    public static string? Unfit(Decision decision) =>
+        NotKorean(decision) ?? new[] { ("what", decision.What), ("taken", decision.Taken) }.Concat(decision.Others.Select(o => ("others", o)))
+            .Append(("why", decision.Why)).Select(f => HashNumbers.Refusal(f.Item1, f.Item2)).FirstOrDefault(r => r is not null);
 
     /// <summary>Writes each decision into his decision list under Doing, as decide does, and returns each entry's lines.</summary>
     public static IReadOnlyList<IReadOnlyList<string>> Keep(IReadOnlyList<Decision> decisions, DateTime at)

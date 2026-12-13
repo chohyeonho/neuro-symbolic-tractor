@@ -9,7 +9,7 @@ namespace Nst;
 public static partial class ReportShape
 {
     /// <summary>The form the section takes, as nst states it to the engine.</summary>
-    public const string Required = "A report under an output/reports/ folder ends with a ## 문제 section, the document's last ## section, just before its hidden layer (the %% lines and footnotes): comprehension questions about the report grouped under (가) 왜, (나) ... and numbered 1., 2., ..., then their answers in a folded callout that starts with the line > [!question]- 답 and numbers each answer as its question, then a hidden line %% 답의 근거: ... %% naming where each answer comes from. It is a question and answer section for the reader, not a list of decisions for the owner. In a report, label each option with its own four-character key from nst option-key next to its name, never with letters that repeat across questions.";
+    public const string Required = "A report under an output/reports/ folder ends with a ## 문제 section, the document's last ## section, just before its hidden layer (the %% lines and footnotes): comprehension questions about the report grouped under (가) 왜, (나) ... and numbered 1., 2., ..., then their answers in a folded callout that starts with the line > [!question]- 답 and numbers each answer as its question, then a hidden line %% 답의 근거: ... %% naming where each answer comes from. It is a question and answer section for the reader, not a list of decisions for the owner. In a report, label each option with its own four-character key from nst option-key next to its name, never with letters that repeat across questions; and " + HashNumbers.Rule + ".";
 
     /// <summary>The heading of the section a report ends with.</summary>
     const string Section = "## 문제";
@@ -67,6 +67,8 @@ public static partial class ReportShape
             if (marks % 2 == 1) hidden = !hidden;
         }
         if (Lettering(shown) is { } lettered) return lettered;
+        if (shown.Select(l => (l.Number, Found: HashNumbers.First(l.Text))).FirstOrDefault(l => l.Found is not null) is { Found: { } bare } at)
+            return $"line {at.Number} writes {bare} bare, which Obsidian shows as a tag; {HashNumbers.Rule}";
         var lines = shown.Select(l => l.Text).ToList();
         var last = lines.FindLastIndex(l => l.StartsWith("## ", StringComparison.Ordinal));
         if (last < 0 || lines[last] != Section)
@@ -79,7 +81,7 @@ public static partial class ReportShape
         return null;
     }
 
-    [NstAction("report-check", "check that the report file labels no option with a letter and a period at the start of a table cell or an option line, and ends with its ## 문제 section of numbered questions and a folded > [!question]- 답 callout, as tell checks a report under an output/reports/ folder before it counts as done; prints ok, or the one-line reason it is refused and exits 1; skim checks its reports with this", 2)]
+    [NstAction("report-check", "check that the report file labels no option with a letter and a period at the start of a table cell or an option line, writes no bare #number outside a link, a code span or the hidden layer, and ends with its ## 문제 section of numbered questions and a folded > [!question]- 답 callout, as tell checks a report under an output/reports/ folder before it counts as done; prints ok, or the one-line reason it is refused and exits 1; skim checks its reports with this", 2)]
     public static int Check(TextWriter output, string file)
     {
         string path;
