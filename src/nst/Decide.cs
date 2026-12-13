@@ -122,6 +122,72 @@ public static class Decide
         return 0;
     }
 
+    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it")]
+    public static int SettleTicked(TextWriter output)
+    {
+        var list = Recall.DecisionList();
+        var swept = Swept(list, DateTime.Now);
+        output.Write(swept.Length > 0 ? swept : $"no option in {list} is ticked, so nothing was settled\n");
+        return 0;
+    }
+
+    /// <summary>Settles every entry of list his ticks decided and says what it did: the entries dropped, each with the time at, its
+    /// ticked keys and "checked by him", then the entries left as work, where he ticked an option that is not the recommendation
+    /// under 추천대로 하고 있는 것; empty when no option is ticked or there is no list.</summary>
+    /// <remarks>Nothing is appended to the list's hidden layer, by his rule there that its history is the file's git log, so the
+    /// settled lines are printed for the commit that carries the change. A list that cannot be read says why, so a say or a wait
+    /// that runs this still goes on.</remarks>
+    public static string Swept(string list, DateTime at)
+    {
+        if (!File.Exists(list)) return "";
+        try
+        {
+            var file = TextFile.Load(list);
+            var lines = Split(file.Text);
+            var stamp = at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            var (settled, work) = (new List<string>(), new List<string>());
+            // From the last entry up, so dropping one leaves the lines of those above where they were.
+            foreach (var entry in Boxes(lines).GroupBy(b => Owner(lines, b.Line)).OrderByDescending(g => g.Key))
+            {
+                var ticked = entry.Where(b => b.Ticked).ToList();
+                if (ticked.Count == 0) continue;
+                var (title, waiting) = (entry.First().Title, entry.First().Section == Waiting);
+                var named = string.Join("; ", ticked.Select(b => $"{b.Key} {b.Text}"));
+                if (ticked.Any(b => b.Recommends) || waiting)
+                {
+                    lines.RemoveRange(entry.Key, End(lines, entry.Key) - entry.Key);
+                    settled.Insert(0, $"- {stamp}, {string.Join(" ", ticked.Select(b => b.Key))}, checked by him: {title}: {named}{(waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "")}");
+                }
+                else work.Insert(0, $"- {title}: he ticked {named}, not the recommendation; carry it out first: the entry stays until its recommendation is ticked");
+            }
+            if (settled.Count > 0) Save(file, lines);
+            var text = new StringBuilder();
+            if (settled.Count > 0)
+            {
+                text.AppendLine($"nst settled {settled.Count} entr{(settled.Count == 1 ? "y" : "ies")} his ticks decided and dropped {(settled.Count == 1 ? "it" : "them")} from {list}; commit that file with these lines in the commit message, since the list's history is its git log:");
+                foreach (var line in settled) text.AppendLine(line);
+            }
+            if (work.Count > 0)
+            {
+                text.AppendLine($"Ticked in {list} but not settled, work to carry out first:");
+                foreach (var line in work) text.AppendLine(line);
+            }
+            return text.ToString();
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return $"nst could not settle the ticks in {list}: {ChatWindow.Line(e.Message)}\n";
+        }
+    }
+
+    /// <summary>The line after the entry whose item line is from: its option lines and the indented lines under them end it.</summary>
+    static int End(List<string> lines, int from)
+    {
+        var to = from + 1;
+        while (to < lines.Count && (Option.IsMatch(lines[to]) || lines[to].Length > 0 && char.IsWhiteSpace(lines[to][0]) && lines[to].Trim().Length > 0)) to++;
+        return to;
+    }
+
     static int Set(TextWriter output, string key, bool ticked)
     {
         var list = Recall.DecisionList();
@@ -193,8 +259,7 @@ public static class Decide
                 ? $"the entry of {key} has a ticked option that is not its recommendation ({string.Join(", ", siblings.Where(b => b.Ticked).Select(b => b.Key))}); carry it out, and settle once its recommendation is ticked"
                 : $"no option of the entry of {key} is ticked, so it is not decided; an entry leaves the list only on his tick");
         var from = Owner(lines, box.Line);
-        var to = from + 1;
-        while (to < lines.Count && (Option.IsMatch(lines[to]) || lines[to].Length > 0 && char.IsWhiteSpace(lines[to][0]) && lines[to].Trim().Length > 0)) to++;
+        var to = End(lines, from);
         var removed = lines.GetRange(from, to - from);
         lines.RemoveRange(from, to - from);
         Save(file, lines);
@@ -280,7 +345,7 @@ public static class Decide
         var text = new StringBuilder($"His ticks in {list} changed since your last turn:\n");
         foreach (var b in newly) text.AppendLine($"- ticked {b.Key}{(b.Recommends ? " (the recommendation)" : "")}: {b.Title}: {b.Text}");
         foreach (var k in gone) text.AppendLine(boxes.FirstOrDefault(b => b.Key == k) is { } left ? $"- unticked {k}: {left.Title}: {left.Text}" : $"- {k} left the list (settled)");
-        text.AppendLine("Carry out each ticked option; once its recommendation is ticked, or under 체크해야 진행되는 것 once it is done, drop the entry with settle and its key. Change the list only through decide, tick, untick and settle.");
+        text.AppendLine("Carry out each ticked option. say and wait settle by themselves each entry his ticks decided, as settle-ticked does, and print what they dropped; commit the list with those lines. Change the list only through decide, tick, untick, settle and settle-ticked.");
         return text.ToString();
     }
 }
