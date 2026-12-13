@@ -40,6 +40,72 @@ public static class Decide
         return 0;
     }
 
+    /// <summary>One decision made by recommendation, as an order or a say carries it.</summary>
+    public sealed record Decision(string What, string Taken, IReadOnlyList<string> Others, string Why);
+
+    /// <summary>How the decided input of order and say is written, for their help.</summary>
+    public const string DecidedInput = "decided, the decisions you made by your own recommendation for this work: none, or for each a block of lines what: what was decided, taken: the option you took, others: an option you did not take (one such line per option), why: the reason, the blocks apart by a blank line; nst writes each into his decision list under 추천대로 하고 있는 것 as decide does, before anything else, and prints its keys";
+
+    static readonly Regex Field = new(@"^(?:[-*]\s+)?(?<name>what|taken|others?|why)\s*:\s*(?<text>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    /// <summary>The decisions decided holds: none for none, else each block of what, taken, others and why lines, a new block
+    /// starting at a blank line or at a what line; a line with no field name goes on the field before it. Refused whole when a
+    /// decision lacks a field or decided is empty, so nothing is written from half of it.</summary>
+    public static IReadOnlyList<Decision> Parse(string decided)
+    {
+        var text = decided.Trim();
+        if (text.Length == 0) throw new InvalidOperationException("decided is empty: give none, or the decisions you made by your own recommendation for this work");
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase) || text == "없음") return [];
+        var blocks = new List<Dictionary<string, List<string>>>();
+        Dictionary<string, List<string>>? block = null;
+        string? field = null;
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) { block = null; field = null; continue; }
+            var m = Field.Match(line);
+            if (m.Success)
+            {
+                field = m.Groups["name"].Value.ToLowerInvariant() is "other" ? "others" : m.Groups["name"].Value.ToLowerInvariant();
+                if (block is null || (field == "what" && block.ContainsKey("what"))) blocks.Add(block = []);
+                if (!block.TryGetValue(field, out var values)) block[field] = values = [];
+                values.Add(m.Groups["text"].Value.Trim());
+            }
+            else if (block is not null && field is not null) block[field][^1] += " " + line;
+            else throw new InvalidOperationException($"decided: the line \"{line}\" names no field; start each line with what:, taken:, others: or why:");
+        }
+        return [.. blocks.Select((b, i) =>
+        {
+            string One(string name) => b.TryGetValue(name, out var v) && v.Count == 1 && v[0].Length > 0 ? v[0]
+                : throw new InvalidOperationException($"decided: decision {i + 1} needs exactly one {name}: line");
+            var others = b.TryGetValue("others", out var o) ? o.Where(x => x.Length > 0).ToList() : [];
+            if (others.Count == 0) throw new InvalidOperationException($"decided: decision {i + 1} needs at least one others: line, an option you did not take");
+            return new Decision(One("what"), One("taken"), others, One("why"));
+        })];
+    }
+
+    /// <summary>Writes each decision into his decision list under Doing, as decide does, and returns each entry's lines.</summary>
+    public static IReadOnlyList<IReadOnlyList<string>> Keep(IReadOnlyList<Decision> decisions, DateTime at)
+    {
+        var list = Recall.DecisionList();
+        return [.. decisions.Select(d => Add(list, d.What, d.Taken, d.Others, d.Why, at))];
+    }
+
+    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, into his decision list under 추천대로 하고 있는 것, as order's decided input does: " + DecidedInput)]
+    public static int Decided(TextWriter output, string decided)
+    {
+        IReadOnlyList<IReadOnlyList<string>> kept;
+        try { kept = Keep(Parse(decided), DateTime.Now); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        if (kept.Count == 0) output.WriteLine("none decided");
+        foreach (var entry in kept) output.WriteLine($"nst added to {Recall.DecisionList()}:\n" + string.Join("\n", entry));
+        return 0;
+    }
+
+    /// <summary>The decisions as the order's task tells its consumer of them, or empty for none.</summary>
+    public static string Told(IReadOnlyList<Decision> decisions) => decisions.Count == 0 ? ""
+        : "Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', decisions.Select(d => $"- {d.What}: {d.Taken}"));
+
     [NstAction("tick", "tick the option key in the owner's decision list, as he would by hand")]
     public static int Tick(TextWriter output, string key) => Set(output, key, true);
 
