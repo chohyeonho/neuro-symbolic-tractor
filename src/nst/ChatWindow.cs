@@ -7,7 +7,7 @@ namespace Nst;
 public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, ChatJournal journal, ChatLimits limits)
 {
     /// <summary>A line the pane gave, or why a line could not be read.</summary>
-    sealed record Typed(string? Line, string? Unreadable);
+    sealed record Typed(string? Line, string? Unreadable, string? At = null);
 
     /// <summary>What a message that may already have reached the producer says while it waits for the producer to run.</summary>
     const string LookedForNotSentAgain = "the producer is not running; the message is looked for in its transcript once it runs, and is not sent again";
@@ -84,7 +84,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
                     try { line = pane.ReadLine(); }
                     catch (InvalidOperationException e) { typed.Add(new(null, e.Message)); continue; }
                     if (line is null) break;
-                    typed.Add(new(line, null));
+                    typed.Add(new(line, null, pane.At));
                 }
             }
             // The console disposed as the window exits.
@@ -108,7 +108,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
         try { message = input.Feed(item.Line!); }
         catch (InvalidOperationException e) { Say(null, e.Message); return true; }
         if (message is null) return true;
-        var record = new ChatRecord(nextId++, message, ChatState.Typed, -1);
+        var record = new ChatRecord(nextId++, message, ChatState.Typed, -1, At: item.At);
         journal.Put(record);
         open.Add(record);
         return true;
@@ -271,7 +271,8 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
 
     void Print(ChatRecord m, string answer)
     {
-        Show($"producer [{m.Id}]:\n{Escaped(answer)}\n\n");
+        // The answer names the time of the line it answers, so that line counts as answered and leaves the unanswered lines.
+        Show($"producer [{m.Id}]:\n{(m.At is { Length: >= 19 } at ? at[11..19] + " " : "")}{Escaped(answer)}\n\n");
         Put(m with { State = ChatState.Printed });
     }
 
