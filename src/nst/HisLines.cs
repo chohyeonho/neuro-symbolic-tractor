@@ -19,8 +19,9 @@ public static partial class HisLines
     /// <summary>One message of the window: when it was posted, its kind, who wrote it, to whom, and its text.</summary>
     public sealed record Message(string Id, DateTime At, string Kind, string Who, string? To, string Text)
     {
-        /// <summary>Whether it is a line of his to the producer.</summary>
-        public bool His => Kind == "in" || (To == Producer && Kind != "out" && Who != Producer);
+        /// <summary>Whether it is a line of his to the producer: posted as kind in, as nst's chat input posts it, or addressed to the
+        /// producer, and never written by the producer, as skim's window keeps the producer's orders to consumers as kind in too.</summary>
+        public bool His => !Who.StartsWith(Producer, StringComparison.Ordinal) && (Kind == "in" || (To == Producer && Kind != "out"));
 
         /// <summary>Whether it is an answer of the producer's.</summary>
         public bool Answer => Kind == "out" && Who == Producer;
