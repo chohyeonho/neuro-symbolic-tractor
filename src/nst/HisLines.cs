@@ -136,7 +136,7 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none")]
+    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
     public static int Say(TextWriter output, string text, string window = "", string decided = "")
     {
         var folder = Window(window);
@@ -145,6 +145,8 @@ public static partial class HisLines
         IReadOnlyList<IReadOnlyList<string>> kept;
         try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
+        // His ticks are settled first, so no session has to remember to.
+        output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
         new WindowLedger(folder).Post("out", Producer, text);
         var block = Block(folder, DateTime.Now, FileActions.MaxChars - 200);
         output.Write(block);
@@ -153,7 +155,7 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds, then print every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own")]
+    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds, then print every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first")]
     public static int Wait(TextWriter output, string seconds = "3600", string window = "")
     {
         var folder = Window(window);
@@ -161,6 +163,7 @@ public static partial class HisLines
         var started = DateTime.Now;
         var came = Nst.Wait.Until(() => Since(folder, started.AddSeconds(-1)).Any(m => m.His && m.At >= started.AddSeconds(-1)), limit * 1000, 500);
         var block = Block(folder, DateTime.Now, FileActions.MaxChars - 200);
+        output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
         if (!came) output.WriteLine($"no new line of his came within {limit} s");
         output.Write(block);
         return 0;
