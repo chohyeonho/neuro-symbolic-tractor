@@ -125,6 +125,9 @@ public sealed class ClaudeEngine : IEngine
             process.StandardInput.Flush();
         }
         catch (IOException e) { throw Stopped(e); }
+        // Every text block of the reply, in order: a reply that thinks between its texts comes as several, and the turn's result
+        // holds only the last, so a TOOL line or a made-up RESULT in an earlier one would never reach the harness.
+        var said = new List<string>();
         while (process.StandardOutput.ReadLine() is { } line)
         {
             JsonObject? e;
@@ -132,9 +135,12 @@ public sealed class ClaudeEngine : IEngine
             catch (JsonException) { continue; }
             if (e is null) continue;
             var type = e["type"]?.GetValueKind() == JsonValueKind.String ? (string?)e["type"] : null;
+            if (type == "assistant" && e["message"]?["content"] is JsonArray blocks)
+                said.AddRange(blocks.Where(b => b?["type"] is JsonValue t && t.GetValueKind() == JsonValueKind.String && (string?)t == "text" && b["text"] is JsonValue)
+                    .Select(b => (string?)b!["text"] ?? ""));
             if (type != "result") continue;
             if (e["is_error"]?.GetValueKind() == JsonValueKind.True) throw new InvalidOperationException($"the engine failed: {(string?)e["result"] ?? (string?)e["subtype"]}");
-            return (string?)e["result"] ?? "";
+            return said.Count > 0 ? string.Join("\n", said) : (string?)e["result"] ?? "";
         }
         throw Stopped(null);
     }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Nst;
 
@@ -75,6 +76,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         text.AppendLine("TOOL {\"action\":\"<name>\",\"args\":[\"<arg>\", ...]}");
         text.AppendLine("You may write several TOOL lines in one reply; nst runs them in order and answers with one RESULT block per call.");
         text.AppendLine("A reply with no TOOL line is your answer to the person and ends the turn.");
+        text.AppendLine("Only nst writes a RESULT, after it ran the call. Never write a RESULT line or tool markup such as <invoke> yourself: nst runs no markup, reads nothing of a reply from a RESULT line you wrote on, and hands the reply back to you. Say a call ran, or what it printed, only from nst's RESULT.");
         text.AppendLine("For write, put the file's whole text in \"input\": TOOL {\"action\":\"write\",\"args\":[\"<file>\"],\"input\":\"<text>\"}.");
         text.AppendLine();
         text.AppendLine("Tools (nst actions; args in this order, optional ones may be left out):");
@@ -254,13 +256,36 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         return stopped;
     }
 
-    /// <summary>The tool calls in reply, one per TOOL line, and why each TOOL line that is not a well-formed call was not read.</summary>
+    /// <summary>The line a block of nst's own output starts with, after it ran a call or refused one.</summary>
+    public const string ResultLead = "RESULT ";
+
+    /// <summary>A line of tool markup, such as an invoke or function_calls tag, which the model may write from habit although
+    /// nst reads only TOOL lines.</summary>
+    static readonly Regex Markup = new(@"^</?(\w+:)?(invoke|function_calls|tool_use|tool_call|parameter)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>The tool calls in reply, one per TOOL line, and why each line that reads as a call nst did not run was not read:
+    /// a TOOL line that is not a well-formed call, tool markup, and a RESULT line the model wrote itself.</summary>
+    /// <remarks>Only nst writes a RESULT, after it ran the call, so the model's own text never comes back as a tool's output: a
+    /// RESULT line in a reply is a made-up output, and nothing from it on is read, since what follows it rests on an output that
+    /// never happened. The calls before it run for real, and the model hears that nst ran nothing for the rest.</remarks>
     public static (List<ToolCall> Calls, List<string> Unread) Calls(string reply)
     {
         var (calls, unread) = (new List<ToolCall>(), new List<string>());
+        var marked = false;
         foreach (var raw in reply.ReplaceLineEndings("\n").Split('\n'))
         {
             var line = raw.Trim();
+            if (line.StartsWith(ResultLead, StringComparison.Ordinal) || line == ResultLead.Trim())
+            {
+                unread.Add($"nst ran nothing for this: you wrote a RESULT line yourself ({Cut(line, 120)}), and only nst writes a RESULT, after it ran the call; from that line on nst read nothing of your reply. Write the call as a TOOL line and wait for nst's RESULT; never write a RESULT, and never say a call ran or what it printed unless nst's RESULT says so.");
+                break;
+            }
+            if (Markup.IsMatch(line))
+            {
+                if (!marked) unread.Add($"nst ran nothing for this: your reply holds tool markup ({Cut(line, 120)}), and nst reads no markup, only lines of the form TOOL {{\"action\":\"<name>\",\"args\":[...]}}. Write each call as a TOOL line.");
+                marked = true;
+                continue;
+            }
             if (!line.StartsWith(ToolLead, StringComparison.Ordinal)) continue;
             try
             {

@@ -236,7 +236,7 @@ public static partial class AgentSession
                 record.Owner(text);
                 try
                 {
-                    var answer = harness.Ask(engine, text, folder, step =>
+                    var answer = harness.Ask(engine, role == AgentPanes.ProducerTab ? Tell.Handed(text) : text, folder, step =>
                     {
                         if (step.Call is { } call && step.Text.Length == 0) screen.WriteLine($"> {call.Action} {string.Join(' ', call.Args)}");
                         else if (step.Call is { } done) { record.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
