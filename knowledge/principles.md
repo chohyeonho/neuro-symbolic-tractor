@@ -72,7 +72,8 @@ Ask only about forks.
 Ask the owner only when no option keeps both purposes and one must be dropped. For a fork between the standard way and a
 stopgap, offer the standard way as the recommended option and the stopgap as the alternative; for a fork between two
 purposes, show what each option drops, with the results of the options side by side in the same cells instead of prose,
-marked A, B, C. Before asking, find which line of the received design the fork comes from: when a new design fills the same
+each option labeled next to its name with its own four-character key from nst option-key, never with letters or numbers
+that repeat across questions. Before asking, find which line of the received design the fork comes from: when a new design fills the same
 place and does not mention the old, the old was changed; what does not reach the output actually shipped was left out on
 purpose. Ask the owner first about facts that are not known; only what is neither in the documents nor known to the owner
 goes on the list for the person who knows it. Choose the rest by thesis, antithesis and synthesis, go ahead, and report the
