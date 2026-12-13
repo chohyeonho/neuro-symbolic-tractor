@@ -30,15 +30,16 @@ public static partial class HisLines
     /// <summary>The window folder of the agents' session that this folder's Home runs, nst's own.</summary>
     public static string Own(string folder) => WindowLedger.Folder(AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), folder)));
 
-    /// <summary>The whole messages of window posted from from on, oldest first; a file still being written is left out.</summary>
-    public static List<Message> Since(string window, DateTime from)
+    /// <summary>The whole messages of window posted from from on, oldest first; a file still being written is left out. hisOnly
+    /// leaves unopened every file whose name gives a kind no line of his has: out, mark, report and mail.</summary>
+    public static List<Message> Since(string window, DateTime from, bool hisOnly = false)
     {
         var msgs = Path.Combine(window, "msgs");
         var found = new List<Message>();
         if (!Directory.Exists(msgs)) return found;
         // Names sort by the time they were posted, so the files before from are never opened.
         var cut = ((from.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) * 100).ToString("D20", CultureInfo.InvariantCulture);
-        foreach (var name in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(n => string.CompareOrdinal(n, cut) >= 0).Order(StringComparer.Ordinal))
+        foreach (var name in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(n => string.CompareOrdinal(n, cut) >= 0 && !(hisOnly && n.Split('-') is [_, "out" or "mark" or "report" or "mail", ..])).Order(StringComparer.Ordinal))
         {
             JsonObject? m;
             try { m = JsonNode.Parse(File.ReadAllText(Path.Combine(msgs, name + ".json"))) as JsonObject; }
