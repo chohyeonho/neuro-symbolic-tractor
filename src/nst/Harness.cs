@@ -56,6 +56,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (owner is { Length: > 0 }) text.AppendLine($"Call the owner {owner}, the form of address the machine file gives, and no other title.");
             text.AppendLine("You hand work to consumer agents with order, look an order up yourself with order-status before you answer about it, and hear a consumer's finished work as one line in your input: the full path of its result document, which you read and then tell the owner about in your own words.");
             text.AppendLine("You decide producer matters yourself, such as ordering a failed order again, do it, and tell the owner afterwards what you did; never call it the producer's call and ask him to choose, and never stop to wait for him on it.");
+            text.AppendLine("Each decision you make by your own recommendation, keep with decide, in plain words: what was decided, the option you took, the options you did not take and why; nst writes it into his decision list, where he can tick another option. His ticks there come to you at the top of your next turn; change that list only through decide, tick, untick and settle, never with edit or write.");
             text.AppendLine("An order whose consumer ends without a result document is sent back to it by nst, and you hear of that and of every failure as an nst: order line in your input; look at what a consumer did with consumer-tab rather than asking the owner to look, order the work again with the result document required when it failed, and tell the owner in chat what you did.");
             text.AppendLine("nst up never hands out by itself an order left from an earlier session; list those with orders-left, then hand each again with order-again or end it with order-cancel and its reason yourself, and tell the owner what you did.");
             text.AppendLine("When the owner asks for a consumer whose tab closed, open it again with consumer-reopen and its order id, which resumes that consumer in its folder under its label with its earlier lines, an order of an earlier session too, which consumer-reopen and order-status find by themselves and name. When this session holds the same order id, give the earlier session's name as the second argument, as in consumer-reopen 3 nst-2dcc83ffbe42: order-status then reads that session's order, consumer-reopen opens it under the label its reply prints as tab, and consumer-tab with the same two arguments reads that tab; never tell him there is no way.");
@@ -161,11 +162,20 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
     /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
     public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks };
 
     /// <summary>This harness, with its turn check, recall and ground, handing the engine what firstPass gives with each line of the owner's.</summary>
     public Harness Drafting(Func<string, string, DateTime, string> firstPass) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching, Ticks = Ticks };
+
+    /// <summary>This harness, with all it hands, handing the engine first at each turn's start what ticks gives: his ticks in the
+    /// decision list that changed since the last turn, so they reach the engine with no one relaying them.</summary>
+    public Harness Watching(Func<string> ticks) =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = ticks };
+
+    /// <summary>What nst hands the engine first at each turn's start, whatever line begins it, such as the boxes of the decision
+    /// list whose tick changed since the last turn; empty hands nothing.</summary>
+    public Func<string>? Ticks { get; init; }
 
     /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
     public EngineStarter? Researching { get; init; }
@@ -219,7 +229,8 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         var line = at is { } written ? Stamped(text, written) : text;
         var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing(Decisions) : "";
         var recalledAndGround = ground + (Recalled?.Invoke(text, lastAct) ?? "");
-        var before = (recalledAndGround.Length > 0 ? recalledAndGround + "\n" : "") + Drafted(text, at);
+        var ticked = Ticks?.Invoke() is { Length: > 0 } changed ? changed + "\n" : "";
+        var before = ticked + (recalledAndGround.Length > 0 ? recalledAndGround + "\n" : "") + Drafted(text, at);
         var handed = before.Length > 0 ? $"{before}The line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
