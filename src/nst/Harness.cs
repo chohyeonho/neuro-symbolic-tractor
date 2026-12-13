@@ -71,9 +71,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         else if (role == AgentPanes.ConsumerTab)
         {
             text.AppendLine("You are a consumer agent of this agents' session: you do the one task the producer handed you, in your folder.");
+            text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
             text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
             text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
-            text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
             text.AppendLine();
         }
         text.AppendLine("You are an agent inside nst, a harness.");
