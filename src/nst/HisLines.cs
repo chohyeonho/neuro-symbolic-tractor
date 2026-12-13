@@ -136,16 +136,20 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own")]
-    public static int Say(TextWriter output, string text, string window = "")
+    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none")]
+    public static int Say(TextWriter output, string text, string window = "", string decided = "")
     {
         var folder = Window(window);
         if (text.Trim().Length == 0) { output.WriteLine("say needs text"); return 1; }
         if (!Directory.Exists(Path.Combine(folder, "msgs"))) { output.WriteLine($"{folder} holds no chat window (no msgs folder)"); return 1; }
+        IReadOnlyList<IReadOnlyList<string>> kept;
+        try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         new WindowLedger(folder).Post("out", Producer, text);
         var block = Block(folder, DateTime.Now, FileActions.MaxChars - 200);
         output.Write(block);
         output.WriteLine($"said in {folder}");
+        foreach (var entry in kept) output.WriteLine("kept in his decision list:\n" + string.Join("\n", entry));
         return 0;
     }
 

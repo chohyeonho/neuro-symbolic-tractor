@@ -336,19 +336,30 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout the order goes to the idle worker of that repository, else to a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done its worker stays as the one idle worker and the one idle before it closes together with its worktree, which nst removes once it holds no uncommitted change, no commit missing from origin and no other order's worker, else keeps and says why, so what stays is the working workers and one idle worker", 3)]
-    public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string research = "")
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout the order goes to the idle worker of that repository, else to a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done its worker stays as the one idle worker and the one idle before it closes together with its worktree, which nst removes once it holds no uncommitted change, no commit missing from origin and no other order's worker, else keeps and says why, so what stays is the working workers and one idle worker", 3)]
+    public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
+        IReadOnlyList<IReadOnlyList<string>> kept;
         try
         {
-            var order = WorkOrder.Parse(folder, OrderShape.Task(purpose, fixes, done), HandoffLimits.Configured().TaskMax, AgentPanes.Researches(research));
+            // The decisions are read and the order checked whole before anything is written, so a refused order leaves no entry,
+            // and the entries are in his list before the order goes out.
+            var decisions = Decide.Parse(decided);
+            var task = OrderShape.Task(purpose, fixes, done);
+            if (Decide.Told(decisions) is { Length: > 0 } told) task += "\n" + told;
+            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax, AgentPanes.Researches(research));
             var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+            kept = Decide.Keep(decisions, DateTime.Now);
             id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
         }
-        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
-        Reply.Write(output, new JsonObject { ["id"] = id });
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        Reply.Write(output, new JsonObject
+        {
+            ["id"] = id,
+            ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)string.Join("\n", e))]),
+        });
         return 0;
     }
 
