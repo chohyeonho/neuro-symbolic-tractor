@@ -50,8 +50,9 @@ public sealed partial class Consumer
         for (var p = 0; p < problems.Count; p++)
         {
             var words = Word().Matches(problems[p].Text.ToLowerInvariant()).Select(m => m.Value).ToHashSet();
-            // Keyword: the share of a piece's keywords that the problem names.
-            var keyword = knowledge.Select(k => k.Keywords.Length == 0 ? 0f : k.Keywords.Count(w => words.Contains(w.ToLowerInvariant())) / (float)k.Keywords.Length).ToArray();
+            // Keyword: the share of a piece's keywords that the problem names, a word of it naming a keyword as Corpus.Names reads
+            // one, so 오서링이라고 names 오서링: a Korean word carries its particle.
+            var keyword = knowledge.Select(k => k.Keywords.Length == 0 ? 0f : k.Keywords.Count(w => words.Any(word => Corpus.Names(w.ToLowerInvariant(), word))) / (float)k.Keywords.Length).ToArray();
             for (var i = 0; i < n; i++)
             {
                 // Relation: the best keyword score among the knowledge this piece relates to, or that relates to it.
