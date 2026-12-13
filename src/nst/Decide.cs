@@ -1,0 +1,220 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Nst;
+
+/// <summary>The owner's decision list in Home's wiki, changed only by nst code, so no engine writes its Markdown, keys or marks:
+/// decide keeps a decision a session made by its own recommendation, tick and untick set one option's box, settle drops a decided
+/// entry, and Ticks hands the producer the boxes whose tick changed since its last turn.</summary>
+/// <remarks>The list's form: under a <c>## </c> section, an item line <c>- **&lt;title&gt;**: &lt;source&gt;</c>, then one option
+/// line per choice, indented by a tab or spaces, <c>- [ ] &lt;key&gt; &lt;text&gt;</c> or <c>- [x] &lt;key&gt; &lt;text&gt;</c>, where
+/// key is four lowercase hex characters and the recommended option carries <c>**(추천)**</c> right after the key.</remarks>
+public static class Decide
+{
+    /// <summary>The section of decisions that wait on his tick; decide never touches it.</summary>
+    public const string Waiting = "## 체크해야 진행되는 것";
+
+    /// <summary>The section of decisions already being carried out by the recommendation, where decide adds its entry.</summary>
+    public const string Doing = "## 추천대로 하고 있는 것";
+
+    /// <summary>The mark the recommended option carries right after its key.</summary>
+    public const string Recommended = "**(추천)**";
+
+    static readonly Regex Item = new(@"^- \*\*(?<title>.+?)\*\*", RegexOptions.CultureInvariant);
+    static readonly Regex Option = new(@"^(?<lead>[ \t]+- \[)(?<box>[ xX])(?<rest>\] (?<key>[0-9a-f]{4})(?<text>(\s.*)?))$", RegexOptions.CultureInvariant);
+    static readonly Regex Key = new(@"\b[0-9a-f]{4}\b", RegexOptions.CultureInvariant);
+
+    /// <summary>One option of an entry as the list holds it.</summary>
+    public sealed record Box(string Key, bool Ticked, bool Recommends, string Text, string Title, string Section, int Line);
+
+    [NstAction("decide", "keep a decision you made yourself by your recommendation in the owner's decision list, under 추천대로 하고 있는 것, so he can look back at it and tick another option: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason; give plain words only, since nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys")]
+    public static int Run(TextWriter output, string what, string taken, string others, string why)
+    {
+        var list = Recall.DecisionList();
+        var entry = Add(list, what, taken, others.ReplaceLineEndings("\n").Split('\n'), why, DateTime.Now);
+        output.WriteLine($"nst added to {list}:");
+        foreach (var line in entry) output.WriteLine(line);
+        return 0;
+    }
+
+    [NstAction("tick", "tick the option key in the owner's decision list, as he would by hand")]
+    public static int Tick(TextWriter output, string key) => Set(output, key, true);
+
+    [NstAction("untick", "untick the option key in the owner's decision list")]
+    public static int Untick(TextWriter output, string key) => Set(output, key, false);
+
+    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option; carry out a ticked option that is not the recommendation first")]
+    public static int Settle(TextWriter output, string key)
+    {
+        var list = Recall.DecisionList();
+        var removed = Settled(list, key);
+        output.WriteLine($"nst dropped from {list}:");
+        foreach (var line in removed) output.WriteLine(line);
+        return 0;
+    }
+
+    static int Set(TextWriter output, string key, bool ticked)
+    {
+        var list = Recall.DecisionList();
+        var line = Mark(list, key, ticked);
+        output.WriteLine($"nst {(ticked ? "ticked" : "unticked")} {key} in {list}:");
+        output.WriteLine(line);
+        return 0;
+    }
+
+    /// <summary>The words of an input as one line of the list: line ends become spaces and the Markdown marks of the form are left
+    /// out, so an input cannot break the entry's form.</summary>
+    static string Plain(string text, string name)
+    {
+        var plain = Regex.Replace(text.ReplaceLineEndings(" ").Replace("**", "").Replace("[ ]", "").Replace("[x]", ""), @"\s+", " ").Trim();
+        return plain.Length > 0 ? plain : throw new InvalidOperationException($"decide needs {name}, in plain words");
+    }
+
+    /// <summary>Adds one entry to list under Doing, built whole from the inputs, and returns its lines.</summary>
+    public static IReadOnlyList<string> Add(string list, string what, string taken, IEnumerable<string> others, string why, DateTime at)
+    {
+        var file = TextFile.Load(list);
+        var lines = Split(file.Text);
+        var used = Key.Matches(file.Text).Select(m => m.Value).ToHashSet();
+        var entry = new List<string> { $"- **{Plain(what, "what was decided")}**: {Plain(why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, nst decide)" };
+        entry.Add($"\t- [ ] {Fresh(used)} {Recommended} {Plain(taken, "the option taken")}");
+        foreach (var other in others.Where(o => o.Trim().Length > 0)) entry.Add($"\t- [ ] {Fresh(used)} {Plain(other, "an option not taken")}");
+        var (start, end) = Section(lines, Doing, list);
+        var last = Enumerable.Range(start + 1, end - start - 1).LastOrDefault(i => lines[i].Trim().Length > 0, start);
+        // Under an entry the new one follows at once; under the section's own words it follows a blank line, as the list's entries do.
+        var after = Item.IsMatch(lines[last]) || Option.IsMatch(lines[last]) ? entry : ["", .. entry];
+        lines.InsertRange(last + 1, after);
+        Save(file, lines);
+        return entry;
+    }
+
+    /// <summary>A key of four lowercase hex characters not in used, which then holds it.</summary>
+    static string Fresh(HashSet<string> used)
+    {
+        while (true)
+        {
+            var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(2)).ToLowerInvariant();
+            if (used.Add(key)) return key;
+        }
+    }
+
+    /// <summary>Sets the box of option key in list and returns its line; refused unless exactly one option holds key.</summary>
+    public static string Mark(string list, string key, bool ticked)
+    {
+        var file = TextFile.Load(list);
+        var lines = Split(file.Text);
+        var box = One(Boxes(lines), key, list);
+        var m = Option.Match(lines[box.Line]);
+        lines[box.Line] = m.Groups["lead"].Value + (ticked ? "x" : " ") + m.Groups["rest"].Value;
+        Save(file, lines);
+        return lines[box.Line];
+    }
+
+    /// <summary>Drops the entry of option key from list, its item line and option lines, once it is decided, and returns them.</summary>
+    public static IReadOnlyList<string> Settled(string list, string key)
+    {
+        var file = TextFile.Load(list);
+        var lines = Split(file.Text);
+        var boxes = Boxes(lines);
+        var box = One(boxes, key, list);
+        var siblings = boxes.Where(b => Owner(lines, b.Line) == Owner(lines, box.Line)).ToList();
+        var decided = siblings.Any(b => b.Ticked && b.Recommends) || (box.Section == Waiting && siblings.Any(b => b.Ticked));
+        if (!decided)
+            throw new InvalidOperationException(siblings.Any(b => b.Ticked)
+                ? $"the entry of {key} has a ticked option that is not its recommendation ({string.Join(", ", siblings.Where(b => b.Ticked).Select(b => b.Key))}); carry it out, and settle once its recommendation is ticked"
+                : $"no option of the entry of {key} is ticked, so it is not decided; an entry leaves the list only on his tick");
+        var from = Owner(lines, box.Line);
+        var to = from + 1;
+        while (to < lines.Count && (Option.IsMatch(lines[to]) || lines[to].Length > 0 && char.IsWhiteSpace(lines[to][0]) && lines[to].Trim().Length > 0)) to++;
+        var removed = lines.GetRange(from, to - from);
+        lines.RemoveRange(from, to - from);
+        Save(file, lines);
+        return removed;
+    }
+
+    /// <summary>The line of the item that owns the option at line.</summary>
+    static int Owner(List<string> lines, int line)
+    {
+        for (var i = line; i >= 0; i--) if (Item.IsMatch(lines[i])) return i;
+        throw new InvalidOperationException($"the option at line {line + 1} is under no item line");
+    }
+
+    static Box One(IReadOnlyList<Box> boxes, string key, string list)
+    {
+        var found = boxes.Where(b => b.Key == key.Trim()).ToList();
+        return found.Count switch
+        {
+            1 => found[0],
+            0 => throw new InvalidOperationException($"no option {key} in {list}"),
+            _ => throw new InvalidOperationException($"{found.Count} options hold key {key} in {list} (lines {string.Join(", ", found.Select(b => b.Line + 1))}); nst changes none of them"),
+        };
+    }
+
+    /// <summary>Every option box in the list's lines, with its item's title and its section.</summary>
+    public static List<Box> Boxes(IReadOnlyList<string> lines)
+    {
+        var boxes = new List<Box>();
+        var (section, title) = ("", "");
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (line.TrimEnd() == "%%") break;
+            if (line.StartsWith("## ", StringComparison.Ordinal)) (section, title) = (line.Trim(), "");
+            else if (Item.Match(line) is { Success: true } item) title = item.Groups["title"].Value;
+            else if (Option.Match(line) is { Success: true } m && title.Length > 0)
+            {
+                var text = m.Groups["text"].Value.Trim();
+                var recommends = text.StartsWith(Recommended, StringComparison.Ordinal);
+                boxes.Add(new(m.Groups["key"].Value, m.Groups["box"].Value != " ", recommends, recommends ? text[Recommended.Length..].Trim() : text, title, section, i));
+            }
+        }
+        return boxes;
+    }
+
+    /// <summary>The lines from section's heading to the next heading or the hidden block; refused when list has no such section.</summary>
+    static (int Start, int End) Section(List<string> lines, string section, string list)
+    {
+        var start = lines.FindIndex(l => l.Trim() == section);
+        if (start < 0) throw new InvalidOperationException($"{list} has no section {section}");
+        var end = lines.FindIndex(start + 1, l => l.StartsWith("## ", StringComparison.Ordinal) || l.TrimEnd() == "%%");
+        return (start, end < 0 ? lines.Count : end);
+    }
+
+    static List<string> Split(string text) => [.. text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')];
+
+    static void Save(TextFile file, List<string> lines) => file.Save(string.Join(file.Ending ?? "\n", lines));
+
+    /// <summary>Where nst keeps, per decision list, each ticked key it handed the producer and when: beside the machine file.</summary>
+    static string Handed() => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "decision-ticks.json");
+
+    /// <summary>The boxes of list whose tick changed since this was last called for it, as one block for the producer's engine, or
+    /// empty when none did; each ticked key is remembered with the time it was handed, and an unticked one is forgotten, so a box
+    /// he unticks and later ticks again is handed again, since each tick is his decision at that time.</summary>
+    public static string Ticks(string list) => Ticks(list, Handed(), DateTime.Now);
+
+    public static string Ticks(string list, string handedFile, DateTime now)
+    {
+        List<Box> boxes;
+        try { boxes = Boxes(Split(TextFile.Load(list).Text)); }
+        catch (InvalidOperationException e) { return $"nst could not read the ticks in {list}: {e.Message}\n"; }
+        var all = File.Exists(handedFile) ? JsonNode.Parse(File.ReadAllText(handedFile)) as JsonObject ?? [] : [];
+        var was = all[list] as JsonObject ?? [];
+        var ticked = boxes.Where(b => b.Ticked).GroupBy(b => b.Key).Select(g => g.First()).ToList();
+        var newly = ticked.Where(b => !was.ContainsKey(b.Key)).ToList();
+        var gone = was.Select(p => p.Key).Where(k => ticked.All(b => b.Key != k)).ToList();
+        if (newly.Count == 0 && gone.Count == 0) return "";
+        var kept = new JsonObject();
+        foreach (var b in ticked) kept[b.Key] = was[b.Key] is JsonValue v ? v.GetValue<string>() : now.ToString("o", CultureInfo.InvariantCulture);
+        all[list] = kept;
+        Directory.CreateDirectory(Path.GetDirectoryName(handedFile)!);
+        File.WriteAllText(handedFile, all.ToJsonString(), new UTF8Encoding(false));
+        var text = new StringBuilder($"His ticks in {list} changed since your last turn:\n");
+        foreach (var b in newly) text.AppendLine($"- ticked {b.Key}{(b.Recommends ? " (the recommendation)" : "")}: {b.Title}: {b.Text}");
+        foreach (var k in gone) text.AppendLine(boxes.FirstOrDefault(b => b.Key == k) is { } left ? $"- unticked {k}: {left.Title}: {left.Text}" : $"- {k} left the list (settled)");
+        text.AppendLine("Carry out each ticked option; once its recommendation is ticked, or under 체크해야 진행되는 것 once it is done, drop the entry with settle and its key. Change the list only through decide, tick, untick and settle.");
+        return text.ToString();
+    }
+}

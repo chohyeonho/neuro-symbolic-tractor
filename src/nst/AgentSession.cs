@@ -175,6 +175,8 @@ public static partial class AgentSession
                 line => FromOwner(line) ? Recall.Grounds(line) : "", Recall.DecisionList());
         // and the first pass of an episode for that line, so keeping one is a single remember call with only what needs judgment.
         if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => new EpisodeStore().FirstPass(line, act, at));
+        // and, first of all, his ticks in the decision list that changed since its last turn, read by nst from the file itself.
+        if (role == AgentPanes.ProducerTab) harness = harness.Watching(() => Decide.Ticks(Recall.DecisionList()));
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {
