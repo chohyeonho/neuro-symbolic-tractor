@@ -74,6 +74,9 @@
     <NstSetting Include="HomeWiki" Value=".wiki" />
     <NstSetting Include="TheoryFolders" Value="references;decisions" />
     <NstSetting Include="TheoryLimit" Value="3" />
+    <!-- How many hours back a line of his no answer has named stays in front of the producer: at the top of each tool result,
+         say, wait and lines. -->
+    <NstSetting Include="UnansweredHours" Value="24" />
     <!-- The list in Home's wiki where the owner decides by ticking one of an item's options, the only way besides a checked new fact
          that a judgment on that ground changes. -->
     <NstSetting Include="DecisionList" Value="wiki/정할 일.md" />
