@@ -969,6 +969,22 @@ public static class Tell
     /// <summary>Whether line is what tell sends: nothing but the full path of a file that exists, as the handoff and the producer recognise a report.</summary>
     public static bool Report(string line) =>
         line.Length > 0 && !line.Any(char.IsControl) && line == line.Trim() && Path.IsPathFullyQualified(line) && File.Exists(line);
+
+    /// <summary>How much of a result document nst hands the producer with its report; the rest it reads with read.</summary>
+    const int HandedChars = 20000;
+
+    /// <summary>What the producer's engine gets for line: for a report, the result document's text as nst reads it from disk
+    /// now, under its path, so the producer works from what the file holds and never from what a consumer said it holds; any
+    /// other line as it is.</summary>
+    public static string Handed(string line)
+    {
+        if (!Report(line)) return line;
+        string text;
+        try { text = File.ReadAllText(line).ReplaceLineEndings("\n").TrimEnd(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"{line}\n(nst could not read this result document: {e.Message})"; }
+        var cut = text.Length > HandedChars ? text[..HandedChars] + $"\n... {text.Length - HandedChars} more characters; read the rest with read" : text;
+        return $"{line}\nA consumer reported with this result document; nst read it from disk, and this is what it holds:\n{cut}";
+    }
 }
 
 /// <summary>A chat pane whose writes take one lock, so the chat window and the handoff never interleave their text.</summary>
