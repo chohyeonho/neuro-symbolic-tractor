@@ -21,6 +21,10 @@ public sealed class WindowLedger : IChatPane
     readonly Queue<string> lines = new();
     readonly object gate = new();
     long lastNs;
+    string? at;
+
+    /// <summary>When the message the lines ReadLine now returns was posted: one message is fed only once the last one's lines are all read.</summary>
+    public string? At => at;
 
     /// <summary>A pane over folder that looks for new lines every pollMs.</summary>
     public WindowLedger(string folder, int pollMs = 200)
@@ -55,6 +59,7 @@ public sealed class WindowLedger : IChatPane
             if (Read(id) is not { } msg) return false;
             Move(id);
             if ((string?)msg["text"] is not { } text) continue;
+            at = (string?)msg["at"];
             Feed(text);
             return true;
         }
@@ -89,7 +94,7 @@ public sealed class WindowLedger : IChatPane
     }
 
     /// <summary>The producer's word in the chat, as the owner calls it.</summary>
-    const string Producer = "생산";
+    const string Producer = HisLines.Producer;
 
     /// <summary>Who answered, as the chat names him: the producer by its word alone, since the time already tells its lines apart.</summary>
     static string Who(string head) => head.StartsWith(AgentPanes.ProducerTab + " [", StringComparison.Ordinal) ? Producer : head;
@@ -113,7 +118,7 @@ public sealed class WindowLedger : IChatPane
     }
 
     /// <summary>Writes one message whole under a name that sorts after every one before it, so the upper pane never reads half of one.</summary>
-    void Post(string kind, string who, string text)
+    internal void Post(string kind, string who, string text)
     {
         long ns;
         lock (gate) ns = lastNs = Math.Max((DateTime.UtcNow.Ticks - DateTime.UnixEpoch.Ticks) * 100, lastNs + 1);

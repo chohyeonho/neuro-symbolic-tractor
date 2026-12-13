@@ -16,9 +16,9 @@ public sealed record ChatLimits(int MessageMax, int DeliveryMs, int AnswerMs, in
 public enum ChatState { Typed, Sent, Delivered, Printed, Unanswered, Unsent, Unknown }
 
 /// <summary>One accepted message in the journal: its id, its text, its state, the transcript position it was sent after, why it
-/// ended badly, and the producer's session whose transcript that position is in.</summary>
+/// ended badly, the producer's session whose transcript that position is in, and when he posted it, yyyy-MM-dd HH:mm:ss, when the pane knows.</summary>
 /// <remarks>A Mark is journaled before each agent prompt call, so one below zero means no send was tried yet; a null Session is a mark from before the journal kept sessions.</remarks>
-public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null);
+public sealed record ChatRecord(long Id, string Text, ChatState State, long Mark, string? Reason = null, string? Session = null, string? At = null);
 
 /// <summary>One entry of the producer's transcript: who wrote it, its text, whether it ends the producer's turn, and the
 /// position of the owner's message it answers by the transcript's chain of lines, or null when the chain does not show it, and the line a reply sent the producer with tell.</summary>
@@ -36,6 +36,9 @@ public interface IChatPane
 
     /// <summary>Writes text to the pane; an IOException means the pane closed.</summary>
     void Write(string text);
+
+    /// <summary>When the message the last line ReadLine returned belongs to was posted, yyyy-MM-dd HH:mm:ss, or null when the pane keeps no time.</summary>
+    string? At => null;
 }
 
 /// <summary>The producer agent as the window reaches it; any call throws SessionGone once the agents' session is gone.</summary>
@@ -184,6 +187,7 @@ public sealed class ChatJournal(string file)
         var node = new JsonObject { ["id"] = r.Id, ["text"] = r.Text, ["state"] = r.State.ToString(), ["mark"] = r.Mark };
         if (r.Reason is not null) node["reason"] = r.Reason;
         if (r.Session is not null) node["session"] = r.Session;
+        if (r.At is not null) node["at"] = r.At;
         return node;
     }
 
@@ -196,6 +200,7 @@ public sealed class ChatJournal(string file)
             throw new InvalidOperationException($"a message has the unknown state {state}");
         var reason = (node as JsonObject)?["reason"] is not null ? Field<string>("reason") : null;
         var session = (node as JsonObject)?["session"] is not null ? Field<string>("session") : null;
-        return new(Field<long>("id"), Field<string>("text"), parsed, Field<long>("mark"), reason, session);
+        var at = (node as JsonObject)?["at"] is not null ? Field<string>("at") : null;
+        return new(Field<long>("id"), Field<string>("text"), parsed, Field<long>("mark"), reason, session, at);
     }
 }
