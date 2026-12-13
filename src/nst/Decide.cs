@@ -30,11 +30,13 @@ public static class Decide
     /// <summary>One option of an entry as the list holds it.</summary>
     public sealed record Box(string Key, bool Ticked, bool Recommends, string Text, string Title, string Section, int Line);
 
-    [NstAction("decide", "keep a decision you made yourself by your recommendation in the owner's decision list, under 추천대로 하고 있는 것, so he can look back at it and tick another option: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason; give plain words only, since nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys")]
+    [NstAction("decide", "keep a decision you made yourself by your recommendation in the owner's decision list, under 추천대로 하고 있는 것, so he can look back at it and tick another option: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason; give plain Korean words only, since he reads that list and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys")]
     public static int Run(TextWriter output, string what, string taken, string others, string why)
     {
         var list = Recall.DecisionList();
-        var entry = Add(list, what, taken, others.ReplaceLineEndings("\n").Split('\n'), why, DateTime.Now);
+        var options = others.ReplaceLineEndings("\n").Split('\n');
+        if (NotKorean(new(what, taken, [.. options.Where(o => o.Trim().Length > 0)], why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
+        var entry = Add(list, what, taken, options, why, DateTime.Now);
         output.WriteLine($"nst added to {list}:");
         foreach (var line in entry) output.WriteLine(line);
         return 0;
@@ -44,7 +46,7 @@ public static class Decide
     public sealed record Decision(string What, string Taken, IReadOnlyList<string> Others, string Why);
 
     /// <summary>How the decided input of order and say is written, for their help.</summary>
-    public const string DecidedInput = "decided, the decisions you made by your own recommendation for this work: none, or for each a block of lines what: what was decided, taken: the option you took, others: an option you did not take (one such line per option), why: the reason, the blocks apart by a blank line; nst writes each into his decision list under 추천대로 하고 있는 것 as decide does, before anything else, and prints its keys";
+    public const string DecidedInput = "decided, the decisions you made by your own recommendation for this work: none, or for each a block of lines what: what was decided, taken: the option you took, others: an option you did not take (one such line per option), why: the reason, the blocks apart by a blank line; nst writes each into his decision list under 추천대로 하고 있는 것 as decide does, before anything else, and prints its keys; write each in plain Korean, since he reads that list";
 
     static readonly Regex Field = new(@"^(?:[-*]\s+)?(?<name>what|taken|others?|why)\s*:\s*(?<text>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
@@ -80,9 +82,19 @@ public static class Decide
                 : throw new InvalidOperationException($"decided: decision {i + 1} needs exactly one {name}: line");
             var others = b.TryGetValue("others", out var o) ? o.Where(x => x.Length > 0).ToList() : [];
             if (others.Count == 0) throw new InvalidOperationException($"decided: decision {i + 1} needs at least one others: line, an option you did not take");
-            return new Decision(One("what"), One("taken"), others, One("why"));
+            var decision = new Decision(One("what"), One("taken"), others, One("why"));
+            return NotKorean(decision) is { } refused ? throw new InvalidOperationException($"decided: decision {i + 1}: {refused}") : decision;
         })];
     }
+
+    /// <summary>Why a decision cannot go into his decision list as written: the first of its what, taken, others and why that holds
+    /// no Hangul, since he reads that list and text he reads is Korean; null when each holds some. Names, paths and numbers inside
+    /// Korean text pass, and an empty field is left to the checks that need it.</summary>
+    public static string? NotKorean(Decision decision) =>
+        new[] { ("what", decision.What), ("taken", decision.Taken) }.Concat(decision.Others.Select(o => ("others", o))).Append(("why", decision.Why))
+            .Where(f => f.Item2.Trim().Length > 0 && !f.Item2.Any(c => c is >= '가' and <= '힣'))
+            .Select(f => $"{f.Item1} \"{ChatWindow.Line(f.Item2.Trim().Length > 60 ? f.Item2.Trim()[..60] + "…" : f.Item2.Trim())}\" holds no Korean: his decision list is read by him, so write {f.Item1} in plain Korean (names, paths and numbers inside it may stay as they are)")
+            .FirstOrDefault();
 
     /// <summary>Writes each decision into his decision list under Doing, as decide does, and returns each entry's lines.</summary>
     public static IReadOnlyList<IReadOnlyList<string>> Keep(IReadOnlyList<Decision> decisions, DateTime at)
