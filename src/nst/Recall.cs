@@ -33,12 +33,16 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         return [.. recalled.Take(limit)];
     }
 
-    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, then the lines of the text files under the work roots they recall", 2)]
+    [NstAction("recall", "print for his line, first the theory and October rule lines on its point, then his own earlier lines on it with their dates, then the dated episodes it, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, leaving out one a later episode corrects, then the lines of the text files under the work roots they recall", 2)]
     public static int Print(TextWriter output, string line, string act = "", string feeling = "None")
     {
+        if (Feelings.Named(feeling) is null) return PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), null!);
+        PrintPoints(output, line);
+        output.WriteLine("Episodes, each dated as it was remembered:");
         using var embedder = new Embedder();
         var code = PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), embedder);
         if (code != 0) return code;
+        output.WriteLine("Lines under the work roots:");
         var index = CorpusIndex.Shared();
         index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
         PrintLines(output, index, $"{line} {act}".Trim(), embedder, Settings.Positive("CorpusQuotes"));
@@ -58,7 +62,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         var recall = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
         foreach (var (episode, _, _) in recall.For(new(line, act, felt.Value), strategies.Strategy()))
         {
-            output.WriteLine($"{episode.Id} ({episode.Feeling})");
+            output.WriteLine($"{episode.Id} ({episode.Feeling}), {episode.At.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}");
             output.WriteLine($"  his line: {episode.Situation.Words}");
             output.WriteLine($"  cause: {episode.Cause}");
             output.WriteLine($"  instead: {episode.ShouldHaveDone}");
