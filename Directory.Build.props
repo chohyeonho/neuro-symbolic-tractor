@@ -74,6 +74,11 @@
     <NstSetting Include="HomeWiki" Value=".wiki" />
     <NstSetting Include="TheoryFolders" Value="references;decisions" />
     <NstSetting Include="TheoryLimit" Value="3" />
+    <!-- The folders of rule notes recall reads beside the wiki's theory folders, Home-relative or from ~: the October rules kept
+         in the wiki's raw folder and the references notes. -->
+    <NstSetting Include="RuleFolders" Value=".wiki/raw/1031_AA_rules;~/.claude/references" />
+    <!-- How many of his earlier lines recall prints for a line of his. -->
+    <NstSetting Include="HisLinesLimit" Value="3" />
     <!-- How many hours back a line of his no answer has named stays in front of the producer: at the top of each tool result,
          say, wait and lines. -->
     <NstSetting Include="UnansweredHours" Value="24" />

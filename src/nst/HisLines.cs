@@ -30,15 +30,16 @@ public static partial class HisLines
     /// <summary>The window folder of the agents' session that this folder's Home runs, nst's own.</summary>
     public static string Own(string folder) => WindowLedger.Folder(AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), folder)));
 
-    /// <summary>The whole messages of window posted from from on, oldest first; a file still being written is left out.</summary>
-    public static List<Message> Since(string window, DateTime from)
+    /// <summary>The whole messages of window posted from from on, oldest first; a file still being written is left out. hisOnly
+    /// leaves unopened every file whose name gives a kind no line of his has: out, mark, report and mail.</summary>
+    public static List<Message> Since(string window, DateTime from, bool hisOnly = false)
     {
         var msgs = Path.Combine(window, "msgs");
         var found = new List<Message>();
         if (!Directory.Exists(msgs)) return found;
         // Names sort by the time they were posted, so the files before from are never opened.
         var cut = ((from.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) * 100).ToString("D20", CultureInfo.InvariantCulture);
-        foreach (var name in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(n => string.CompareOrdinal(n, cut) >= 0).Order(StringComparer.Ordinal))
+        foreach (var name in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(n => string.CompareOrdinal(n, cut) >= 0 && !(hisOnly && n.Split('-') is [_, "out" or "mark" or "report" or "mail", ..])).Order(StringComparer.Ordinal))
         {
             JsonObject? m;
             try { m = JsonNode.Parse(File.ReadAllText(Path.Combine(msgs, name + ".json"))) as JsonObject; }
@@ -136,16 +137,20 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own")]
-    public static int Say(TextWriter output, string text, string window = "")
+    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none")]
+    public static int Say(TextWriter output, string text, string window = "", string decided = "")
     {
         var folder = Window(window);
         if (text.Trim().Length == 0) { output.WriteLine("say needs text"); return 1; }
         if (!Directory.Exists(Path.Combine(folder, "msgs"))) { output.WriteLine($"{folder} holds no chat window (no msgs folder)"); return 1; }
+        IReadOnlyList<IReadOnlyList<string>> kept;
+        try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         new WindowLedger(folder).Post("out", Producer, text);
         var block = Block(folder, DateTime.Now, FileActions.MaxChars - 200);
         output.Write(block);
         output.WriteLine($"said in {folder}");
+        foreach (var entry in kept) output.WriteLine("kept in his decision list:\n" + string.Join("\n", entry));
         return 0;
     }
 
