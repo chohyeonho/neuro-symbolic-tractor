@@ -39,13 +39,22 @@ public static class UnityActions
 
     sealed record Server(int Pid, int Port, string Token);
 
-    [NstAction("unity-test", "run the EditMode or PlayMode suite of a Unity checkout through its hidden editor and print the passed, failed and skipped counts with each failed test's name and message: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; the editor already up is reused, else one starts on a hidden desktop; a run that outlasts one call keeps going, and the same call again reads it", 8)]
-    public static int Test(TextWriter output, string checkout, string mode)
+    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, only with about 8 GB of memory free; one not ready within one call keeps starting, and the same call again waits on it", 8)]
+    public static int Editor(TextWriter output, string checkout)
+    {
+        if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-editor runs only on Windows, where the hidden editor starts"); return 1; }
+        var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
+        using var http = new HttpClient { Timeout = RequestTimeout };
+        if (Open(output, http, project, "unity-editor", Deadline()) is not { } server) return 1;
+        output.WriteLine($"the editor on {project} is ready: pid {server.Pid}, port {server.Port}");
+        return 0;
+    }
+
+    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; the editor already up is reused, else one starts on a hidden desktop; a run that outlasts one call keeps going, and the same call again reads it", 8)]
+    public static int Test(TextWriter output, string checkout, string mode, string filter = "", string kind = "Assembly")
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-test runs only on Windows, where the hidden editor starts"); return 1; }
         var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
-        var version = EditorVersion(project);
-        if (version is null) { output.WriteLine($"{project} is not a Unity project: it has no ProjectSettings/ProjectVersion.txt naming m_EditorVersion"); return 1; }
         var (serverMode, testMode) = mode.ToLowerInvariant() switch
         {
             "editmode" => ("editor", "EditMode"),
@@ -53,32 +62,101 @@ public static class UnityActions
             _ => ("", ""),
         };
         if (serverMode.Length == 0) { output.WriteLine($"mode is EditMode or PlayMode, not {mode}"); return 1; }
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(Settings.Positive("EngineToolTimeoutMs")) - Margin;
+        var filterType = kind.ToLowerInvariant() switch
+        {
+            "assembly" => "Assembly",
+            "category" => "Category",
+            "testname" => "TestName",
+            _ => "",
+        };
+        if (filterType.Length == 0) { output.WriteLine($"kind is Assembly, Category or TestName, not {kind}"); return 1; }
+        filter = filter.Trim();
+        var what = filter.Length == 0 ? $"every {testMode} test" : $"the {testMode} tests whose {filterType} names {filter}";
+        var deadline = Deadline();
         using var http = new HttpClient { Timeout = RequestTimeout };
+        if (Open(output, http, project, "unity-test", deadline) is not { } server) return 1;
 
+        if (Running(http, server, project, testMode, filter, filterType)) output.WriteLine($"a run of {what} is already going in this editor; reading it");
+        else
+        {
+            var parameters = new JsonObject { ["mode"] = serverMode, ["async-tests"] = true };
+            if (filter.Length > 0) { parameters["filter"] = filter; parameters["filter-type"] = filterType; }
+            var reply = Exec(http, server, "test run", parameters);
+            if (reply is not null && reply["success"]?.GetValue<bool>() != true)
+            {
+                output.WriteLine($"the editor did not start the run of {what}: {Said(reply)}");
+                return 1;
+            }
+            output.WriteLine($"started the run of {what} in {project}");
+        }
+        return Await(output, http, project, testMode, deadline);
+    }
+
+    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; the editor already up is reused, else one starts on a hidden desktop", 8)]
+    public static int Recompile(TextWriter output, string checkout)
+    {
+        if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-recompile runs only on Windows, where the hidden editor starts"); return 1; }
+        var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
+        var deadline = Deadline();
+        using var http = new HttpClient { Timeout = RequestTimeout };
+        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return 1;
+        var reply = Exec(http, server, "script recompile", new JsonObject());
+        var first = Text(reply?["result"]?["status"]);
+        if (first == "up_to_date") { output.WriteLine($"the scripts of {project} were already compiled; nothing needed compiling"); return 0; }
+        if (first == "failed" || reply is not null && reply["success"]?.GetValue<bool>() != true && first.Length == 0)
+        {
+            output.WriteLine($"the editor did not compile: {(reply is null ? "no answer" : Said(reply))}");
+            CompileErrors(output, project);
+            return 1;
+        }
+        output.WriteLine($"the editor of {project} is compiling its scripts");
+        while (true)
+        {
+            Thread.Sleep(3000);
+            // A compile that succeeds reloads the domain, which takes the server down for a while; the port file then names it again.
+            if (Up(project) is { } now && Exec(http, now, "script recompile_status", new JsonObject())?["result"] is JsonObject status)
+            {
+                var state = Text(status["status"]);
+                if (state is "completed" or "up_to_date")
+                {
+                    if (status["failed"]?.GetValue<bool>() == true || status["compilationFailed"]?.GetValue<bool>() == true)
+                    {
+                        output.WriteLine($"the compile of {project} failed");
+                        if (status["errors"] is JsonArray errors)
+                            foreach (var error in errors.Take(20)) output.WriteLine($"  {(error is JsonObject o ? Text(o["message"]) is { Length: > 0 } m ? m : o.ToJsonString() : Text(error))}");
+                        else CompileErrors(output, project);
+                        return 1;
+                    }
+                    output.WriteLine($"the scripts of {project} compiled ({state})");
+                    return 0;
+                }
+            }
+            if (DateTime.UtcNow > deadline)
+            {
+                output.WriteLine($"the compile of {project} is still going in the editor; call unity-recompile again with the same checkout to read it");
+                return 1;
+            }
+        }
+    }
+
+    /// <summary>When a call must end by itself: one tool call's cap less the margin.</summary>
+    static DateTime Deadline() => DateTime.UtcNow + TimeSpan.FromMilliseconds(Settings.Positive("EngineToolTimeoutMs")) - Margin;
+
+    /// <summary>The ready server of the editor that has project open, reusing a living one or starting one on the hidden desktop;
+    /// prints why and returns null when there is none by the deadline. action names the call to make again.</summary>
+    static Server? Open(TextWriter output, HttpClient http, string project, string action, DateTime deadline)
+    {
+        var version = EditorVersion(project);
+        if (version is null) { output.WriteLine($"{project} is not a Unity project: it has no ProjectSettings/ProjectVersion.txt naming m_EditorVersion"); return null; }
         var started = 0;
         if (Up(project) is { } up) output.WriteLine($"reusing the editor already up on {project}: pid {up.Pid}, port {up.Port}");
         else if (Held(project)) output.WriteLine($"a Unity editor already has {project} open; waiting for its pipeline server");
         else
         {
             started = Start(output, project, version);
-            if (started == 0) return 1;
+            if (started == 0) return null;
         }
-        var server = Ready(output, http, project, started, deadline);
-        if (server is null) return 1;
-
-        if (Running(http, server, project, testMode)) output.WriteLine($"a {testMode} run of the whole suite is already going in this editor; reading it");
-        else
-        {
-            var reply = Exec(http, server, "test run", new JsonObject { ["mode"] = serverMode, ["async-tests"] = true });
-            if (reply is not null && reply["success"]?.GetValue<bool>() != true)
-            {
-                output.WriteLine($"the editor did not start the {testMode} run: {Said(reply)}");
-                return 1;
-            }
-            output.WriteLine($"started the {testMode} run of every {testMode} test in {project}");
-        }
-        return Await(output, http, project, testMode, deadline);
+        return Ready(output, http, project, started, action, deadline);
     }
 
     /// <summary>Polls the run's status until it ends or the deadline comes, then prints its counts and each failed test.</summary>
@@ -110,6 +188,7 @@ public static class UnityActions
             return 1;
         }
         int total = Int(summary["total"]), passed = Int(summary["passed"]), failed = Int(summary["failed"]), skipped = Int(summary["skipped"]), inconclusive = Int(summary["inconclusive"]);
+        output.WriteLine($"result file: {Path.Combine(project, "Temp", "pipeline_test_status.json")}");
         output.WriteLine($"{testMode} on {project}: {total} tests, {passed} passed, {failed} failed, {skipped} skipped, {inconclusive} inconclusive ({state})");
         if (status["results"] is JsonArray results)
             foreach (var result in results.OfType<JsonObject>().Where(r => Text(r["status"]) == "Failed"))
@@ -123,18 +202,20 @@ public static class UnityActions
         return total > 0 && failed == 0 && state == "completed" ? 0 : 1;
     }
 
-    /// <summary>Whether this editor is already running the whole suite of testMode, started by an earlier call, so it is read and not started again.</summary>
-    static bool Running(HttpClient http, Server server, string project, string testMode)
+    /// <summary>Whether this editor is already running the tests of testMode that filter of filterType names (the whole suite when
+    /// filter is empty), started by an earlier call, so it is read and not started again.</summary>
+    static bool Running(HttpClient http, Server server, string project, string testMode, string filter, string filterType)
     {
         JsonNode? request;
         try { request = JsonNode.Parse(ReadShared(Path.Combine(project, "Temp", "pipeline_test_request.json"))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return false; }
-        if (request is null || Text(request["mode"]) != testMode || Text(request["filter"]).Length > 0 || request["allModes"]?.GetValue<bool>() == true) return false;
+        if (request is null || Text(request["mode"]) != testMode || Text(request["filter"]) != filter || request["allModes"]?.GetValue<bool>() == true) return false;
+        if (filter.Length > 0 && !string.Equals(Text(request["filterType"]), filterType, StringComparison.OrdinalIgnoreCase)) return false;
         return Exec(http, server, "test status", new JsonObject { ["detail"] = "summary" })?["result"]?["status"] is { } state && Text(state) == "running";
     }
 
     /// <summary>Waits until the checkout's pipeline server answers ready, and returns it; prints why and returns null when it does not.</summary>
-    static Server? Ready(TextWriter output, HttpClient http, string project, int started, DateTime deadline)
+    static Server? Ready(TextWriter output, HttpClient http, string project, int started, string action, DateTime deadline)
     {
         while (true)
         {
@@ -156,7 +237,7 @@ public static class UnityActions
             }
             if (DateTime.UtcNow > deadline)
             {
-                output.WriteLine($"the editor on {project} is not ready yet; call unity-test again with the same checkout and mode, which waits on the same editor");
+                output.WriteLine($"the editor on {project} is not ready yet; call {action} again with the same inputs, which waits on the same editor");
                 CompileErrors(output, project);
                 return null;
             }
