@@ -45,7 +45,7 @@ public static class UnityActions
 
     sealed record Server(int Pid, int Port, string Token);
 
-    [NstAction("unity-test", "run the EditMode or PlayMode suite of a Unity checkout through its hidden editor and print the passed, failed and skipped counts with each failed test's name and message: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; the editor already up is reused, else one starts on a hidden desktop, writing its log to the checkout's Logs/Editor.log; an editor that ends before its server is up is shown with that log's error lines and last lines, and with the editor that holds the checkout's lock file, if one does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
+    [NstAction("unity-test", "run the EditMode or PlayMode suite of a Unity checkout through its hidden editor and print the passed, failed and skipped counts with each failed test's name and message: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; the editor already up is reused, else one starts on a hidden desktop, writing its log under nst's state (unity-logs beside the machine file); an editor that ends before its server is up is shown with that log's error lines and last lines, and with the editor that holds the checkout's lock file, if one does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
     public static int Test(TextWriter output, string checkout, string mode)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-test runs only on Windows, where the hidden editor starts"); return 1; }
@@ -63,14 +63,22 @@ public static class UnityActions
         using var http = new HttpClient { Timeout = RequestTimeout };
 
         var started = 0;
-        if (Up(project) is { } up) output.WriteLine($"reusing the editor already up on {project}: pid {up.Pid}, port {up.Port}");
-        else if (Held(project)) output.WriteLine($"another Unity editor holds {LockFile(project)}, so it has {project} open; waiting for its pipeline server");
-        else
+        var desktop = IntPtr.Zero;
+        Server? server;
+        try
         {
-            started = Start(output, project, version);
-            if (started == 0) return 1;
+            if (Up(project) is { } up) output.WriteLine($"reusing the editor already up on {project}: pid {up.Pid}, port {up.Port}");
+            else if (Held(project)) output.WriteLine($"another Unity editor holds {LockFile(project)}, so it has {project} open; waiting for its pipeline server");
+            else
+            {
+                started = Start(output, project, version, out desktop);
+                if (started == 0) return 1;
+            }
+            server = Ready(output, http, project, started, deadline);
         }
-        var server = Ready(output, http, project, started, deadline);
+        // The hidden desktop stays open until the editor's server answers or the editor ends: a desktop goes away with its last
+        // handle, and an editor whose first thread has not yet attached to it when it goes dies before it writes a log line.
+        finally { if (desktop != IntPtr.Zero) CloseDesktop(desktop); }
         if (server is null) return 1;
 
         if (Running(http, server, project, testMode)) output.WriteLine($"a {testMode} run of the whole suite is already going in this editor; reading it");
@@ -200,9 +208,10 @@ public static class UnityActions
         foreach (var error in errors) output.WriteLine($"  {error.Trim()}");
     }
 
-    /// <summary>The log the hidden editor writes, in the checkout's own Logs folder, since Unity's default log lies in the user's
-    /// AppData, outside what nst may read.</summary>
-    static string LogFile(string project) => Path.Combine(project, "Logs", "Editor.log");
+    /// <summary>The log the hidden editor writes, one per checkout under nst's state beside the machine file, so nst always reads
+    /// it: Unity's default log lies in the user's AppData, outside what nst may read, and nst writes no file into the checkout.</summary>
+    static string LogFile(string project) =>
+        Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "unity-logs", Path.GetFileName(project) + ".log");
 
     /// <summary>The file an editor that has the project open keeps locked.</summary>
     static string LockFile(string project) => Path.Combine(project, "Temp", "UnityLockfile");
@@ -248,10 +257,12 @@ public static class UnityActions
         return null;
     }
 
-    /// <summary>Starts the project's editor on the hidden desktop, outside the session's job when Windows allows, writing its log to
-    /// the checkout's Logs folder, and returns its process id, or 0 after printing why it did not start.</summary>
-    static int Start(TextWriter output, string project, string version)
+    /// <summary>Starts the project's editor on the hidden desktop, outside the session's job when Windows allows, writing its log
+    /// under nst's state, and returns its process id, or 0 after printing why it did not start; desktop is the hidden desktop's
+    /// handle, which the caller closes once the editor's server answers or the editor ends.</summary>
+    static int Start(TextWriter output, string project, string version, out IntPtr desktop)
     {
+        desktop = IntPtr.Zero;
         var exe = Path.Combine(HubEditors, version, "Editor", "Unity.exe");
         if (!File.Exists(exe)) { output.WriteLine($"the editor {version} that {project} names is not installed: there is no {exe}"); return 0; }
         var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
@@ -262,19 +273,17 @@ public static class UnityActions
         }
         var log = LogFile(project);
         Directory.CreateDirectory(Path.GetDirectoryName(log)!);
-        var desktop = CreateDesktopW(HiddenDesktop, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero);
-        if (desktop == IntPtr.Zero) { output.WriteLine($"cannot make the hidden desktop {HiddenDesktop} (error {Marshal.GetLastPInvokeError()})"); return 0; }
-        try
-        {
-            var line = $"\"{exe}\" -projectPath \"{project}\" -logFile \"{log}\" {EditorFlags}";
-            var pid = Create(line, project, BreakawayFromJob | NewProcessGroup);
-            // A job that does not let its processes break away refuses the flag; the editor then starts inside it.
-            if (pid == 0 && Marshal.GetLastPInvokeError() == AccessDenied) pid = Create(line, project, NewProcessGroup);
-            if (pid == 0) { output.WriteLine($"cannot start {exe} (error {Marshal.GetLastPInvokeError()})"); return 0; }
-            output.WriteLine($"started the hidden editor {version} on {project}: pid {pid}, desktop {HiddenDesktop}, log {log}, flags {EditorFlags}");
-            return pid;
-        }
-        finally { CloseDesktop(desktop); }
+        var made = CreateDesktopW(HiddenDesktop, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero);
+        if (made == IntPtr.Zero) { output.WriteLine($"cannot make the hidden desktop {HiddenDesktop} (error {Marshal.GetLastPInvokeError()})"); return 0; }
+        var line = $"\"{exe}\" -projectPath \"{project}\" -logFile \"{log}\" {EditorFlags}";
+        var pid = Create(line, project, BreakawayFromJob | NewProcessGroup);
+        // A job that does not let its processes break away refuses the flag; the editor then starts inside it.
+        var inJob = pid == 0 && Marshal.GetLastPInvokeError() == AccessDenied;
+        if (inJob) pid = Create(line, project, NewProcessGroup);
+        if (pid == 0) { output.WriteLine($"cannot start {exe} (error {Marshal.GetLastPInvokeError()})"); CloseDesktop(made); return 0; }
+        desktop = made;
+        output.WriteLine($"started the hidden editor {version} on {project}: pid {pid}, desktop {HiddenDesktop}{(inJob ? " (inside this session's job, which refused breakaway)" : "")}, log {log}, flags {EditorFlags}");
+        return pid;
     }
 
     static int Create(string line, string folder, uint flags)
