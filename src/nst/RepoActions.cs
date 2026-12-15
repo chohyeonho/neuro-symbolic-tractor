@@ -24,11 +24,43 @@ public static class RepoActions
         return Program(output, "dotnet", ["build", full]);
     }
 
-    [NstAction("install-build", "install the nst built from the current folder, a checkout of nst: dotnet run --project src/nst -c Release -- install, so a session can install the branch it built", 3)]
+    [NstAction("install-build", "install the nst built from the current folder, a checkout of nst: first it fetches origin and merges the origin branch this one follows (its upstream, else the origin branch of its name, else origin's InstallBranch, as for a detached HEAD), so an install never drops work another session pushed; a merge that conflicts is undone, its files are named and nothing is installed; then dotnet run --project src/nst -c Release -- install", 3)]
     public static int InstallBuild(TextWriter output)
     {
         if (!File.Exists(Path.Combine(Environment.CurrentDirectory, "src", "nst", "nst.csproj"))) { output.WriteLine($"{Environment.CurrentDirectory} is not a checkout of nst: it has no src/nst/nst.csproj"); return 1; }
+        if (MergeOrigin(output) is not 0) return 1;
         return Program(output, "dotnet", ["run", "--project", "src/nst", "-c", "Release", "--", "install"]);
+    }
+
+    /// <summary>Fetches origin and merges the origin branch the current branch follows into it, before an install, so two sessions
+    /// that install from their own branches never drop each other's pushed work (03:19, order 2123). 0 when merged or already in;
+    /// else it prints why, leaves the checkout as it was and returns 1.</summary>
+    static int MergeOrigin(TextWriter output)
+    {
+        var (fetched, fetchText) = Run("git", ["fetch", "origin"]);
+        if (fetched != 0) { output.WriteLine("install-build: git fetch origin failed, so nothing was installed:"); Print(output, fetchText); return 1; }
+        var (changed, dirty) = Run("git", ["status", "--porcelain", "--untracked-files=no"]);
+        if (changed != 0 || dirty.Length > 0) { output.WriteLine("install-build: the checkout has uncommitted changes; commit them first, so the merge of origin cannot mix with them; nothing was installed"); Print(output, dirty); return 1; }
+        var target = Follows();
+        if (target is null) { output.WriteLine($"install-build: no origin branch to merge: not the upstream, not origin/<this branch>, not origin/{Settings.Value("InstallBranch")}; nothing was installed"); return 1; }
+        var (merged, mergeText) = Run("git", ["merge", "--no-edit", target]);
+        if (merged == 0) { output.WriteLine($"install-build: merged {target}: {mergeText.ReplaceLineEndings("\n").Split('\n')[0]}"); return 0; }
+        var (_, conflicted) = Run("git", ["diff", "--name-only", "--diff-filter=U"]);
+        Run("git", ["merge", "--abort"]);
+        output.WriteLine($"install-build: merging {target} conflicts, so the merge was undone and nothing was installed; merge it by hand, settle these files, commit, and install again:");
+        Print(output, conflicted.Length > 0 ? conflicted : mergeText);
+        return 1;
+    }
+
+    /// <summary>The origin branch the current branch follows: its upstream, else origin/ and its name, else origin's InstallBranch;
+    /// null when none of them is on origin.</summary>
+    static string? Follows()
+    {
+        bool Exists(string reference) => Run("git", ["rev-parse", "--verify", "--quiet", reference + "^{commit}"]).Code == 0;
+        if (Run("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]) is (0, { Length: > 0 } upstream) && Exists(upstream)) return upstream;
+        if (Run("git", ["symbolic-ref", "--quiet", "--short", "HEAD"]) is (0, { Length: > 0 } branch) && Exists("origin/" + branch)) return "origin/" + branch;
+        var install = "origin/" + Settings.Value("InstallBranch");
+        return Exists(install) ? install : null;
     }
 
     [NstAction("commit","commit every change of the current folder's repository, new files too, with message as the whole commit message, stored as written", 3)]
