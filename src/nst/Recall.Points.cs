@@ -173,6 +173,9 @@ public sealed partial class Recall
     /// <summary>Prints the rule lines, then his earlier lines, that line recalls, each under its head; a head with none says so.</summary>
     static void PrintPoints(TextWriter output, string line)
     {
+        // nst's principles come first, as theory that bears on any line, so every reader of recall, skim's window too, has them.
+        output.WriteLine("Principles:");
+        foreach (var principle in PrincipleLines.Shown(Actions.Principles)) output.WriteLine("- " + PrincipleLines.Title(principle));
         output.WriteLine("Theory and October rules on this point:");
         var rules = Points(line, RuleLines(), Settings.Positive("TheoryLimit"));
         if (rules.Count == 0) output.WriteLine("  (none names his words)");
