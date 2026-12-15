@@ -169,13 +169,21 @@ public static class PrActions
         return code;
     }
 
-    [NstAction("pr-check", "run the PR check on pull request pr of the current folder's repository and print what it found; judge, as --judge, adds the judged checks of the body's claims, the issues it touches and the stored principles", 3)]
-    public static int PrCheck(TextWriter output, string pr, string judge = "")
+    [NstAction("pr-check", "run the PR check in the current folder's repository and print what it found, one finding a line, exiting 1 when there is any: pr is a pull request's number, or several as 12,13, read from GitHub with its CI; or base...head, two refs, checked without GitHub against body, the PR body's file, skipping CI and comments; judge, as --judge, asks Jev in Blk about each pair of tests where one holds every call and assertion of the other, and drops the pairs it judges to guard different behaviour", 3)]
+    public static int PrCheck(TextWriter output, string pr, string judge = "", string body = "")
     {
-        if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
         if (judge.Length > 0 && judge != "--judge") { output.WriteLine($"nst: judge is {judge}: give --judge or leave it out"); return 1; }
+        string[] judged = judge.Length > 0 ? ["--judge"] : [];
         // nst's own check, so nst stands without skim: skim may call nst, never the reverse.
-        return Nst.PrCheck.Run(["--repo", Environment.CurrentDirectory, "--pr", pr, .. judge.Length > 0 ? new[] { "--judge" } : []], output);
+        if (pr.Split(',') is var numbers && numbers.All(IsNumber))
+            return Nst.PrCheck.Run(["--repo", Environment.CurrentDirectory, "--pr", pr, .. judged], output);
+        if (pr.Split("...") is [{ Length: > 0 } from, { Length: > 0 } to] && !pr.StartsWith('-'))
+        {
+            if (body.Length == 0 || !File.Exists(Path.GetFullPath(body))) { output.WriteLine($"nst: body is \"{body}\": give the PR body's file to check base...head without GitHub"); return 1; }
+            return Nst.PrCheck.Run(["--repo", Environment.CurrentDirectory, "--head", to, "--base", from, "--body-file", Path.GetFullPath(body), .. judged], output);
+        }
+        output.WriteLine($"nst: pr is {pr}: give the pull request's number, several as 12,13, or base...head with body");
+        return 1;
     }
 
     static void PrintRound(TextWriter output, string repo, string pr, int round, JsonObject review)
