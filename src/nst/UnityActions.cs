@@ -14,7 +14,7 @@ namespace Nst;
 /// nothing and no result file is read; a run longer than one call keeps going in the editor, and the same call again reads it
 /// instead of starting it twice.</remarks>
 [SupportedOSPlatform("windows")]
-public static class UnityActions
+public static partial class UnityActions
 {
     /// <summary>Where Unity Hub installs an editor version.</summary>
     const string HubEditors = @"C:\Program Files\Unity\Hub\Editor";
@@ -274,6 +274,7 @@ public static class UnityActions
         foreach (var error in errors.Take(ErrorLines)) output.WriteLine($"  {error}");
         output.WriteLine($"the last {Math.Min(LastLines, lines.Length)} lines of {log}:");
         foreach (var line in lines.TakeLast(LastLines)) output.WriteLine($"  {line}");
+        if (lines.Any(l => l.Contains("error CS", StringComparison.Ordinal))) NugetHint(output, project);
     }
 
     /// <summary>Prints the compile errors the project's editor log holds, since a project that does not compile loads no pipeline server.</summary>
@@ -286,12 +287,15 @@ public static class UnityActions
         if (errors.Count == 0) return;
         output.WriteLine($"compile errors in {LogFile(project)}:");
         foreach (var error in errors) output.WriteLine($"  {error.Trim()}");
+        NugetHint(output, project);
     }
 
     /// <summary>The log the hidden editor writes, one per checkout under nst's state beside the machine file, so nst always reads
     /// it: Unity's default log lies in the user's AppData, outside what nst may read, and nst writes no file into the checkout.</summary>
-    static string LogFile(string project) =>
-        Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "unity-logs", Path.GetFileName(project) + ".log");
+    static string LogFile(string project) => Path.Combine(StateDir(), "unity-logs", Path.GetFileName(project) + ".log");
+
+    /// <summary>nst's state folder, the one that holds the machine file.</summary>
+    static string StateDir() => Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!;
 
     /// <summary>The file an editor that has the project open keeps locked.</summary>
     static string LockFile(string project) => Path.Combine(project, "Temp", "UnityLockfile");
