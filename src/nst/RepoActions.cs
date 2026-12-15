@@ -43,6 +43,96 @@ public static class RepoActions
     /// <remarks>The branch is named in full, refs/heads/, so a push from a detached HEAD, as in a worktree, still makes the branch.</remarks>
     public static int Push(TextWriter output, string branch) => Program(output, "git", ["push", "origin", "HEAD:refs/heads/" + branch]);
 
+    [NstAction("log", "list the commits of the current folder's repository that are in to and not in from, oldest first, one line each: short id, parent ids (two for a merge), date, subject; first, a number from 1, starts the list at that commit when it is longer than one call prints", 3)]
+    public static int Log(TextWriter output, string from, string to, string first = "1")
+    {
+        if (Refused(output, ("from", from), ("to", to))) return 1;
+        if (!int.TryParse(first, out var start) || start < 1) { output.WriteLine($"first is {first}: give a number from 1"); return 1; }
+        var (code, text) = Run("git", ["log", "--reverse", "--date=format:%Y-%m-%d %H:%M", "--format=%h %p %ad %s", $"{from}..{to}", "--"]);
+        if (code != 0) { Print(output, text); return code; }
+        string[] lines = text.Length == 0 ? [] : text.ReplaceLineEndings("\n").Split('\n');
+        output.WriteLine($"{lines.Length} commits in {to} and not in {from}, oldest first; from commit {start}:");
+        return Head(output, [.. lines.Skip(start - 1).Select((l, i) => $"{start + i}. {l}")]);
+    }
+
+    [NstAction("show", "show one commit of the current folder's repository: without path, its full id, author, date, whole message and the files it changed with their counts; with path, its change to that file as a patch", 3)]
+    public static int Show(TextWriter output, string commit, string path = "")
+    {
+        if (Refused(output, ("commit", commit))) return 1;
+        var (code, text) = path.Length == 0
+            ? Run("git", ["show", "--stat=200", "--format=%H%nparents %P%n%an %ad%n%n%B", commit, "--"])
+            : Run("git", ["show", "--format=%H %s", commit, "--", path]);
+        return code != 0 ? Fail(output, code, text) : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [NstAction("fetch", "fetch every branch of origin into the current folder's repository, so its origin/ branches are as origin holds them now", 3)]
+    public static int Fetch(TextWriter output) => Program(output, "git", ["fetch", "origin"]);
+
+    [NstAction("branch", "make branch name in the current folder's repository from the commit or branch from, such as origin/develop, and switch the current folder to it; refused when the folder holds an uncommitted change", 3)]
+    public static int Branch(TextWriter output, string name, string from) =>
+        Refused(output, ("name", name), ("from", from)) ? 1 : Program(output, "git", ["switch", "-c", name, from]);
+
+    [NstAction("switch", "switch the current folder to branch, a branch of its repository that exists, such as one branch made earlier", 3)]
+    public static int Switch(TextWriter output, string branch) =>
+        Refused(output, ("branch", branch)) ? 1 : Program(output, "git", ["switch", branch]);
+
+    [NstAction("cherry-pick", "apply commit onto the current branch of the current folder as a new commit with its message; for a merge commit, parent names which parent's side it is applied against, 1 for the branch it was merged into; on a conflict the files show it: fix them and commit, which ends the pick, or cherry-pick-abort", 3)]
+    public static int CherryPick(TextWriter output, string commit, string parent = "")
+    {
+        if (Refused(output, ("commit", commit))) return 1;
+        if (parent.Length == 0) return Program(output, "git", ["cherry-pick", commit]);
+        return parent.All(char.IsAsciiDigit) && parent != "0" ? Program(output, "git", ["cherry-pick", "-m", parent, commit])
+            : Fail(output, 1, $"parent is {parent}: give the parent's number, such as 1");
+    }
+
+    [NstAction("cherry-pick-abort", "give up the cherry-pick under way in the current folder, putting the branch back as it was before it", 3)]
+    public static int CherryPickAbort(TextWriter output) => Program(output, "git", ["cherry-pick", "--abort"]);
+
+    [NstAction("pr-view", "print pull request pr of the current folder's repository: its title, state, branches, body and comments", 3)]
+    public static int PrView(TextWriter output, string pr)
+    {
+        if (!IsNumber(pr)) return Fail(output, 1, $"pr is {pr}: give the pull request's number");
+        var (code, text) = Run("gh", ["pr", "view", pr, "--comments"]);
+        return code != 0 ? Fail(output, code, text) : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [NstAction("pr-diff", "print the change pull request pr of the current folder's repository makes, as a patch; names, as --name-only, prints only the files it changes", 3)]
+    public static int PrDiff(TextWriter output, string pr, string names = "")
+    {
+        if (!IsNumber(pr)) return Fail(output, 1, $"pr is {pr}: give the pull request's number");
+        if (names.Length > 0 && names != "--name-only") return Fail(output, 1, $"names is {names}: give --name-only or leave it out");
+        var (code, text) = Run("gh", names.Length > 0 ? ["pr", "diff", pr, "--name-only"] : ["pr", "diff", pr]);
+        return code != 0 ? Fail(output, code, text) : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    static bool IsNumber(string text) => text.Length > 0 && text.All(char.IsAsciiDigit);
+
+    /// <summary>Whether an input that git reads as a name is refused, saying why: an empty one, or one starting with a dash, which git
+    /// would read as a flag.</summary>
+    static bool Refused(TextWriter output, params (string Name, string Value)[] inputs)
+    {
+        foreach (var (name, value) in inputs)
+        {
+            if (value.Trim().Length == 0) { output.WriteLine($"{name} is empty: give a branch, commit or ref"); return true; }
+            if (value.StartsWith('-')) { output.WriteLine($"{name} is {value}: a name starting with a dash is read by git as a flag"); return true; }
+        }
+        return false;
+    }
+
+    static int Fail(TextWriter output, int code, string text) { Print(output, text); return code; }
+
+    /// <summary>Prints the first lines that fit the output caps, since a list or a patch is read from its start, and says how many
+    /// were left out.</summary>
+    static int Head(TextWriter output, IReadOnlyList<string> lines)
+    {
+        var (room, chars) = (Actions.MaxOutputLines - Actions.ReasonLines - 2, Actions.MaxOutputChars - Actions.ReasonChars - 200);
+        var (kept, used) = (0, 0);
+        while (kept < lines.Count && kept < room && used + lines[kept].Length + 1 <= chars) used += lines[kept++].Length + 1;
+        foreach (var line in lines.Take(kept)) output.WriteLine(line);
+        if (kept < lines.Count) output.WriteLine($"... {lines.Count - kept} more lines left out");
+        return 0;
+    }
+
     static int Program(TextWriter output, string program, IReadOnlyList<string> args)
     {
         var (code, text) = Run(program, args);

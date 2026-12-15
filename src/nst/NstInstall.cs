@@ -59,6 +59,8 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
             {
                 if (File.Exists(exe))
                 {
+                    // Each install keeps the nst it replaces as nst.exe.bak-HHmm, so going back is one rename.
+                    File.Copy(exe, $"{exe}.bak-{DateTime.Now:HHmm}", overwrite: true);
                     var old = $"{exe}.old-{Guid.NewGuid():N}";
                     File.Move(exe, old);
                     aside = old;
