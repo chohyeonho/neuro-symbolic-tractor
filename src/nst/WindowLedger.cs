@@ -117,8 +117,9 @@ public sealed class WindowLedger : IChatPane
         return found;
     }
 
-    /// <summary>Writes one message whole under a name that sorts after every one before it, so the upper pane never reads half of one.</summary>
-    internal void Post(string kind, string who, string text)
+    /// <summary>Writes one message whole under a name that sorts after every one before it, so the upper pane never reads half of one,
+    /// and returns its id.</summary>
+    internal string Post(string kind, string who, string text)
     {
         long ns;
         lock (gate) ns = lastNs = Math.Max((DateTime.UtcNow.Ticks - DateTime.UnixEpoch.Ticks) * 100, lastNs + 1);
@@ -130,5 +131,6 @@ public sealed class WindowLedger : IChatPane
         var part = Path.Combine(msgs, id + ".part");
         File.WriteAllText(part, msg.ToJsonString(), new UTF8Encoding(false));
         File.Move(part, Path.Combine(msgs, id + ".json"));
+        return id;
     }
 }

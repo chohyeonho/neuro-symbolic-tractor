@@ -82,6 +82,10 @@
     <!-- How many hours back a line of his no answer has named stays in front of the producer: at the top of each tool result,
          say, wait and lines. -->
     <NstSetting Include="UnansweredHours" Value="24" />
+    <!-- An answer names one line of his by the line's full time HH:MM:SS (order 2116), so one answer never clears two lines of the
+         same minute. Answers posted before this time named only HH:MM and keep counting for every line of that minute, as the
+         ledger has them. -->
+    <NstSetting Include="MinuteAnswersUntil" Value="2026-12-16 03:50:00" />
     <!-- The list in Home's wiki where the owner decides by ticking one of an item's options, the only way besides a checked new fact
          that a judgment on that ground changes. -->
     <NstSetting Include="DecisionList" Value="wiki/정할 일.md" />

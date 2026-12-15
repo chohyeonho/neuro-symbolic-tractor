@@ -58,9 +58,12 @@ public static partial class HisLines
         var all = Since(window, from.AddDays(-1)).Where(m => m.At <= now).ToList();
         var his = all.Where(m => m.His).ToList();
         var answered = new HashSet<string>(StringComparer.Ordinal);
+        var minutesUntil = MinuteAnswersUntil();
         foreach (var answer in all.Where(m => m.Answer))
             foreach (var (hours, minute, second) in Named(answer.Text))
             {
+                // A time without its second names no line, unless the answer is one of the old ones the ledger keeps as they were.
+                if (second is null && answer.At >= minutesUntil) continue;
                 var named = his.Where(h => h.At <= answer.At && hours.Contains(h.At.Hour) && h.At.Minute == minute && (second is null || h.At.Second == second)).ToList();
                 if (named.Count == 0) continue;
                 // A time names the lines of the latest day it fits, not yesterday's line at the same minute.
@@ -69,6 +72,13 @@ public static partial class HisLines
             }
         return [.. his.Where(h => h.At >= from && !answered.Contains(h.Id))];
     }
+
+    /// <summary>Until when an answer naming only HH:MM still answers every line of his in that minute, as the MinuteAnswersUntil
+    /// setting says; from then on an answer names a line only by its full HH:MM:SS.</summary>
+    static DateTime MinuteAnswersUntil() =>
+        DateTime.TryParseExact(Settings.Value("MinuteAnswersUntil"), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var until)
+            ? until
+            : throw new InvalidOperationException("MinuteAnswersUntil in Directory.Build.props is not yyyy-MM-dd HH:mm:ss");
 
     /// <summary>The times text names, each as the hours it may mean (3시 may be 15:00), its minute, and its second when given.</summary>
     static IEnumerable<(int[] Hours, int Minute, int? Second)> Named(string text)
@@ -103,7 +113,7 @@ public static partial class HisLines
         var shown = open.Select(h => Shown(h) + (rules ? Theory(h.Text, notes) : "")).ToList();
         var left = 0;
         while (left < shown.Count - 1 && shown.Skip(left).Sum(s => s.Length + 1) > max) left++;
-        var head = new StringBuilder($"Lines of his no answer of yours has named yet, oldest first; each stays here until a say names its time, as {open[^1].At:HH:mm}:\n");
+        var head = new StringBuilder($"Lines of his no answer of yours has named yet, oldest first; each stays here until a say names its full time at the start of the answer, as {open[^1].At:HH:mm:ss}; one say answers several only by listing each full time, as {string.Join(" ", open.TakeLast(2).Select(h => h.At.ToString("HH:mm:ss", CultureInfo.InvariantCulture)))}, and a time without its second names none:\n");
         if (left > 0) head.Append($"(left out here for length, also unanswered: {string.Join(", ", open.Take(left).Select(h => h.At.ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture)))})\n");
         return head + string.Join("\n", shown.Skip(left)) + "\n";
     }
@@ -145,7 +155,7 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose time it names, as 12:09 or 12시 9분, so name the time of the line you answer; prints first every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
+    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose full time it names, as 12:09:06 or 12시 9분 6초, at the start of the answer; two lines in one minute need each its own full time, as 12:09:06 12:09:41, and a time without its second answers none; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
     public static int Say(TextWriter output, string text, string window = "", string decided = "")
     {
         var folder = Window(window);
@@ -156,25 +166,31 @@ public static partial class HisLines
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         // His ticks are settled first, so no session has to remember to.
         output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
-        new WindowLedger(folder).Post("out", Producer, text);
+        var id = new WindowLedger(folder).Post("out", Producer, text);
         var block = Block(folder, DateTime.Now, FileActions.MaxChars - 200);
         output.Write(block);
-        output.WriteLine($"said in {folder}");
+        output.WriteLine($"said {id} in {folder}");
         foreach (var entry in kept) output.WriteLine("kept in his decision list:\n" + string.Join("\n", entry));
         return 0;
     }
 
-    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds, then print every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first; under his lines it prints the corrections of his still open, as nst corrections does")]
+    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds; a say posted meanwhile, by this session or another, never ends it; then print each new line of his with its full time and what nst recall prints for it, then every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first; under his lines it prints the corrections of his still open, as nst corrections does")]
     public static int Wait(TextWriter output, string seconds = "3600", string window = "")
     {
         var folder = Window(window);
         if (!int.TryParse(seconds, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) || limit <= 0) { output.WriteLine($"seconds {seconds} is not a whole number above 0"); return 1; }
-        var started = DateTime.Now;
-        var came = Nst.Wait.Until(() => Since(folder, started.AddSeconds(-1)).Any(m => m.His && m.At >= started.AddSeconds(-1)), limit * 1000, 500);
-        var block = Block(folder, DateTime.Now, FileActions.MaxChars - 200);
+        var started = DateTime.Now.AddSeconds(-1);
+        // Only a line of his ends the wait: the producer's own answers, posted at once by say, are not looked at.
+        List<Message> New() => [.. Since(folder, started, hisOnly: true).Where(m => m.His && m.At >= started)];
+        var came = Nst.Wait.Until(() => New().Count > 0, limit * 1000, 500);
         output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
         if (!came) output.WriteLine($"no new line of his came within {limit} s");
-        output.Write(block);
+        foreach (var h in came ? New() : [])
+        {
+            output.WriteLine("New line of his: " + Shown(h));
+            Recall.Print(output, h.Text);
+        }
+        output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200));
         output.Write(Corrections.Block(folder));
         return 0;
     }
