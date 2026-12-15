@@ -124,7 +124,7 @@ public static class Decide
     public static string Told(IReadOnlyList<Decision> decisions) => decisions.Count == 0 ? ""
         : "Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', decisions.Select(d => $"- {d.What}: {d.Taken}"));
 
-    /// <summary>How the optional list input of tick, untick, settle, settle-ticked and draft-request reads, for their help.</summary>
+    /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw and draft-request reads, for their help.</summary>
     public const string OtherList = "; list, a decision list file, works on that file instead of his, such as a copy in a test home";
 
     /// <summary>The full path of the decision list a call names, or his own when list is empty, so a check works on a copy and
@@ -143,6 +143,19 @@ public static class Decide
         list = List(list);
         var removed = Settled(list, key);
         output.WriteLine($"nst dropped from {list}:");
+        foreach (var line in removed) output.WriteLine(line);
+        return 0;
+    }
+
+    [NstAction("withdraw", "take back an entry of the owner's decision list that the work made wrong before he answered it, such as a draft request for a branch since replaced: drop the entry that holds option key only when none of its options is ticked, and refuse, naming the ticked key, when any is, since a tick is his answer and only settle takes an answered entry away; why says what in the work made it wrong; the dropped lines go with the time and why into decision-withdrawals.md beside nst's other state, so nothing is lost" + OtherList)]
+    public static int Withdraw(TextWriter output, string key, string why, string list = "")
+    {
+        if (why.Trim().Length == 0) { output.WriteLine("nst: withdraw needs why, what in the work made the entry wrong; nothing was changed"); return 1; }
+        list = List(list);
+        IReadOnlyList<string> removed;
+        try { removed = Withdrawn(list, key, why.Trim(), DateTime.Now, WithdrawalLog()); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        output.WriteLine($"nst withdrew from {list}, and kept the lines with the time and why in {WithdrawalLog()}:");
         foreach (var line in removed) output.WriteLine(line);
         return 0;
     }
@@ -330,6 +343,35 @@ public static class Decide
         return opened is { } o ? [.. removed, o.Said] : removed;
     }
 
+    /// <summary>Drops the entry of option key from list when none of its options is ticked, in order that an entry the work made wrong
+    /// before he answered it leaves his list without his hands; refused, naming the ticked keys, when any option is ticked, since a
+    /// tick is his answer and is never taken back this way. The entry's lines go first into log with the time and why, so they are
+    /// kept even when the list cannot be saved, and are returned.</summary>
+    public static IReadOnlyList<string> Withdrawn(string list, string key, string why, DateTime at, string log)
+    {
+        var file = TextFile.Load(list);
+        var lines = Split(file.Text);
+        var boxes = Boxes(lines);
+        var from = Owner(lines, One(boxes, key, list).Line);
+        var ticked = boxes.Where(b => b.Ticked && Owner(lines, b.Line) == from).Select(b => b.Key).ToList();
+        if (ticked.Count > 0)
+            throw new InvalidOperationException($"the entry of {key} has a ticked option ({string.Join(", ", ticked)}), so he has answered it; withdraw takes back only an entry none of whose options is ticked, and nothing was changed");
+        var to = End(lines, from);
+        var removed = lines.GetRange(from, to - from);
+        var kept = new StringBuilder();
+        kept.AppendLine($"## {at.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} withdrawn from {list}");
+        kept.AppendLine();
+        kept.AppendLine("why: " + why);
+        kept.AppendLine();
+        foreach (var line in removed) kept.AppendLine(line);
+        kept.AppendLine();
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        File.AppendAllText(log, kept.ToString(), new UTF8Encoding(false));
+        lines.RemoveRange(from, to - from);
+        Save(file, lines);
+        return removed;
+    }
+
     /// <summary>The line of an entry he ticked away from its recommendation: the work to carry out, then the settle that drops it.</summary>
     static string WorkLine(string title, IReadOnlyList<Box> ticked) =>
         $"- {title}: he ticked {string.Join("; ", ticked.Select(b => $"{b.Key} {b.Text}"))}, not the recommendation; carry it out, then nst settle {ticked[0].Key} drops the entry";
@@ -417,6 +459,10 @@ public static class Decide
     /// <summary>Where nst keeps, per decision list, each ticked key it handed the producer and when: beside the machine file.</summary>
     static string Handed() => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "decision-ticks.json");
 
+    /// <summary>Where withdraw keeps each entry it took back, with the time and why: beside the machine file, with nst's other state,
+    /// so a test home keeps its own.</summary>
+    static string WithdrawalLog() => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "decision-withdrawals.md");
+
     /// <summary>The boxes of list whose tick changed since this was last called for it, as one block for the producer's engine, or
     /// empty when none did; each ticked key is remembered with the time it was handed, and an unticked one is forgotten, so a box
     /// he unticks and later ticks again is handed again, since each tick is his decision at that time.</summary>
@@ -441,7 +487,7 @@ public static class Decide
         var text = new StringBuilder($"His ticks in {list} changed since your last turn:\n");
         foreach (var b in newly) text.AppendLine($"- ticked {b.Key}{(b.Recommends ? " (the recommendation)" : "")}: {b.Title}: {b.Text}");
         foreach (var k in gone) text.AppendLine(boxes.FirstOrDefault(b => b.Key == k) is { } left ? $"- unticked {k}: {left.Title}: {left.Text}" : $"- {k} left the list (settled)");
-        text.AppendLine("Carry out each ticked option. say and wait settle by themselves each entry his ticks decided, as settle-ticked does, and print what they dropped; commit the list with those lines. Change the list only through decide, tick, untick, settle and settle-ticked.");
+        text.AppendLine("Carry out each ticked option. say and wait settle by themselves each entry his ticks decided, as settle-ticked does, and print what they dropped; commit the list with those lines. Change the list only through decide, tick, untick, settle, settle-ticked and withdraw.");
         return text.ToString();
     }
 }
