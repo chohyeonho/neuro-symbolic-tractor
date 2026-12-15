@@ -108,7 +108,7 @@ public sealed partial class Recall
 
     /// <summary>Every line of the rule notes: the Markdown files of Home's wiki inside a folder TheoryFolders names, and of each
     /// folder RuleFolders names, Home-relative or from ~, such as the October rules kept in the wiki's raw folder.</summary>
-    public static List<PointLine> RuleLines()
+    public static List<PointLine> RuleLines(bool withOwn = true)
     {
         var home = AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory);
         var wiki = HomeWiki();
@@ -121,7 +121,7 @@ public sealed partial class Recall
             var full = folder.StartsWith('~') ? Settings.Full(folder) : Path.GetFullPath(Path.Combine(home, folder));
             if (Directory.Exists(full)) files.AddRange(Directory.EnumerateFiles(full, "*.md", SearchOption.AllDirectories));
         }
-        var lines = OwnRuleLines();
+        var lines = withOwn ? OwnRuleLines() : [];
         foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             string[] text;
@@ -177,7 +177,11 @@ public sealed partial class Recall
         output.WriteLine("Principles:");
         foreach (var principle in PrincipleLines.Shown(Actions.Principles)) output.WriteLine("- " + PrincipleLines.Title(principle));
         output.WriteLine("Theory and October rules on this point:");
-        var rules = Points(line, RuleLines(), Settings.Positive("TheoryLimit"));
+        // nst's own rule notes are ranked among themselves and come first: they are few and all theory, so one word of his line
+        // that one of them names is enough, as 1번 in 그거 1번 아냐; the lines of the wiki and the rule folders fill the places left.
+        var limit = Settings.Positive("TheoryLimit");
+        var own = Points(line, OwnRuleLines(), limit, least: 1);
+        List<PointLine> rules = [.. own, .. Points(line, RuleLines(withOwn: false), limit - own.Count)];
         if (rules.Count == 0) output.WriteLine("  (none names his words)");
         foreach (var r in rules) output.WriteLine($"- {r.Where}\n  {Corpus.Snippet(r.Text, First(line, r.Text))}");
         output.WriteLine("His own earlier lines on it:");
