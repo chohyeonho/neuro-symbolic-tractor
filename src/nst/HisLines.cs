@@ -94,11 +94,13 @@ public static partial class HisLines
     /// <summary>Each line of his in window no answer has named, verbatim with its time, oldest first and the newest last, under one
     /// head line; empty when every one has an answer. What does not fit in max characters is left out from the oldest, and the head
     /// names the time of each line left out, so none goes missing without a word.</summary>
-    public static string Block(string window, DateTime now, int max = int.MaxValue)
+    public static string Block(string window, DateTime now, int max = int.MaxValue, bool rules = false)
     {
         var open = Unanswered(window, From(now), now);
         if (open.Count == 0) return "";
-        var shown = open.Select(Shown).ToList();
+        // With rules, each line carries under it the lines of nst's own rule notes its words name, the theory that bears on it.
+        var notes = rules ? Recall.OwnRuleLines() : [];
+        var shown = open.Select(h => Shown(h) + (rules ? Theory(h.Text, notes) : "")).ToList();
         var left = 0;
         while (left < shown.Count - 1 && shown.Skip(left).Sum(s => s.Length + 1) > max) left++;
         var head = new StringBuilder($"Lines of his no answer of yours has named yet, oldest first; each stays here until a say names its time, as {open[^1].At:HH:mm}:\n");
@@ -123,16 +125,21 @@ public static partial class HisLines
     static string Shown(Message h) =>
         $"[{h.At:yyyy-MM-dd HH:mm:ss}] " + string.Join("\n  ", h.Text.ReplaceLineEndings("\n").Split('\n'));
 
+    /// <summary>The lines of nst's own rule notes that text names, as recall ranks them, each indented under his line with where it
+    /// stands; empty when none names a word of it.</summary>
+    static string Theory(string text, List<PointLine> notes) =>
+        string.Concat(Recall.Points(text, notes, Settings.Positive("TheoryLimit"), least: 1).Select(r => $"\n    theory ({Path.GetFileName(r.Where.Split(", under ")[0])}): {r.Text}"));
+
     /// <summary>The window an action reads: the folder given, or else nst's own.</summary>
     internal static string Window(string window) => window.Length > 0 ? Path.GetFullPath(Settings.Full(window)) : Own(Environment.CurrentDirectory);
 
-    [NstAction("lines", "print every line of his that no answer has named yet, verbatim with its time, oldest first and the newest last; a line counts as answered only when a say names its time, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under them, the corrections of his still open, as nst corrections prints them, until correction-close closes each")]
+    [NstAction("lines", "print every line of his that no answer has named yet, verbatim with its time, oldest first and the newest last; a line counts as answered only when a say names its time, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under each line, the lines of nst's own rule notes its words name; under them all, the corrections of his still open, as nst corrections prints them, until correction-close closes each")]
     public static int Lines(TextWriter output, string window = "", string at = "")
     {
         var folder = Window(window);
         var now = DateTime.Now;
         if (at.Length > 0 && !DateTime.TryParseExact(at, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out now)) { output.WriteLine($"at {at} is not yyyy-MM-dd HH:mm:ss"); return 1; }
-        var block = Block(folder, now, FileActions.MaxChars - 200);
+        var block = Block(folder, now, FileActions.MaxChars - 200, rules: true);
         output.Write(block.Length > 0 ? block : $"every line of his in {folder} from the last {Settings.Positive("UnansweredHours")} hours has an answer that names its time\n");
         output.Write(Corrections.Block(folder));
         return 0;
