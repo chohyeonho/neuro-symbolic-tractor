@@ -17,6 +17,7 @@
        skim, which calls nst recall, finds them whatever its Home holds. -->
   <ItemGroup>
     <EmbeddedResource Include="../../knowledge/rules/*.md" LogicalName="rules/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../knowledge/history/*.md" LogicalName="history/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- The CUDA kernel, built by nvcc into the native library Gpu.cs opens, and copied next to nst and to every project that

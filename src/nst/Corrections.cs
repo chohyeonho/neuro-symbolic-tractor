@@ -6,7 +6,8 @@ namespace Nst;
 
 /// <summary>The ledger of his corrections still open in a chat window: the producer opens one by the time of his line, nst lines
 /// and nst wait show it under his unanswered lines until it is closed, and closing it takes the four items of the report
-/// (작동 원인, 바꾼 대상, 실제 조치, 검증), hands them back for the report and removes the entry, so nothing of a closed one stays.</summary>
+/// (작동 원인, 바꾼 대상, 실제 조치, 검증) and the rule it changed: the case goes whole into that rule's history, kept apart from the
+/// rule and read only on purpose, the four items are handed back for the report, and the entry leaves the ledger.</summary>
 /// <remarks>The ledger is corrections.json in the window folder, beside msgs: a list of the open entries, each with his line's
 /// time and words. Nothing reads or judges the four items; closing needs only that each is given.</remarks>
 public static class Corrections
@@ -72,8 +73,8 @@ public static class Corrections
         return 0;
     }
 
-    [NstAction("correction-close", "close his correction at, his line's full time, with the four items of the report, each given: cause (작동 원인), changed (바꾼 대상), done (실제 조치) and check (검증); prints them for your report and removes the entry, so nothing of it stays in nst; window as correction-open", 4)]
-    public static int Close(TextWriter output, string at, string cause, string changed, string done, string check, string window = "")
+    [NstAction("correction-close", "close his correction at, his line's full time, with the rule it changed and the four items of the report, each given: cause (작동 원인), changed (바꾼 대상), done (실제 조치) and check (검증); his words and the four items go whole into that rule's history, knowledge/history/<rule> 경위.md of nst's checkout, committed alone, so no case is lost though recall never shows it; then the entry leaves the ledger and the four items are printed for your report; window as correction-open", 4)]
+    public static int Close(TextWriter output, string at, string rule, string cause, string changed, string done, string check, string window = "")
     {
         var folder = HisLines.Window(window);
         if (!DateTime.TryParseExact(at.Trim(), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) { output.WriteLine($"at {at} is not yyyy-MM-dd HH:mm:ss, his line's full time"); return 1; }
@@ -83,9 +84,14 @@ public static class Corrections
         string[] given = [cause, changed, done, check];
         var missing = Items.Where((_, i) => given[i].Trim().Length == 0).ToList();
         if (missing.Count > 0) { output.WriteLine($"the correction of {Time(time)} stays open: closing it takes all four items, and {string.Join(", ", missing)} {(missing.Count == 1 ? "is" : "are")} not given"); return 1; }
+        if (rule.Trim().Length == 0) { output.WriteLine($"the correction of {Time(time)} stays open: closing it takes the rule whose history keeps it"); return 1; }
+        // The case goes whole into the rule's history before the entry leaves the ledger, so nothing of it is lost.
+        var said = Settings.Machine().TryGetValue("OwnerName", out var name) && name.Count == 1 ? name[0] : "owner";
+        var record = $"## {Time(time)} 지적\n\n{said}: \"{entry.Words.ReplaceLineEndings(" / ")}\"\n\n" + string.Concat(Items.Select((item, i) => $"- {item}: {given[i].Trim()}\n"));
+        if (RuleNotes.AddHistory(rule, record, $"History of {rule.Trim()}: his correction of {Time(time)}") is { } why) { output.WriteLine($"the correction of {Time(time)} stays open: its history was not kept: {why}"); return 1; }
         open.Remove(entry);
         Save(folder, open);
-        output.WriteLine($"closed and removed the correction of {Time(time)}; for your report:");
+        output.WriteLine($"closed the correction of {Time(time)}: kept whole in {RuleNotes.HistoryFile(rule)} and removed from the ledger; for your report:");
         for (var i = 0; i < Items.Length; i++) output.WriteLine($"- {Items[i]}: {given[i].Trim()}");
         return 0;
     }
