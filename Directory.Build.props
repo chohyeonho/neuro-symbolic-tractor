@@ -109,13 +109,12 @@
     <NstSetting Include="EmbedTokenizerSha256" Value="cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865" />
     <!-- The pull request actions: drafts open into PrBase on his tick; a PR gets at most PrReviewRounds review rounds from the
          reviewer program CodexProgram (program and flags apart by |; the machine file's CodexProgram list wins), which posts as
-         PrReviewer through the gh config at PrReviewerGhConfig; pr-check runs PrCheckProgram's pr-check. -->
+         PrReviewer through the gh config at PrReviewerGhConfig; pr-check is nst's own and runs no other program's check. -->
     <NstSetting Include="PrBase" Value="develop" />
     <NstSetting Include="PrReviewRounds" Value="3" />
     <NstSetting Include="PrReviewer" Value="trigriofficial" />
     <NstSetting Include="PrReviewerGhConfig" Value="%APPDATA%\gh-trigri" />
     <NstSetting Include="CodexProgram" Value="codex|exec|--dangerously-bypass-approvals-and-sandbox" />
-    <NstSetting Include="PrCheckProgram" Value="~/.claude/tools/skim/bin/out/skim.exe" />
     <AssemblyMetadata Include="@(NstSetting)" />
   </ItemGroup>
 </Project>
