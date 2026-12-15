@@ -67,6 +67,10 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
     /// its own, consumer-id.</summary>
     public string? Tab { get; init; }
 
+    /// <summary>When the tab its consumer works in opened, and with it the consumer's nst agent session; an order that took over an
+    /// idle worker carries that worker's time. Null for an order journaled before nst kept it.</summary>
+    public DateTimeOffset? Opened { get; init; }
+
     /// <summary>Whether its worker is the one idle worker: the order is done, and its tab stays open for the next order on its repository.</summary>
     public bool Idle { get; init; }
 
@@ -312,8 +316,10 @@ public interface IConsumerTabs
 }
 
 /// <summary>The handoff: hands each journaled order to a consumer tab and prints, in the chat pane, that it was handed and how it ended.</summary>
-/// <remarks>One thread calls Step; the pane is written only from inside Step.</remarks>
-public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock, IWorkFolders? folders = null)
+/// <remarks>One thread calls Step; the pane is written only from inside Step. installed, when given, says when nst was last installed, so an idle worker whose session started before it is not given an
+/// order: a session keeps the actions of the nst it started with.</remarks>
+public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock, IWorkFolders? folders = null,
+    Func<DateTimeOffset?>? installed = null)
 {
     /// <summary>The pane closed, so nothing more can be shown.</summary>
     sealed class PaneClosed(IOException e) : Exception(e.Message, e);
@@ -710,7 +716,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (idle is not null)
         {
             Put(idle with { Idle = false });
-            return Put(r with { Folder = idle.Folder, Tab = Label(idle) });
+            // A session keeps the actions of the nst it started with, so a worker started before the last install could not run the
+            // actions that install added: its tab closes, its folder stays, and r opens a fresh tab there.
+            if (installed?.Invoke() is { } at && (idle.Opened is not { } opened || opened < at))
+            {
+                tabs.Close(Label(idle));
+                Show($"order [{r.Id}]: the idle worker {Label(idle)} started before the nst installed at {at.ToLocalTime():yyyy-MM-dd HH:mm:ss}, so its tab closed and a fresh one opens in {idle.Folder}\n");
+                return Put(r with { Folder = idle.Folder });
+            }
+            return Put(r with { Folder = idle.Folder, Tab = Label(idle), Opened = idle.Opened });
         }
         if (linked)
         {
@@ -741,7 +755,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             Spend(r, e.Message);
             return;
         }
-        Send(r, link);
+        // The time its session started, so a later order can tell whether this worker holds the installed nst's actions.
+        Send(Put(r with { Opened = clock.GetUtcNow() }), link);
     }
 
     /// <summary>Hands r's task to link unless its transcript holds it already; a send that fails starts the delivery wait.</summary>
@@ -1168,7 +1183,7 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
         var startMs = Settings.Positive("HerdrTimeoutMs");
         return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), AgentPanes.AgentLaunch(machine, research: true), files, startMs), orders, limits, TimeProvider.System,
-            new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null)), pane, StepMs);
+            new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null), NstInstall.InstalledAt), pane, StepMs);
     }
 
     public void Start()

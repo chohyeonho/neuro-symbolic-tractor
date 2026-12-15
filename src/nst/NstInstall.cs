@@ -20,6 +20,16 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         return new NstInstall(bin, UserPath, SetUserPath).Into(output, Settings.Value("NstProject"));
     }
 
+    /// <summary>The installed nst exe the settings name, or null when none is installed there.</summary>
+    public static string? Installed()
+    {
+        var exe = Path.Combine(Settings.Full(Settings.Value("NstBin")), ExeName);
+        return File.Exists(exe) ? exe : null;
+    }
+
+    /// <summary>When the installed nst was installed, as install stamps its exe, or null when none is installed.</summary>
+    public static DateTimeOffset? InstalledAt() => Installed() is { } exe ? new DateTimeOffset(File.GetLastWriteTimeUtc(exe), TimeSpan.Zero) : null;
+
     /// <summary>The POSIX shell line that puts bin first on PATH, for a shell profile, with bin single-quoted whatever it holds.</summary>
     public static string ExportLine(string bin) => $"export PATH='{bin.Replace("'", "'\\''")}':\"$PATH\"";
 
@@ -66,6 +76,8 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
                     aside = old;
                 }
                 File.Move(fresh, exe);
+                // The exe carries the time it was installed, not the time it was built, so a session started in between counts as older.
+                File.SetLastWriteTimeUtc(exe, DateTime.UtcNow);
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException)
             {
