@@ -121,7 +121,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
             var found = Lines(index, line, null, Settings.Positive("TheoryLimit"), path => Theory(path, wiki, folders));
             // nst's own rule notes, such as his three kinds of fixes, come before the wiki's, as recall prints them first.
-            var own = Points(line, OwnRuleLines(), Settings.Positive("TheoryLimit"));
+            var own = Points(line, OwnRuleLines(), Settings.Positive("TheoryLimit"), least: 1);
             if (found.Count == 0 && own.Count == 0) return "";
             var text = new System.Text.StringBuilder("nst found these sections of the theory and proven practice in the wiki for the line below:\n");
             foreach (var r in own) text.AppendLine($"- {r.Where}\n  {r.Text}");
