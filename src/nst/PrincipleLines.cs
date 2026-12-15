@@ -15,6 +15,16 @@ public static class PrincipleLines
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return english; }
     }
 
+    /// <summary>A principle line's title, its bold first sentence without the stars, as recall lists the principles; a line with no
+    /// bold title gives its first sentence.</summary>
+    public static string Title(string principle)
+    {
+        var text = principle.Trim();
+        if (text.StartsWith("**", StringComparison.Ordinal) && text.IndexOf("**", 2, StringComparison.Ordinal) is var end and > 2) return text[2..end].Trim();
+        var stop = text.IndexOf(". ", StringComparison.Ordinal);
+        return stop > 0 ? text[..(stop + 1)] : text;
+    }
+
     /// <summary>machine's Principles when it holds any non-blank line, else english.</summary>
     public static IReadOnlyList<string> Shown(IReadOnlyDictionary<string, IReadOnlyList<string>> machine, IReadOnlyList<string> english) =>
         machine.TryGetValue(Key, out var own) && own.Any(l => l.Trim().Length > 0) ? own : english;
