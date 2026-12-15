@@ -46,6 +46,21 @@ public sealed class ClaudeEngine : IEngine
     /// <summary>Flags passed on from AgentProgram, one value each: the model and its thinking depth only.</summary>
     static readonly string[] Kept = ["--model", "--effort", "--fallback-model"];
 
+    /// <summary>The variables claude always gets, so a session gets its memory only from nst (its principles, theory, recall and
+    /// hippocampus): Claude Code's auto memory, which would load a project's pile of past cases into every session, is off.</summary>
+    /// <remarks>skim starts claude with the same variables by asking nst engine-env for them, so the switch lives here alone.</remarks>
+    public static readonly IReadOnlyDictionary<string, string> Variables = new Dictionary<string, string>
+    {
+        ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1",
+    };
+
+    [NstAction("engine-env", "print, one NAME=VALUE per line, the environment variables nst sets for every Claude Code it starts, such as the one that turns Claude Code's auto memory off, so another program that starts Claude Code, such as skim, sets the same ones by asking nst instead of keeping a copy", 3)]
+    public static int EngineEnv(TextWriter output)
+    {
+        foreach (var (name, value) in Variables) output.WriteLine($"{name}={value}");
+        return 0;
+    }
+
     readonly Process process;
     readonly StringBuilder errors = new();
 
@@ -78,6 +93,7 @@ public sealed class ClaudeEngine : IEngine
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        foreach (var (name, value) in Variables) start.Environment[name] = value;
         try { process = Process.Start(start) ?? throw new InvalidOperationException($"{program[0]} did not start"); }
         catch (Win32Exception e) { throw new InvalidOperationException($"the engine {program[0]} cannot start: {e.Message}", e); }
         process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) lock (errors) errors.AppendLine(line); };
