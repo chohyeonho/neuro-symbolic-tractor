@@ -106,7 +106,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         }
     }
 
-    /// <summary>What nst hands the engine with his line beside the episodes: the sections of the theory and proven practice notes in
+    /// <summary>What nst hands the engine with his line beside the episodes: the lines of nst's own rule notes his words name, then the sections of the theory and proven practice notes in
     /// Home's wiki, its folders the TheoryFolders setting names, whose lines nst search ranks highest for his line, each with its
     /// path, line and heading; empty when none names a word of it.</summary>
     /// <remarks>The search ranking picks them by his words, so no model judges which to hand. One that cannot run says why in what it
@@ -120,8 +120,11 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             var index = CorpusIndex.Shared();
             index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
             var found = Lines(index, line, null, Settings.Positive("TheoryLimit"), path => Theory(path, wiki, folders));
-            if (found.Count == 0) return "";
+            // nst's own rule notes, such as his three kinds of fixes, come before the wiki's, as recall prints them first.
+            var own = Points(line, OwnRuleLines(), Settings.Positive("TheoryLimit"));
+            if (found.Count == 0 && own.Count == 0) return "";
             var text = new System.Text.StringBuilder("nst found these sections of the theory and proven practice in the wiki for the line below:\n");
+            foreach (var r in own) text.AppendLine($"- {r.Where}\n  {r.Text}");
             foreach (var l in found)
             {
                 text.AppendLine($"- {l.Path}:{l.Line}{(Heading(l.Path, l.Line) is { } heading ? $", under {heading}" : "")}");

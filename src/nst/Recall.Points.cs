@@ -9,14 +9,28 @@ public sealed record PointLine(string Where, string Text, DateTime? At, double S
 public sealed partial class Recall
 {
     /// <summary>Whether word w of a text is akin to word q of his line: Corpus.Match names it, or both are one Korean stem of at
-    /// least two syllables with at most two syllables of ending each, as 소넷이야 and 소넷이랑, or 워커가 and 워커는.</summary>
+    /// least two characters, Korean or a number and its counter, with a Korean ending of at most two syllables each or the copula
+    /// 이라 and one more, as 소넷이야 and 소넷이랑, 워커가 and 워커는, or 2번이라서 and 2번보다.</summary>
     public static bool Akin(string q, string w)
     {
         if (Corpus.Match(q, w) > 0) return true;
         var shared = 0;
         while (shared < q.Length && shared < w.Length && q[shared] == w[shared]) shared++;
-        return shared >= 2 && q.Length - shared <= 2 && w.Length - shared <= 2 && Hangul(q.AsSpan(0, shared)) && Hangul(q.AsSpan(shared)) && Hangul(w.AsSpan(shared));
+        return shared >= 2 && Stem(q.AsSpan(0, shared)) && Ending(q.AsSpan(shared)) && Ending(w.AsSpan(shared));
     }
+
+    /// <summary>Whether text is a Korean stem: Korean, or a number and its Korean counter, as 2번 in 2번이라서 and 2번보다.</summary>
+    static bool Stem(ReadOnlySpan<char> text)
+    {
+        var digits = 0;
+        while (digits < text.Length && char.IsAsciiDigit(text[digits])) digits++;
+        return digits < text.Length && Hangul(text[digits..]);
+    }
+
+    /// <summary>Whether text is a Korean ending a stem takes: at most two syllables, as 은 or 이랑, or the copula 이라 and at most
+    /// one more, as 이라서 or 이라는.</summary>
+    static bool Ending(ReadOnlySpan<char> text) =>
+        Hangul(text) && (text.Length <= 2 || (text.Length == 3 && text.StartsWith("이라")));
 
     static bool Hangul(ReadOnlySpan<char> text)
     {
@@ -107,18 +121,39 @@ public sealed partial class Recall
             var full = folder.StartsWith('~') ? Settings.Full(folder) : Path.GetFullPath(Path.Combine(home, folder));
             if (Directory.Exists(full)) files.AddRange(Directory.EnumerateFiles(full, "*.md", SearchOption.AllDirectories));
         }
-        var lines = new List<PointLine>();
+        var lines = OwnRuleLines();
         foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             string[] text;
             try { text = File.ReadAllLines(file); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-            string? heading = null;
-            for (var i = 0; i < text.Length; i++)
-            {
-                if (text[i].StartsWith('#') && text[i].TrimStart('#').StartsWith(' ')) { heading = text[i].Trim(); continue; }
-                if (text[i].Trim().Length > 0) lines.Add(new($"{file}:{i + 1}{(heading is null ? "" : $", under {heading}")}", text[i].Trim(), null, 0));
-            }
+            Add(lines, file, text);
+        }
+        return lines;
+    }
+
+    /// <summary>Adds each line of a rule note that holds text, with where it is and the heading it stands under.</summary>
+    static void Add(List<PointLine> lines, string where, string[] text)
+    {
+        string? heading = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i].StartsWith('#') && text[i].TrimStart('#').StartsWith(' ')) { heading = text[i].Trim(); continue; }
+            if (text[i].Trim().Length > 0) lines.Add(new($"{where}:{i + 1}{(heading is null ? "" : $", under {heading}")}", text[i].Trim(), null, 0));
+        }
+    }
+
+    /// <summary>Every line of the rule notes built into nst from knowledge/rules, such as his three kinds of fixes, with where each
+    /// stands; recall reads them first, so a session or skim finds them whatever its Home holds.</summary>
+    public static List<PointLine> OwnRuleLines()
+    {
+        var lines = new List<PointLine>();
+        var assembly = typeof(Recall).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith("rules/", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+        {
+            using var stream = assembly.GetManifestResourceStream(name)!;
+            using var reader = new StreamReader(stream, TextFile.Utf8);
+            Add(lines, "nst knowledge/" + name, reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n'));
         }
         return lines;
     }
