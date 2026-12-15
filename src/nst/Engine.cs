@@ -54,6 +54,12 @@ public sealed class ClaudeEngine : IEngine
         ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1",
     };
 
+    /// <summary>The permission rules claude is always denied, in Claude Code's own rule syntax, so a session searches only with nst
+    /// search and nst find: the built-in Grep tool, and Bash commands that run grep, egrep, fgrep or rg.</summary>
+    /// <remarks>The engine passes them as --disallowedTools, and claude-settings merges them into a folder's permissions.deny, so a
+    /// Claude Code another program starts there, such as Orca or skim, is denied the same from this one list.</remarks>
+    public static readonly IReadOnlyList<string> Denied = ["Grep", "Bash(grep:*)", "Bash(egrep:*)", "Bash(fgrep:*)", "Bash(rg:*)"];
+
     [NstAction("engine-env", "print, one NAME=VALUE per line, the environment variables nst sets for every Claude Code it starts, such as the one that turns Claude Code's auto memory off, so another program that starts Claude Code, such as skim, sets the same ones by asking nst instead of keeping a copy", 3)]
     public static int EngineEnv(TextWriter output)
     {
@@ -100,7 +106,7 @@ public sealed class ClaudeEngine : IEngine
         process.BeginErrorReadLine();
     }
 
-    /// <summary>claude's arguments after its program: the kept flags, the fixed ones, the session, and nst's system prompt.</summary>
+    /// <summary>claude's arguments after its program: the kept flags, the fixed ones, the denied rules, the session, and nst's system prompt.</summary>
     public static IReadOnlyList<string> Command(IReadOnlyList<string> program, string system, string session, bool resume)
     {
         var kept = new List<string>();
@@ -111,7 +117,7 @@ public sealed class ClaudeEngine : IEngine
             value ??= i + 1 < program.Count ? program[++i] : null;
             if (value is not null) kept.AddRange([flag, value]);
         }
-        return [.. kept, .. Fixed, resume ? "--resume" : "--session-id", session, "--system-prompt", system];
+        return [.. kept, .. Fixed, "--disallowedTools", .. Denied, resume ? "--resume" : "--session-id", session, "--system-prompt", system];
     }
 
     /// <summary>Whether claude holds a session under id: its transcript is in one of claude's project folders.</summary>
