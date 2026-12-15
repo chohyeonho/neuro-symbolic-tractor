@@ -13,10 +13,14 @@ public static class Proc
     /// <summary>Runs exe with args in cwd (null: the current folder) and returns its exit code, standard output and standard error, read in encoding (null: the console's).
     /// A program that cannot start, or whose run and output take longer than timeoutMs, is an InvalidOperationException that names it.</summary>
     /// <remarks>A program can exit while a child it left behind still holds its output open, so the reads share the deadline.</remarks>
-    public static (int Code, string Out, string Err) Run(string exe, IReadOnlyList<string> args, string? cwd, int timeoutMs = Timeout.Infinite, Encoding? encoding = null)
+    /// <remarks>env, when given, sets each named variable for the program, or takes it away when its value is null.</remarks>
+    public static (int Code, string Out, string Err) Run(string exe, IReadOnlyList<string> args, string? cwd, int timeoutMs = Timeout.Infinite, Encoding? encoding = null, IReadOnlyDictionary<string, string?>? env = null)
     {
         Process? started;
-        try { started = Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = cwd ?? "", RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = encoding, StandardErrorEncoding = encoding }); }
+        var start = new ProcessStartInfo(exe, args) { WorkingDirectory = cwd ?? "", RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = encoding, StandardErrorEncoding = encoding };
+        foreach (var (name, value) in env ?? new Dictionary<string, string?>())
+            if (value is null) start.Environment.Remove(name); else start.Environment[name] = value;
+        try { started = Process.Start(start); }
         catch (Win32Exception x) { throw new InvalidOperationException($"cannot run {exe} ({x.Message})", x); }
         using var p = started ?? throw new InvalidOperationException($"{exe} did not start");
         var clock = Stopwatch.StartNew();
