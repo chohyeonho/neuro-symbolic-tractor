@@ -61,6 +61,25 @@ public sealed class ClaudeEngine : IEngine
         return 0;
     }
 
+    [NstAction("memory-off", "turn Claude Code's auto memory off for every Claude Code session started in folder, such as one Orca starts there, by merging the variables engine-env prints into the env of folder's .claude/settings.local.json, keeping every other setting the file holds; makes the file when it has none", 3)]
+    public static int MemoryOff(TextWriter output, string folder)
+    {
+        var full = Path.GetFullPath(folder);
+        if (!Directory.Exists(full)) { output.WriteLine($"nst: {full} is not a folder"); return 1; }
+        var file = Path.Combine(full, ".claude", "settings.local.json");
+        var settings = File.Exists(file) ? Settings.Json(File.ReadAllText(file)) as JsonObject : [];
+        if (settings is null) { output.WriteLine($"nst: {file} is not a JSON object; nothing was written"); return 1; }
+        if (settings["env"] is { } named && named is not JsonObject) { output.WriteLine($"nst: env in {file} is not an object; nothing was written"); return 1; }
+        var env = settings["env"] as JsonObject ?? [];
+        settings["env"] = env;
+        foreach (var (name, value) in Variables) env[name] = value;
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, settings.ToJsonString(new() { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+        output.WriteLine($"nst merged into {file}:");
+        foreach (var (name, value) in Variables) output.WriteLine($"  env {name}={value}");
+        return 0;
+    }
+
     readonly Process process;
     readonly StringBuilder errors = new();
 
