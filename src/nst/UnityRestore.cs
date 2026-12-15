@@ -18,6 +18,11 @@ public static partial class UnityActions
     const string NugetCli = "NuGetForUnity.Cli";
     const string NugetCliVersion = "4.5.0";
 
+    /// <summary>The environment nst starts NuGetForUnity.Cli with, in order that the pinned tool, built for .NET 9, runs on a
+    /// machine that has only a newer .NET runtime: DOTNET_ROLL_FORWARD=Major lets it run on the next higher major version installed,
+    /// such as .NET 10, when its own is missing, set for that process alone so nothing machine-wide changes.</summary>
+    static readonly Dictionary<string, string?> CliRollForward = new() { ["DOTNET_ROLL_FORWARD"] = "Major" };
+
     /// <summary>How long an editor nst ends may take to go, so the next start finds the checkout free.</summary>
     const int EndWaitMs = 30_000;
 
@@ -55,7 +60,7 @@ public static partial class UnityActions
         if (NugetCliExe(output, deadline) is not { } cli) return 1;
         int code;
         string said, err;
-        try { (code, said, err) = Proc.Run(cli, ["restore", project], project, Left(deadline)); }
+        try { (code, said, err) = Proc.Run(cli, ["restore", project], project, Left(deadline), env: CliRollForward); }
         catch (InvalidOperationException e) { output.WriteLine($"the restore did not finish: {e.Message}"); return 1; }
         output.WriteLine($"{cli} restore {project} ended {code}");
         foreach (var line in (said + "\n" + err).ReplaceLineEndings("\n").Split('\n').Where(l => l.Trim().Length > 0)) output.WriteLine($"  {line.TrimEnd()}");
