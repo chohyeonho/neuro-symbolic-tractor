@@ -109,7 +109,7 @@ public static partial class HisLines
     /// <summary>The block a session's tool results start with, as of now; a window that cannot be read says so, so the turn goes on.</summary>
     public static string Heard(string window)
     {
-        try { return Block(window, DateTime.Now, HeardChars); }
+        try { return Block(window, DateTime.Now, HeardChars) + Corrections.Block(window); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             return $"nst could not read the lines of his in {window}: {e.Message}\n";
@@ -124,9 +124,9 @@ public static partial class HisLines
         $"[{h.At:yyyy-MM-dd HH:mm:ss}] " + string.Join("\n  ", h.Text.ReplaceLineEndings("\n").Split('\n'));
 
     /// <summary>The window an action reads: the folder given, or else nst's own.</summary>
-    static string Window(string window) => window.Length > 0 ? Path.GetFullPath(Settings.Full(window)) : Own(Environment.CurrentDirectory);
+    internal static string Window(string window) => window.Length > 0 ? Path.GetFullPath(Settings.Full(window)) : Own(Environment.CurrentDirectory);
 
-    [NstAction("lines", "print every line of his that no answer has named yet, verbatim with its time, oldest first and the newest last; a line counts as answered only when a say names its time, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time")]
+    [NstAction("lines", "print every line of his that no answer has named yet, verbatim with its time, oldest first and the newest last; a line counts as answered only when a say names its time, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under them, the corrections of his still open, as nst corrections prints them, until correction-close closes each")]
     public static int Lines(TextWriter output, string window = "", string at = "")
     {
         var folder = Window(window);
@@ -134,6 +134,7 @@ public static partial class HisLines
         if (at.Length > 0 && !DateTime.TryParseExact(at, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out now)) { output.WriteLine($"at {at} is not yyyy-MM-dd HH:mm:ss"); return 1; }
         var block = Block(folder, now, FileActions.MaxChars - 200);
         output.Write(block.Length > 0 ? block : $"every line of his in {folder} from the last {Settings.Positive("UnansweredHours")} hours has an answer that names its time\n");
+        output.Write(Corrections.Block(folder));
         return 0;
     }
 
@@ -156,7 +157,7 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds, then print every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first")]
+    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds, then print every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first; under his lines it prints the corrections of his still open, as nst corrections does")]
     public static int Wait(TextWriter output, string seconds = "3600", string window = "")
     {
         var folder = Window(window);
@@ -167,6 +168,7 @@ public static partial class HisLines
         output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
         if (!came) output.WriteLine($"no new line of his came within {limit} s");
         output.Write(block);
+        output.Write(Corrections.Block(folder));
         return 0;
     }
 }
