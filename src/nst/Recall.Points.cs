@@ -143,18 +143,13 @@ public sealed partial class Recall
         }
     }
 
-    /// <summary>Every line of the rule notes built into nst from knowledge/rules, such as his three kinds of fixes, with where each
-    /// stands; recall reads them first, so a session or skim finds them whatever its Home holds.</summary>
+    /// <summary>Every line of nst's own rule notes, such as his three kinds of fixes, with where each stands: read live from nst's
+    /// checkout, else from the copy built into nst (RuleNotes); recall reads them first, so a session or skim finds them whatever
+    /// its Home holds, and a note written a moment ago.</summary>
     public static List<PointLine> OwnRuleLines()
     {
         var lines = new List<PointLine>();
-        var assembly = typeof(Recall).Assembly;
-        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith("rules/", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
-        {
-            using var stream = assembly.GetManifestResourceStream(name)!;
-            using var reader = new StreamReader(stream, TextFile.Utf8);
-            Add(lines, "nst knowledge/" + name, reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n'));
-        }
+        foreach (var (where, text) in RuleNotes.All()) Add(lines, where, text);
         return lines;
     }
 
