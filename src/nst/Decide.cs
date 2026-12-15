@@ -173,8 +173,12 @@ public static class Decide
                 var named = string.Join("; ", ticked.Select(b => $"{b.Key} {b.Text}"));
                 if (ticked.Any(b => b.Recommends) || waiting)
                 {
+                    // A ticked draft request is carried out here, so his tick is the one path a draft opens by; one that fails stays.
+                    var opened = waiting ? PrActions.Opened(title, ticked.Select(b => b.Text)) : null;
+                    if (opened is { Ok: false }) { work.Insert(0, $"- {title}: he ticked {named}, but {opened.Value.Said}; the entry stays ticked, so the next settle tries again"); continue; }
                     lines.RemoveRange(entry.Key, End(lines, entry.Key) - entry.Key);
-                    settled.Insert(0, $"- {stamp}, {string.Join(" ", ticked.Select(b => b.Key))}, checked by him: {title}: {named}{(waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "")}");
+                    var done = opened is { } o ? "; " + o.Said : waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "";
+                    settled.Insert(0, $"- {stamp}, {string.Join(" ", ticked.Select(b => b.Key))}, checked by him: {title}: {named}{done}");
                 }
                 else work.Insert(0, $"- {title}: he ticked {named}, not the recommendation; carry it out first: the entry stays until its recommendation is ticked");
             }
@@ -224,18 +228,26 @@ public static class Decide
     }
 
     /// <summary>Adds one entry to list under Doing, built whole from the inputs, and returns its lines.</summary>
-    public static IReadOnlyList<string> Add(string list, string what, string taken, IEnumerable<string> others, string why, DateTime at)
+    public static IReadOnlyList<string> Add(string list, string what, string taken, IEnumerable<string> others, string why, DateTime at) =>
+        Put(list, Doing, what, taken, others, why, at, "nst decide");
+
+    /// <summary>Adds one entry to list under Waiting, where nothing goes on until he ticks one of its options, and returns its lines:
+    /// what is what waits on him, recommended the option recommended, others the rest, why what it is for, by the action that asks.</summary>
+    public static IReadOnlyList<string> Ask(string list, string what, string recommended, IEnumerable<string> others, string why, DateTime at, string by) =>
+        Put(list, Waiting, what, recommended, others, why, at, by);
+
+    static IReadOnlyList<string> Put(string list, string section, string what, string taken, IEnumerable<string> others, string why, DateTime at, string by)
     {
         var file = TextFile.Load(list);
         var lines = Split(file.Text);
         var used = Key.Matches(file.Text).Select(m => m.Value).ToHashSet();
         var question = Plain(what, "what was decided");
-        var entry = new List<string> { $"- **{question}**: {Plain(why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, nst decide)" };
+        var entry = new List<string> { $"- **{question}**: {Plain(why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, {by})" };
         var took = Plain(taken, "the option taken");
         entry.Add($"\t- [ ] {Fresh(used, question, took)} {Recommended} {took}");
         foreach (var other in others.Where(o => o.Trim().Length > 0).Select(o => Plain(o, "an option not taken")))
             entry.Add($"\t- [ ] {Fresh(used, question, other)} {other}");
-        var (start, end) = Section(lines, Doing, list);
+        var (start, end) = Section(lines, section, list);
         var last = Enumerable.Range(start + 1, end - start - 1).LastOrDefault(i => lines[i].Trim().Length > 0, start);
         // Under an entry the new one follows at once; under the section's own words it follows a blank line, as the list's entries do.
         var after = Item.IsMatch(lines[last]) || Option.IsMatch(lines[last]) ? entry : ["", .. entry];
@@ -297,12 +309,14 @@ public static class Decide
             throw new InvalidOperationException(siblings.Any(b => b.Ticked)
                 ? $"the entry of {key} has a ticked option that is not its recommendation ({string.Join(", ", siblings.Where(b => b.Ticked).Select(b => b.Key))}); carry it out, and settle once its recommendation is ticked"
                 : $"no option of the entry of {key} is ticked, so it is not decided; an entry leaves the list only on his tick");
+        var opened = box.Section == Waiting ? PrActions.Opened(box.Title, siblings.Where(b => b.Ticked).Select(b => b.Text)) : null;
+        if (opened is { Ok: false }) throw new InvalidOperationException($"the entry of {key} stays: {opened.Value.Said}");
         var from = Owner(lines, box.Line);
         var to = End(lines, from);
         var removed = lines.GetRange(from, to - from);
         lines.RemoveRange(from, to - from);
         Save(file, lines);
-        return removed;
+        return opened is { } o ? [.. removed, o.Said] : removed;
     }
 
     /// <summary>The line of the item that owns the option at line.</summary>
