@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -26,8 +25,8 @@ public static class PrActions
     static int Rounds => Settings.Positive("PrReviewRounds");
     static string Reviewer => Settings.Value("PrReviewer");
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry under 체크해야 진행되는 것 in his decision list with purpose, what the PR is for in one plain Korean sentence, and two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one; body, a file, is the PR body, else the purpose is", 3)]
-    public static int DraftRequest(TextWriter output, string branch, string purpose, string body = "")
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry under 체크해야 진행되는 것 in his decision list with purpose, what the PR is for in one plain Korean sentence, and two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one; body, a file, is the PR body, else the purpose is, and an empty body leaves it out when list follows" + Decide.OtherList, 3)]
+    public static int DraftRequest(TextWriter output, string branch, string purpose, string body = "", string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
         if (!purpose.Any(c => c is >= '가' and <= '힣')) { output.WriteLine("nst: purpose holds no Korean: his decision list is read by him, so write what the PR is for in one plain Korean sentence; nothing was written"); return 1; }
@@ -37,7 +36,7 @@ public static class PrActions
         var repo = Repo();
         var (code, heads) = Git(["ls-remote", "--heads", "origin", branch]);
         if (code != 0 || heads.Trim().Length == 0) { output.WriteLine($"nst: origin of {repo} has no branch {branch}, so his tick could not open its draft; push it first; nothing was written"); return 1; }
-        var list = Recall.DecisionList();
+        list = Decide.List(list);
         var entry = Decide.Ask(list, Asking + purpose, $"{OpenWords}: {repo} {branch}{(bodyFile.Length > 0 ? " 본문 " + bodyFile : "")}", [KeepWords],
             $"{repo}의 {branch}를 {Base}로 보내는 draft PR을 체크하시면 엽니다", DateTime.Now, "nst draft-request");
         output.WriteLine($"nst added to {list}:");
@@ -64,7 +63,7 @@ public static class PrActions
         catch (InvalidOperationException e) { return (false, $"gh could not open the draft of {branch}: {ChatWindow.Line(e.Message)}"); }
     }
 
-    [NstAction("review", "ask the reviewer program for a review round of pull request pr of the current folder's repository and read it back: when the reviewer's last round read the PR's head, prints that round's findings with their comment ids and how each was answered; when a round is running, says so; else starts the next round on the head, at most three rounds per PR, after which a real fix goes through close and a new branch", 3)]
+    [NstAction("review", "ask the reviewer program for a review round of pull request pr of the current folder's repository and read it back: when the reviewer's last round read the PR's head, prints that round's findings with their comment ids and how each was answered; when a round is running, says so; else starts the next round on the head in a Herdr tab of its own, whose findings the next review call reads from GitHub before it closes the tab, at most three rounds per PR, after which a real fix goes through close and a new branch; the reviewer program and the reviewer account's gh config folder are the machine file's CodexProgram and ReviewerGhConfig, with no default, and review prints the line to add for one missing", 3)]
     public static int Review(TextWriter output, string pr)
     {
         if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
@@ -75,12 +74,14 @@ public static class PrActions
         var reviews = Reviews(repo, pr);
         if (reviews.Count > 0 && Text(reviews[^1]["commit_id"]) == head)
         {
+            // The round posted, so the tab it ran in has done its work and closes; the findings are read from GitHub.
+            Finish(repo, pr);
             PrintRound(output, repo, pr, reviews.Count, reviews[^1]);
             return 0;
         }
-        if (Running(repo, pr) is { } running)
+        if (Running(repo, pr, reviews.Count) is { } running)
         {
-            output.WriteLine($"review round {running.Round} of {Rounds} on {Text(view["url"])} is running since {running.Started} (process {running.Pid}); call review again once it has posted");
+            output.WriteLine($"review round {running.Round} of {Rounds} on {Text(view["url"])} runs since {running.Started} in the Herdr tab {running.Label}; call review again once it has posted. Should the reviewer program there have ended without posting, close that tab and call review again to start the round anew");
             return 0;
         }
         if (reviews.Count >= Rounds)
@@ -88,13 +89,17 @@ public static class PrActions
             output.WriteLine($"{Text(view["url"])} has had its {Rounds} review rounds, the last on {Short(Text(reviews[^1]["commit_id"]))}; the head is now {Short(head)}. No round is started: answer the findings, then merge, or, for a real fix, close it and carry the fix on a new branch");
             return 0;
         }
+        if (ReviewerSetup(output) is not { } setup) return 1;
+        // The last round's tab, posted on an earlier head, has done its work and closes before the next round opens its own.
+        Finish(repo, pr);
         var round = reviews.Count + 1;
         var brief = Path.Combine(Ledgers(), $"{Slug(repo)}-{pr}-review-{round}.txt");
         File.WriteAllText(brief, Brief(repo, pr, Text(view["headRefName"]), Text(view["baseRefName"]), head, round), new UTF8Encoding(false));
-        var pid = Launch(brief);
-        var marker = new JsonObject { ["round"] = round, ["pid"] = pid, ["started"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), ["head"] = head };
+        var label = Label(repo, pr, round);
+        var session = Launch(brief, label, setup.Program, setup.Config);
+        var marker = new JsonObject { ["round"] = round, ["session"] = session, ["label"] = label, ["started"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), ["head"] = head };
         File.WriteAllText(RunningFile(repo, pr), marker.ToJsonString(), new UTF8Encoding(false));
-        output.WriteLine($"nst started review round {round} of {Rounds} on {Text(view["url"])} at {Short(head)} (process {pid}, brief {brief}); call review again once it has posted");
+        output.WriteLine($"nst started review round {round} of {Rounds} on {Text(view["url"])} at {Short(head)} in the Herdr tab {label} (brief {brief}); call review again once it has posted: that call reads the findings from GitHub and closes the tab");
         return 0;
     }
 
@@ -210,26 +215,83 @@ public static class PrActions
         6. This is review round {round} of {Rounds}.{(round > 1 ? " The earlier rounds' findings and the replies to them are on the pull request; raise one again only when its reply is wrong." : "")}
         """;
 
-    /// <summary>Starts the reviewer program on brief in a window of its own, under the reviewer account's gh config, so it outlives
-    /// this call, and returns its process id.</summary>
-    /// <remarks>The program is found on PATH as Windows finds it, a .cmd included, and gets one argument, a sentence pointing at the
-    /// brief, so no brief text passes through a command line.</remarks>
-    static int Launch(string brief)
+    /// <summary>The machine file keys of the reviewer program, its flags after it, and of the gh config folder logged in as the
+    /// reviewer account. Neither has a default, in order that no path of another machine is guessed: review names the line to add.</summary>
+    public const string CodexKey = "CodexProgram", ReviewerKey = "ReviewerGhConfig";
+
+    /// <summary>The reviewer program and the reviewer account's gh config folder from the machine file, or null after printing the
+    /// line to add for each one missing, or why the folder given is not one.</summary>
+    static (IReadOnlyList<string> Program, string Config)? ReviewerSetup(TextWriter output)
     {
-        var program = Settings.Machine().TryGetValue("CodexProgram", out var mine) && mine.Count > 0 ? mine : Settings.Value("CodexProgram").Split('|');
-        var exe = Find(program[0]) ?? throw new InvalidOperationException($"the reviewer program {program[0]} is not on PATH");
-        var args = program.Skip(1).Append($"Read the review brief in the file {brief} and do exactly what it says.").Select(Quote);
-        var config = Environment.ExpandEnvironmentVariables(Settings.Value("PrReviewerGhConfig"));
-        if (!Directory.Exists(config)) throw new InvalidOperationException($"the reviewer account's gh config {config} is not there");
-        var was = Environment.GetEnvironmentVariable("GH_CONFIG_DIR");
-        Environment.SetEnvironmentVariable("GH_CONFIG_DIR", config);
-        try
+        var machine = Settings.Machine();
+        var add = new List<string>();
+        var hasProgram = machine.TryGetValue(CodexKey, out var program) && program.Count > 0 && program[0].Trim().Length > 0;
+        var hasConfig = machine.TryGetValue(ReviewerKey, out var config) && config.Count == 1 && config[0].Trim().Length > 0;
+        if (!hasProgram) add.Add($"\"{CodexKey}\": [\"<the reviewer program, such as codex>\", \"<each of its flags, one per element>\"]");
+        if (!hasConfig) add.Add($"\"{ReviewerKey}\": [\"<the full path of the gh config folder logged in as {Reviewer}>\"]");
+        var file = Settings.Full(Settings.Value("MachineFile"));
+        if (add.Count > 0)
         {
-            using var started = Process.Start(new ProcessStartInfo(exe, string.Join(' ', args)) { UseShellExecute = true, WorkingDirectory = Environment.CurrentDirectory, WindowStyle = ProcessWindowStyle.Minimized })
-                ?? throw new InvalidOperationException($"{exe} did not start");
-            return started.Id;
+            output.WriteLine($"nst started no review round: this machine's file ({file}) lacks {(add.Count == 1 ? "this line" : "these lines")}; add {(add.Count == 1 ? "it" : "them")} and call review again:");
+            foreach (var line in add) output.WriteLine("  " + line);
+            return null;
         }
-        finally { Environment.SetEnvironmentVariable("GH_CONFIG_DIR", was); }
+        var folder = Settings.Full(Environment.ExpandEnvironmentVariables(config![0].Trim()));
+        if (!Directory.Exists(folder)) { output.WriteLine($"nst started no review round: {ReviewerKey} in this machine's file ({file}) names {folder}, which is not a folder"); return null; }
+        return (program!, folder);
+    }
+
+    /// <summary>The label of the Herdr tab a review round runs in, unique per repository, PR and round within the session.</summary>
+    static string Label(string repo, string pr, int round)
+    {
+        var label = $"review-{repo.Split('/')[^1]}-{pr}-{round}";
+        return label.Length <= AgentPanes.LabelMax ? label : $"review-{pr}-{round}";
+    }
+
+    /// <summary>Starts the reviewer program on brief in a Herdr tab labeled label in the agents' session, under the reviewer
+    /// account's gh config, and returns the session's name.</summary>
+    /// <remarks>The tab runs a batch file written beside the brief that sets GH_CONFIG_DIR and then starts the program, in order that
+    /// the reviewer's config reaches only that program and no brief text passes through a command line. The program is found on
+    /// PATH as Windows finds it, a .cmd included, and gets one argument, a sentence pointing at the brief. The review call that
+    /// reads the posted round closes the tab.</remarks>
+    static string Launch(string brief, string label, IReadOnlyList<string> program, string config)
+    {
+        var exe = Find(program[0].Trim()) ?? throw new InvalidOperationException($"the reviewer program {program[0]} that {CodexKey} names is not on PATH");
+        var args = program.Skip(1).Append($"Read the review brief in the file {brief} and do exactly what it says.").Select(Quote);
+        // In a batch file % expands, so each is doubled; call lets a .cmd program run as one too.
+        static string Batch(string text) => text.Replace("%", "%%");
+        var batch = Path.ChangeExtension(brief, ".cmd");
+        var call = Path.GetExtension(exe).Equals(".cmd", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(exe).Equals(".bat", StringComparison.OrdinalIgnoreCase) ? "call " : "";
+        File.WriteAllText(batch, string.Join("\r\n",
+            "@echo off",
+            "chcp 65001 >nul",
+            Batch($"set \"GH_CONFIG_DIR={config}\""),
+            Batch($"{call}{Quote(exe)} {string.Join(' ', args)}"),
+            ""), new UTF8Encoding(false));
+        var machine = Settings.Machine();
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        new AgentPanes(Herdr.Pinned()).Consumer([batch], session, Environment.CurrentDirectory, label);
+        return session;
+    }
+
+    /// <summary>Closes the Herdr tab of the round nst started on the PR, once its review is read, and forgets the round.</summary>
+    /// <remarks>A tab that cannot be closed leaves the record, so the next review call tries again.</remarks>
+    static void Finish(string repo, string pr)
+    {
+        var file = RunningFile(repo, pr);
+        if (!File.Exists(file)) return;
+        if (Settings.Json(File.ReadAllText(file)) is JsonObject marker && Text(marker["session"]) is { Length: > 0 } session)
+        {
+            var label = Text(marker["label"]);
+            try
+            {
+                var herdr = Herdr.Pinned();
+                if (herdr.Running(session) && herdr.Tabs(session).FirstOrDefault(t => t.Label == label) is var tab && tab.Label == label)
+                    herdr.CloseTab(new Herdr.Session(session, "", "", tab.Workspace), tab.Tab);
+            }
+            catch (InvalidOperationException) { return; }
+        }
+        File.Delete(file);
     }
 
     /// <summary>The full path of program as the command line finds it: a path as given, else the first PATH folder holding it with
@@ -259,15 +321,18 @@ public static class PrActions
         return text.Append('\\', slashes * 2).Append('"').ToString();
     }
 
-    /// <summary>The review round nst started on the PR while its process still runs, or null.</summary>
-    static (int Round, int Pid, string Started)? Running(string repo, string pr)
+    /// <summary>The review round nst started on the PR while its Herdr tab is still open and it has not posted, posted being the
+    /// reviewer's reviews of the PR so far, or null.</summary>
+    static (int Round, string Label, string Started)? Running(string repo, string pr, int posted)
     {
         var file = RunningFile(repo, pr);
         if (!File.Exists(file) || Settings.Json(File.ReadAllText(file)) is not JsonObject marker) return null;
-        var pid = marker["pid"]!.GetValue<int>();
-        try { using var p = Process.GetProcessById(pid); if (p.HasExited) return null; }
-        catch (ArgumentException) { return null; }
-        return (marker["round"]!.GetValue<int>(), pid, Text(marker["started"]));
+        var (session, label) = (Text(marker["session"]), Text(marker["label"]));
+        // A record from before rounds ran in tabs names no session, so it holds no round that still runs.
+        if (session.Length == 0 || !int.TryParse(Text(marker["round"]), out var round) || round <= posted) return null;
+        var herdr = Herdr.Pinned();
+        if (!herdr.Running(session) || herdr.Tabs(session).All(t => t.Label != label)) return null;
+        return (round, label, Text(marker["started"]));
     }
 
     /// <summary>Where nst keeps its PR records, beside the machine file.</summary>

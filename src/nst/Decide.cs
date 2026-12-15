@@ -124,26 +124,33 @@ public static class Decide
     public static string Told(IReadOnlyList<Decision> decisions) => decisions.Count == 0 ? ""
         : "Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', decisions.Select(d => $"- {d.What}: {d.Taken}"));
 
-    [NstAction("tick", "tick the option key in the owner's decision list, as he would by hand")]
-    public static int Tick(TextWriter output, string key) => Set(output, key, true);
+    /// <summary>How the optional list input of tick, untick, settle, settle-ticked and draft-request reads, for their help.</summary>
+    public const string OtherList = "; list, a decision list file, works on that file instead of his, such as a copy in a test home";
 
-    [NstAction("untick", "untick the option key in the owner's decision list")]
-    public static int Untick(TextWriter output, string key) => Set(output, key, false);
+    /// <summary>The full path of the decision list a call names, or his own when list is empty, so a check works on a copy and
+    /// never on his list.</summary>
+    public static string List(string list) => list.Trim().Length > 0 ? Path.GetFullPath(Settings.Full(list.Trim())) : Recall.DecisionList();
 
-    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option; carry out a ticked option that is not the recommendation first")]
-    public static int Settle(TextWriter output, string key)
+    [NstAction("tick", "tick the option key in the owner's decision list, as he would by hand" + OtherList)]
+    public static int Tick(TextWriter output, string key, string list = "") => Set(output, key, true, list);
+
+    [NstAction("untick", "untick the option key in the owner's decision list" + OtherList)]
+    public static int Untick(TextWriter output, string key, string list = "") => Set(output, key, false, list);
+
+    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option; carry out a ticked option that is not the recommendation first" + OtherList)]
+    public static int Settle(TextWriter output, string key, string list = "")
     {
-        var list = Recall.DecisionList();
+        list = List(list);
         var removed = Settled(list, key);
         output.WriteLine($"nst dropped from {list}:");
         foreach (var line in removed) output.WriteLine(line);
         return 0;
     }
 
-    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it")]
-    public static int SettleTicked(TextWriter output)
+    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it" + OtherList)]
+    public static int SettleTicked(TextWriter output, string list = "")
     {
-        var list = Recall.DecisionList();
+        list = List(list);
         var swept = Swept(list, DateTime.Now);
         output.Write(swept.Length > 0 ? swept : $"no option in {list} is ticked, so nothing was settled\n");
         return 0;
@@ -210,9 +217,9 @@ public static class Decide
         return to;
     }
 
-    static int Set(TextWriter output, string key, bool ticked)
+    static int Set(TextWriter output, string key, bool ticked, string list)
     {
-        var list = Recall.DecisionList();
+        list = List(list);
         var line = Mark(list, key, ticked);
         output.WriteLine($"nst {(ticked ? "ticked" : "unticked")} {key} in {list}:");
         output.WriteLine(line);
