@@ -153,13 +153,14 @@ public static class PrActions
         return code;
     }
 
-    [NstAction("close", "close pull request pr of the current folder's repository with reason as its closing comment, as when a real fix is needed after its third review round and goes on a new branch", 3)]
-    public static int Close(TextWriter output, string pr, string reason)
+    [NstAction("close", "close pull request pr of the current folder's repository with reason as its closing comment, as when a real fix is needed after its third review round and goes on a new branch; branch, as --delete-branch, also deletes the PR's branch on origin, as for a throwaway branch", 3)]
+    public static int Close(TextWriter output, string pr, string reason, string branch = "")
     {
         if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
         if (reason.Trim().Length == 0) { output.WriteLine("nst: give the reason, which becomes the closing comment"); return 1; }
-        var (code, said) = Gh(["pr", "close", pr, "--comment", reason.Trim()]);
-        output.WriteLine(code == 0 ? $"nst closed PR {pr}" : $"gh did not close PR {pr}: {ChatWindow.Line(said)}");
+        if (branch.Length > 0 && branch != "--delete-branch") { output.WriteLine($"nst: branch is {branch}: give --delete-branch or leave it out"); return 1; }
+        var (code, said) = Gh(["pr", "close", pr, "--comment", reason.Trim(), .. branch.Length > 0 ? new[] { "--delete-branch" } : []]);
+        output.WriteLine(code == 0 ? $"nst closed PR {pr}{(branch.Length > 0 ? " and deleted its branch" : "")}" : $"gh did not close PR {pr}: {ChatWindow.Line(said)}");
         return code;
     }
 
@@ -168,12 +169,8 @@ public static class PrActions
     {
         if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
         if (judge.Length > 0 && judge != "--judge") { output.WriteLine($"nst: judge is {judge}: give --judge or leave it out"); return 1; }
-        var exe = Settings.Full(Settings.Value("PrCheckProgram"));
-        if (!File.Exists(exe)) { output.WriteLine($"nst: the PR check program {exe} is not there"); return 1; }
-        var (code, o, e) = Proc.Run(exe, ["pr-check", "--repo", Environment.CurrentDirectory, "--pr", pr, .. judge.Length > 0 ? new[] { "--judge" } : []],
-            Environment.CurrentDirectory, Settings.Positive("EngineToolTimeoutMs"), new UTF8Encoding(false));
-        foreach (var line in (o + e).TrimEnd().ReplaceLineEndings("\n").Split('\n')) output.WriteLine(line);
-        return code;
+        // nst's own check, so nst stands without skim: skim may call nst, never the reverse.
+        return Nst.PrCheck.Run(["--repo", Environment.CurrentDirectory, "--pr", pr, .. judge.Length > 0 ? new[] { "--judge" } : []], output);
     }
 
     static void PrintRound(TextWriter output, string repo, string pr, int round, JsonObject review)
