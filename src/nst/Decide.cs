@@ -130,7 +130,7 @@ public static class Decide
     [NstAction("untick", "untick the option key in the owner's decision list")]
     public static int Untick(TextWriter output, string key) => Set(output, key, false);
 
-    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option; carry out a ticked option that is not the recommendation first")]
+    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option, or key is itself the option he ticked: for an option that is not the recommendation, naming its key states its work is carried out, so carry it out first")]
     public static int Settle(TextWriter output, string key)
     {
         var list = Recall.DecisionList();
@@ -140,7 +140,7 @@ public static class Decide
         return 0;
     }
 
-    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it")]
+    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first, and nst lines and nst wait show it until nst settle names that ticked key once it is carried out; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it")]
     public static int SettleTicked(TextWriter output)
     {
         var list = Recall.DecisionList();
@@ -155,7 +155,9 @@ public static class Decide
     /// <remarks>Nothing is appended to the list's hidden layer, by his rule there that its history is the file's git log, so the
     /// settled lines are printed for the commit that carries the change. A list that cannot be read says why, so a say or a wait
     /// that runs this still goes on.</remarks>
-    public static string Swept(string list, DateTime at)
+    /// <param name="carry">false leaves out the entries ticked away from their recommendation, for a caller that prints CarryBlock under
+    /// his lines, so one call does not show them twice.</param>
+    public static string Swept(string list, DateTime at, bool carry = true)
     {
         if (!File.Exists(list)) return "";
         try
@@ -176,7 +178,7 @@ public static class Decide
                     lines.RemoveRange(entry.Key, End(lines, entry.Key) - entry.Key);
                     settled.Insert(0, $"- {stamp}, {string.Join(" ", ticked.Select(b => b.Key))}, checked by him: {title}: {named}{(waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "")}");
                 }
-                else work.Insert(0, $"- {title}: he ticked {named}, not the recommendation; carry it out first: the entry stays until its recommendation is ticked");
+                else if (carry) work.Insert(0, WorkLine(title, ticked));
             }
             if (settled.Count > 0) Save(file, lines);
             var text = new StringBuilder();
@@ -292,10 +294,12 @@ public static class Decide
         var boxes = Boxes(lines);
         var box = One(boxes, key, list);
         var siblings = boxes.Where(b => Owner(lines, b.Line) == Owner(lines, box.Line)).ToList();
-        var decided = siblings.Any(b => b.Ticked && b.Recommends) || (box.Section == Waiting && siblings.Any(b => b.Ticked));
+        // His tick of key itself decides the entry: for an option that is not the recommendation, naming its key states that it was
+        // carried out, in order that such an entry leaves the list once its work is done instead of staying forever.
+        var decided = box.Ticked || siblings.Any(b => b.Ticked && b.Recommends) || (box.Section == Waiting && siblings.Any(b => b.Ticked));
         if (!decided)
             throw new InvalidOperationException(siblings.Any(b => b.Ticked)
-                ? $"the entry of {key} has a ticked option that is not its recommendation ({string.Join(", ", siblings.Where(b => b.Ticked).Select(b => b.Key))}); carry it out, and settle once its recommendation is ticked"
+                ? $"the entry of {key} has a ticked option that is not its recommendation ({string.Join(", ", siblings.Where(b => b.Ticked).Select(b => b.Key))}); carry it out, then settle that key"
                 : $"no option of the entry of {key} is ticked, so it is not decided; an entry leaves the list only on his tick");
         var from = Owner(lines, box.Line);
         var to = End(lines, from);
@@ -303,6 +307,38 @@ public static class Decide
         lines.RemoveRange(from, to - from);
         Save(file, lines);
         return removed;
+    }
+
+    /// <summary>The line of an entry he ticked away from its recommendation: the work to carry out, then the settle that drops it.</summary>
+    static string WorkLine(string title, IReadOnlyList<Box> ticked) =>
+        $"- {title}: he ticked {string.Join("; ", ticked.Select(b => $"{b.Key} {b.Text}"))}, not the recommendation; carry it out, then nst settle {ticked[0].Key} drops the entry";
+
+    /// <summary>The entries of list he ticked away from their recommendation under 추천대로 하고 있는 것, each as the work to carry out,
+    /// in list order; empty when there is none or no list. nst wait and nst lines show them under his lines until each is settled,
+    /// in order that the work his tick asked for is not forgotten after settle-ticked printed it once.</summary>
+    public static IReadOnlyList<string> Pending(string list)
+    {
+        if (!File.Exists(list)) return [];
+        try
+        {
+            var lines = Split(TextFile.Load(list).Text);
+            return [.. Boxes(lines).GroupBy(b => Owner(lines, b.Line)).OrderBy(g => g.Key)
+                .Where(g => g.First().Section != Waiting && g.Any(b => b.Ticked) && !g.Any(b => b.Ticked && b.Recommends))
+                .Select(g => WorkLine(g.First().Title, [.. g.Where(b => b.Ticked)]))];
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return [$"nst could not read the ticks in {list}: {ChatWindow.Line(e.Message)}"];
+        }
+    }
+
+    /// <summary>The work his ticks away from a recommendation still ask for, as nst lines and nst wait show it under his lines;
+    /// empty when none is left.</summary>
+    public static string CarryBlock(string list)
+    {
+        var pending = Pending(list);
+        return pending.Count == 0 ? ""
+            : $"Ticked in {list} away from the recommendation, work to carry out; each stays here until nst settle names its ticked key once the work is done:\n" + string.Join("\n", pending) + "\n";
     }
 
     /// <summary>The line of the item that owns the option at line.</summary>

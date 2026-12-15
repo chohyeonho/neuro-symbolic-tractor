@@ -143,7 +143,7 @@ public static partial class HisLines
     /// <summary>The window an action reads: the folder given, or else nst's own.</summary>
     internal static string Window(string window) => window.Length > 0 ? Path.GetFullPath(Settings.Full(window)) : Own(Environment.CurrentDirectory);
 
-    [NstAction("lines", "print every line of his that no answer has named yet, verbatim with its time, oldest first and the newest last; a line counts as answered only when a say names its time, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under each line, the lines of nst's own rule notes its words name; under them all, the corrections of his still open, as nst corrections prints them, until correction-close closes each")]
+    [NstAction("lines", "print every line of his that no answer has named yet, verbatim with its time, oldest first and the newest last; a line counts as answered only when a say names its time, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under each line, the lines of nst's own rule notes its words name; under them all, the corrections of his still open, as nst corrections prints them, until correction-close closes each; and under those, the entries of his decision list where he ticked an option that is not the recommendation, as work to carry out, until nst settle names that ticked key")]
     public static int Lines(TextWriter output, string window = "", string at = "")
     {
         var folder = Window(window);
@@ -152,6 +152,7 @@ public static partial class HisLines
         var block = Block(folder, now, FileActions.MaxChars - 200, rules: true);
         output.Write(block.Length > 0 ? block : $"every line of his in {folder} from the last {Settings.Positive("UnansweredHours")} hours has an answer that names its time\n");
         output.Write(Corrections.Block(folder));
+        output.Write(Decide.CarryBlock(Recall.DecisionList()));
         return 0;
     }
 
@@ -174,7 +175,7 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds; a say posted meanwhile, by this session or another, never ends it; then print each new line of his with its full time and what nst recall prints for it, then every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first; under his lines it prints the corrections of his still open, as nst corrections does")]
+    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds; a say posted meanwhile, by this session or another, never ends it; then print each new line of his with its full time and what nst recall prints for it, then every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first; under his lines it prints the corrections of his still open, as nst corrections does, and then the work his ticks of an option that is not the recommendation still ask for, until nst settle names that ticked key")]
     public static int Wait(TextWriter output, string seconds = "3600", string window = "")
     {
         var folder = Window(window);
@@ -183,7 +184,7 @@ public static partial class HisLines
         // Only a line of his ends the wait: the producer's own answers, posted at once by say, are not looked at.
         List<Message> New() => [.. Since(folder, started, hisOnly: true).Where(m => m.His && m.At >= started)];
         var came = Nst.Wait.Until(() => New().Count > 0, limit * 1000, 500);
-        output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
+        output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now, carry: false));
         if (!came) output.WriteLine($"no new line of his came within {limit} s");
         foreach (var h in came ? New() : [])
         {
@@ -192,6 +193,7 @@ public static partial class HisLines
         }
         output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200));
         output.Write(Corrections.Block(folder));
+        output.Write(Decide.CarryBlock(Recall.DecisionList()));
         return 0;
     }
 }
