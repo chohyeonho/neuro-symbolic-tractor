@@ -291,6 +291,12 @@ public sealed class ActionGenerator : IIncrementalGenerator
         var listed = new List<string> { "usage:" };
         listed.AddRange(actions.Select(a => Line(a, "  ")));
         var usage = string.Join(",\n            ", listed.Select(l => SymbolDisplay.FormatLiteral(l, quote: true)));
+        // Each action's own shape, so a call with wrong arguments answers with that action's usage line and what was wrong, not the
+        // whole list: the first action of a name, as the cases above call it.
+        var shapes = string.Join(",\n            ", actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()).Select(a =>
+            $"({SymbolDisplay.FormatLiteral(a.Name, quote: true)}, {a.Parameters.Count(p => p.Default is null)}, new string[] {{ "
+            + string.Join(", ", a.Parameters.Select(p => SymbolDisplay.FormatLiteral(p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]", quote: true)))
+            + " }, new bool[] { " + string.Join(", ", a.Parameters.Select(p => p.Type == "int" ? "true" : "false")) + " })"));
         var model = "[" + string.Join(",", actions.Select(a =>
             $"{{\"name\":{Json(a.Name)},\"help\":{Json(a.Help)},\"principle\":{(Kept(a) ? a.Principle : 0)},\"parameters\":[" + string.Join(",", a.Parameters.Select(p =>
                 $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}}}")) + "]}")) + "]";
@@ -318,6 +324,13 @@ public sealed class ActionGenerator : IIncrementalGenerator
                         {{usage}}
                     };
 
+                    /// <summary>Each action's name, how many of its parameters it needs, its parameters as its usage line names them, and
+                    /// which of them are whole numbers: what a call with wrong arguments is told.</summary>
+                    static readonly (string Name, int Required, string[] Parameters, bool[] Whole)[] Shapes =
+                    {
+                        {{shapes}}
+                    };
+
                     /// <summary>What nst is and does, printed first, above the principle lines.</summary>
                     public static readonly string[] About =
                     {
@@ -339,7 +352,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
 
                     static readonly object Gate = new object(); // Console is one per process, so one call runs at a time.
 
-                    /// <summary>Runs the action args name; unknown or ill-formed calls print usage and return 1, and an action that throws
+                    /// <summary>Runs the action args name; an unknown or ill-formed call prints what was wrong and that action's usage line and returns 1, and an action that throws
                     /// prints the exception's message and returns 1. Its writer and Console share the caps while it runs.</summary>
                     public static int Run(string[] args, global::System.IO.TextWriter writer)
                     {
@@ -383,11 +396,69 @@ public sealed class ActionGenerator : IIncrementalGenerator
                                     return 0;
                                 default: break;
                             }
-                            foreach (var line in Usage) output.WriteLine(line);
-                            output.WriteLine("  nst actions --json  every action as JSON");
-                            return args.Length == 1 && args[0] is "--help" or "help" ? 0 : 1;
+                            if (args.Length == 0 || args[0] is "--help" or "help")
+                            {
+                                foreach (var line in Usage) output.WriteLine(line);
+                                output.WriteLine("  nst actions --json  every action as JSON");
+                                return args.Length == 1 ? 0 : 1;
+                            }
+                            return Wrong(args, output);
                         }
                         catch (global::System.Exception e) { output.WriteReason(e.Message); return 1; }
+                    }
+
+                    /// <summary>Answers a call no case took in two lines, what was wrong and that action's own usage line, or, for a name no
+                    /// action has, in one line, so the caller sees at once what to change.</summary>
+                    static int Wrong(string[] args, global::Nst.NstCappedWriter output)
+                    {
+                        var name = args[0];
+                        if (name == "actions")
+                        {
+                            output.WriteLine("nst actions: it takes only --json");
+                            output.WriteLine("usage: nst actions --json");
+                            return 1;
+                        }
+                        foreach (var shape in Shapes)
+                        {
+                            if (shape.Name != name) continue;
+                            var given = args.Length - 1;
+                            var most = shape.Parameters.Length;
+                            string wrong;
+                            if (given > most)
+                            {
+                                string flag = null;
+                                for (var i = 1 + most; i < args.Length && flag is null; i++)
+                                    if (args[i].StartsWith("-", global::System.StringComparison.Ordinal) && args[i].Length > 1) flag = args[i];
+                                var extra = new global::System.Collections.Generic.List<string>();
+                                for (var i = 1 + most; i < args.Length; i++) extra.Add("'" + Cut(args[i]) + "'");
+                                wrong = flag is not null ? $"unknown flag '{Cut(flag)}'"
+                                    : $"too many arguments: {given} given, it takes at most {most}; left over: {string.Join(" ", extra)}";
+                            }
+                            else if (given < shape.Required)
+                                wrong = "missing " + string.Join(" ", shape.Parameters, given, shape.Required - given);
+                            else
+                            {
+                                wrong = "its arguments do not fit it";
+                                for (var i = 0; i < given; i++)
+                                    if (shape.Whole[i] && !int.TryParse(args[i + 1], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out _))
+                                    {
+                                        wrong = $"{shape.Parameters[i]} must be a whole number, not '{Cut(args[i + 1])}'";
+                                        break;
+                                    }
+                            }
+                            output.WriteLine($"nst {name}: {wrong}");
+                            output.WriteLine("usage: nst " + name + (most > 0 ? " " + string.Join(" ", shape.Parameters) : ""));
+                            return 1;
+                        }
+                        output.WriteLine($"nst: no action is named '{Cut(name)}'; nst help lists the commands");
+                        return 1;
+                    }
+
+                    /// <summary>A word of the call as the answer quotes it: one line, at most 60 characters.</summary>
+                    static string Cut(string word)
+                    {
+                        var line = word.Replace("\r", " ").Replace("\n", " ");
+                        return line.Length <= 60 ? line : line.Substring(0, 57) + "...";
                     }
                 }
             }
