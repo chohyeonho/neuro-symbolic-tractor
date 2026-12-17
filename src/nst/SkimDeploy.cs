@@ -1,0 +1,106 @@
+namespace Nst;
+
+/// <summary>Deploys a skim fix pushed on a branch, so it reaches the owner without a shell session doing the last steps by hand:
+/// skim deploys when the HEAD of its main checkout moves, so this tests the branch apart from that checkout, and only when its tests
+/// pass merges it there and pushes, then reads skim's own stamp to say whether the deploy landed.</summary>
+/// <remarks>The checkout, its skim folder, the test project, the stamp and the wait are settings, and the branch is the one input,
+/// read by git only as a name, so no input becomes a flag or a command. Nothing here builds or deploys skim itself: skim's watch
+/// does, as it does for any move of that HEAD.</remarks>
+public static class SkimDeploy
+{
+    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout, refused when it holds an uncommitted change, fetch origin, run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, and only when they all pass merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
+    public static int Deploy(TextWriter output, string branch)
+    {
+        if (RepoActions.Refused(output, ("branch", branch))) return 1;
+        var repo = Path.GetFullPath(Settings.Full(Settings.Value("SkimCheckout")));
+        if (!Directory.Exists(Path.Combine(repo, ".git"))) return Refuse(output, $"{repo} is not skim's main checkout: it has no .git folder");
+        (int Code, string Text) Git(params string[] args) => RepoActions.Run("git", args, repo);
+
+        var (status, dirty) = Git("status", "--porcelain", "--untracked-files=no");
+        if (status != 0 || dirty.Length > 0) { Refuse(output, $"{repo} holds uncommitted changes, so nothing was merged; whoever made them commits or drops them first:"); RepoActions.Print(output, dirty); return 1; }
+        if (Git("symbolic-ref", "--quiet", "--short", "HEAD") is not (0, { Length: > 0 } current)) return Refuse(output, $"{repo} is on no branch (a detached HEAD), so there is no branch to merge into");
+        var (fetched, fetchText) = Git("fetch", "origin");
+        if (fetched != 0) { Refuse(output, "git fetch origin failed, so nothing was merged:"); RepoActions.Print(output, fetchText); return 1; }
+        var source = "origin/" + branch;
+        if (Git("rev-parse", "--verify", "--quiet", source + "^{commit}") is not (0, { Length: > 0 } sha)) return Refuse(output, $"there is no {source} after the fetch, so nothing was merged");
+        output.WriteLine($"skim-deploy: {source} is {sha[..Math.Min(12, sha.Length)]}; {repo} is on {current}");
+
+        var pushed = true;
+        if (Git("merge-base", "--is-ancestor", source, "HEAD").Code == 0) output.WriteLine($"skim-deploy: {current} already holds {source}, so nothing was tested or merged");
+        else
+        {
+            if (!Tested(output, repo, sha)) { output.WriteLine($"skim-deploy: the skim tests did not all pass on {source}, so it was not merged and nothing was deployed"); return 1; }
+            var (merged, mergeText) = Git("merge", "--no-edit", source);
+            if (merged != 0)
+            {
+                var (_, conflicted) = Git("diff", "--name-only", "--diff-filter=U");
+                Git("merge", "--abort");
+                output.WriteLine($"skim-deploy: merging {source} into {current} conflicts, so the merge was undone and nothing was deployed; these files conflict, so the branch is brought up to {current} and pushed again:");
+                RepoActions.Print(output, conflicted.Length > 0 ? conflicted : mergeText);
+                return 1;
+            }
+            output.WriteLine($"skim-deploy: merged {source} into {current}: {mergeText.ReplaceLineEndings("\n").Split('\n')[0]}");
+            var (push, pushText) = Git("push", "origin", "HEAD:refs/heads/" + current);
+            pushed = push == 0;
+            output.WriteLine(pushed ? $"skim-deploy: pushed {current} to origin" : $"skim-deploy: the push of {current} to origin failed, so the merge is only in {repo}, where skim still deploys from:");
+            if (!pushed) RepoActions.Print(output, pushText);
+        }
+        return Deployed(output, repo) && pushed ? 0 : 1;
+    }
+
+    /// <summary>Runs the skim tests on commit in a worktree of their own under nst's state, apart from the main checkout, so the checkout
+    /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run.</summary>
+    static bool Tested(TextWriter output, string repo, string commit)
+    {
+        var tree = Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "skim-deploy", commit[..Math.Min(12, commit.Length)]);
+        RepoActions.Run("git", ["worktree", "remove", "--force", tree], repo);
+        if (Directory.Exists(tree)) Directory.Delete(tree, true);
+        RepoActions.Run("git", ["worktree", "prune"], repo);
+        Directory.CreateDirectory(Path.GetDirectoryName(tree)!);
+        var (added, addText) = RepoActions.Run("git", ["worktree", "add", "--detach", tree, commit], repo);
+        if (added != 0) { output.WriteLine($"skim-deploy: no worktree for the tests at {tree}:"); RepoActions.Print(output, addText); return false; }
+        try
+        {
+            var project = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimTests")), tree, out var refusal);
+            if (project is null) { output.WriteLine($"skim-deploy: test {refusal}"); return false; }
+            return RepoActions.Tests(output, tree, project).AllPassed;
+        }
+        finally
+        {
+            RepoActions.Run("git", ["worktree", "remove", "--force", tree], repo);
+            try { if (Directory.Exists(tree)) Directory.Delete(tree, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            RepoActions.Run("git", ["worktree", "prune"], repo);
+        }
+    }
+
+    /// <summary>Waits for skim's stamp to name a commit whose skim folder is the one HEAD holds, as skim's watch writes once it has
+    /// built and deployed that HEAD, and says which it found; a stamp still elsewhere when the wait ends is said with when it was
+    /// written, since the watch may yet deploy it.</summary>
+    static bool Deployed(TextWriter output, string repo)
+    {
+        var folder = Settings.Value("SkimFolder");
+        var stamp = Path.Combine(repo, Settings.Value("SkimStamp"));
+        string? Tree(string commit) => RepoActions.Run("git", ["rev-parse", "--verify", "--quiet", $"{commit}:{folder}"], repo) is (0, { Length: > 0 } t) ? t : null;
+        var head = RepoActions.Run("git", ["rev-parse", "HEAD"], repo).Text;
+        var want = Tree("HEAD");
+        var wait = Settings.Positive("SkimDeployWaitMs");
+        var until = DateTime.UtcNow.AddMilliseconds(wait);
+        var read = "";
+        while (true)
+        {
+            read = File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : "";
+            if (read.Length > 0 && want is not null && Tree(read) == want)
+            {
+                output.WriteLine($"skim-deploy: deployed: {stamp} reads {read}, which holds the {folder} of HEAD {head[..Math.Min(12, head.Length)]}");
+                return true;
+            }
+            if (DateTime.UtcNow >= until) break;
+            Thread.Sleep(5000);
+        }
+        var written = File.Exists(stamp) ? $", written {File.GetLastWriteTime(stamp):yyyy-MM-dd HH:mm:ss}" : "";
+        output.WriteLine($"skim-deploy: not deployed within {wait / 1000} s: {stamp} reads {(read.Length > 0 ? read : "nothing")}{written}, not the {folder} of HEAD {head[..Math.Min(12, head.Length)]}; skim's watch deploys HEAD once it has been ahead for two minutes and builds, so call skim-deploy again to read the stamp, or look at the watch for a failed build");
+        return false;
+    }
+
+    static int Refuse(TextWriter output, string why) { output.WriteLine($"skim-deploy: {why}"); return 1; }
+}

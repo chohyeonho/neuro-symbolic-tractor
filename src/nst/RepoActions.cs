@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
 
 namespace Nst;
 
@@ -18,9 +20,95 @@ public static class RepoActions
     [NstAction("build", "run dotnet build on a project or solution file that git tracks in the current folder's repository, and print how it ended: project is the file or its folder, the current folder when left out, whose one project or solution file is built; any other file is refused in one line naming it and why, as are a build while a project, solution, .props, .targets or .rsp file of the repository is uncommitted or untracked, and a Directory.Build file above the repository, so a build runs only the build steps the repository has committed", 3)]
     public static int Build(TextWriter output, string project = "")
     {
-        var target = BuildTarget(project.Length == 0 ? Environment.CurrentDirectory : Path.GetFullPath(project), out var refusal);
+        var target = BuildTarget(project.Length == 0 ? Environment.CurrentDirectory : Path.GetFullPath(project), Environment.CurrentDirectory, out var refusal);
         if (target is null) { output.WriteLine($"build: {refusal}"); return 1; }
         return Program(output, "dotnet", ["build", target]);
+    }
+
+    [NstAction("test", "run dotnet test on a test project that git tracks in the current folder's repository, and print how many tests passed, failed and were skipped and each failure's name and message, ending 1 when any fails: project is the project file or its folder, refused as build refuses any other file, and an uncommitted or untracked MSBuild file of the repository or a Directory.Build file above it", 3)]
+    public static int Test(TextWriter output, string project)
+    {
+        var target = BuildTarget(Path.GetFullPath(project), Environment.CurrentDirectory, out var refusal);
+        if (target is null) { output.WriteLine($"test: {refusal}"); return 1; }
+        return Tests(output, Environment.CurrentDirectory, target).Code;
+    }
+
+    /// <summary>How a test run ended: its exit code for the action, and its counts for a caller that goes on only when all passed.</summary>
+    internal readonly record struct TestRun(int Code, int Passed, int Failed, int Skipped)
+    {
+        public bool AllPassed => Code == 0 && Failed == 0 && Passed > 0;
+    }
+
+    /// <summary>Runs dotnet test on file from folder, asking it for TRX result files in a folder of its own, and prints the counts and
+    /// each failure's name and message read from them, so the reader learns how it ended without reading dotnet's log. A run that wrote
+    /// no result, as when the build failed, prints dotnet's last lines instead.</summary>
+    internal static TestRun Tests(TextWriter output, string folder, string file)
+    {
+        var results = Path.Combine(Path.GetTempPath(), "nst-test-" + Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(results);
+        try
+        {
+            IReadOnlyList<string> args = UsesTestingPlatform(folder)
+                ? ["test", "--project", file, "--results-directory", results, "--report-trx"]
+                : ["test", file, "--results-directory", results, "--logger", "trx"];
+            var (code, text) = Run("dotnet", args, folder);
+            var trx = Directory.GetFiles(results, "*.trx", SearchOption.AllDirectories);
+            if (trx.Length == 0)
+            {
+                output.WriteLine($"test: dotnet test on {file} ended {code} and wrote no test result, so no test was counted; its last lines:");
+                Print(output, text);
+                return new(code == 0 ? 1 : code, 0, 0, 0);
+            }
+            var (passed, failed, skipped, failures) = (0, 0, 0, new List<string>());
+            XNamespace ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
+            foreach (var result in trx.SelectMany(f => XDocument.Load(f).Descendants(ns + "UnitTestResult")).Where(r => r.Parent?.Name == ns + "Results"))
+                switch ((string?)result.Attribute("outcome"))
+                {
+                    case "Passed": passed++; break;
+                    case "Failed" or "Error" or "Timeout" or "Aborted":
+                        failed++;
+                        var message = result.Descendants(ns + "Message").FirstOrDefault()?.Value ?? "";
+                        failures.Add($"failed: {(string?)result.Attribute("testName")}: {OneLine(message)}");
+                        break;
+                    default: skipped++; break;
+                }
+            output.WriteLine($"test: {file}: {passed} passed, {failed} failed, {skipped} skipped, of {passed + failed + skipped}");
+            foreach (var line in failures) output.WriteLine(line);
+            if (passed + failed + skipped == 0) output.WriteLine("test: no test ran, so this is not a test project or its tests were all filtered out");
+            var run = new TestRun(code, passed, failed, skipped);
+            return run with { Code = run.AllPassed ? 0 : code == 0 ? 1 : code };
+        }
+        finally
+        {
+            try { Directory.Delete(results, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Whether dotnet test runs on Microsoft.Testing.Platform from folder: the nearest global.json at or above it names it as
+    /// test.runner, which changes the flags dotnet test takes for the project and the TRX result.</summary>
+    static bool UsesTestingPlatform(string folder)
+    {
+        for (var at = new DirectoryInfo(folder); at is not null; at = at.Parent)
+        {
+            var file = Path.Combine(at.FullName, "global.json");
+            if (!File.Exists(file)) continue;
+            try
+            {
+                using var json = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                return json.RootElement.TryGetProperty("test", out var test) && test.ValueKind == JsonValueKind.Object
+                    && test.TryGetProperty("runner", out var runner) && runner.ValueKind == JsonValueKind.String
+                    && string.Equals(runner.GetString(), "Microsoft.Testing.Platform", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (JsonException) { return false; }
+        }
+        return false;
+    }
+
+    /// <summary>A failure's message on one line, cut to what a reader takes in at a glance.</summary>
+    static string OneLine(string text)
+    {
+        var line = string.Join(" ", text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()));
+        return line.Length > 300 ? line[..300] + "..." : line;
     }
 
     /// <summary>The project or solution file build may hand dotnet, or null with the one-line reason it is refused. A consumer can do
@@ -29,7 +117,7 @@ public static class RepoActions
     /// project, solution, .props, .targets or .rsp file with an uncommitted change, an untracked .props, .targets or .rsp file anywhere
     /// in it, ignored folders such as obj/ included, except NuGet's own generated obj/*.nuget.g.props and .targets, which restore
     /// writes again, or a Directory.Build or Directory.Packages file in a folder above it refuses the build.</summary>
-    static string? BuildTarget(string path, out string refusal)
+    internal static string? BuildTarget(string path, string folder, out string refusal)
     {
         refusal = "";
         string file;
@@ -47,11 +135,11 @@ public static class RepoActions
         else if (File.Exists(path)) file = path;
         else { refusal = $"refused {path}: there is no such file or folder"; return null; }
         if (!IsProjectOrSolution(file)) { refusal = $"refused {file}: it is not a project or solution file"; return null; }
-        var (top, root) = Run("git", ["rev-parse", "--show-toplevel"]);
-        if (top != 0) { refusal = $"refused {file}: the current folder {Environment.CurrentDirectory} is not in a git repository"; return null; }
+        var (top, root) = Run("git", ["rev-parse", "--show-toplevel"], folder);
+        if (top != 0) { refusal = $"refused {file}: the folder {folder} is not in a git repository"; return null; }
         var repo = Path.GetFullPath(root.Trim());
         if (Run("git", ["-C", repo, "ls-files", "--error-unmatch", "--", file]).Code != 0)
-        { refusal = $"refused {file}: git does not track it in {repo}, and build runs only the repository's own projects and solutions"; return null; }
+        { refusal = $"refused {file}: git does not track it in {repo}, and nst builds and tests only the repository's own projects and solutions"; return null; }
         var (_, changed) = Run("git", ["-C", repo, "status", "--porcelain", "--untracked-files=no", "--", "*.sln", "*.slnx", "*.slnf", "*proj", "*.props", "*.targets", "*.rsp"]);
         if (changed.Length > 0) { refusal = $"refused {file}: MSBuild files of {repo} have uncommitted changes, so commit them first: {Few(changed)}"; return null; }
         var (_, others) = Run("git", ["-C", repo, "ls-files", "--others", "--", "*.props", "*.targets", "*.rsp"]);
@@ -200,7 +288,7 @@ public static class RepoActions
 
     /// <summary>Whether an input that git reads as a name is refused, saying why: an empty one, or one starting with a dash, which git
     /// would read as a flag.</summary>
-    static bool Refused(TextWriter output, params (string Name, string Value)[] inputs)
+    internal static bool Refused(TextWriter output, params (string Name, string Value)[] inputs)
     {
         foreach (var (name, value) in inputs)
         {
@@ -232,14 +320,17 @@ public static class RepoActions
     }
 
     /// <summary>Runs program with args in the current folder, with no shell, and returns its exit code and all it printed.</summary>
-    static (int Code, string Text) Run(string program, IReadOnlyList<string> args)
+    static (int Code, string Text) Run(string program, IReadOnlyList<string> args) => Run(program, args, Environment.CurrentDirectory);
+
+    /// <summary>Runs program with args in folder, with no shell, and returns its exit code and all it printed.</summary>
+    internal static (int Code, string Text) Run(string program, IReadOnlyList<string> args, string folder)
     {
-        var (code, said, error) = Proc.Run(program, args, Environment.CurrentDirectory, Settings.Positive("EngineToolTimeoutMs"), new UTF8Encoding(false));
+        var (code, said, error) = Proc.Run(program, args, folder, Settings.Positive("EngineToolTimeoutMs"), new UTF8Encoding(false));
         return (code, (said + error).TrimEnd());
     }
 
     /// <summary>Prints the last lines of text that fit the output caps, since a build or a push says how it ended last.</summary>
-    static void Print(TextWriter output, string text)
+    internal static void Print(TextWriter output, string text)
     {
         var lines = text.ReplaceLineEndings("\n").Split('\n');
         var (room, chars) = (Actions.MaxOutputLines - Actions.ReasonLines - 1, Actions.MaxOutputChars - Actions.ReasonChars - 100);
