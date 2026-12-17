@@ -4,7 +4,8 @@ using System.Text;
 namespace Nst;
 
 /// <summary>Reading and changing text files: what a session riding only nst needs once search has found the place.</summary>
-/// <remarks>Each action reaches only files under the work roots and the current folder, reads and writes text only, keeps a
+/// <remarks>Each action reaches only files under the work roots and the current folder, changes nothing inside a .git folder or
+/// a worktree's .git file, which change only through the git actions, reads and writes text only, keeps a
 /// file's encoding and line ends, and prints under the trusted output caps; a change prints the file and its changed lines.</remarks>
 public static class FileActions
 {
@@ -33,13 +34,13 @@ public static class FileActions
         return 1;
     }
 
-    [NstAction("edit", "replace the one place old text is in a text file with new text; refused when it is missing or there more than once, unless all is --all, which replaces every one", 4)]
+    [NstAction("edit", "replace the one place old text is in a text file with new text; refused when it is missing or there more than once, unless all is --all, which replaces every one; refused inside a repository's .git folder or on a worktree's .git file, naming the git action to use instead", 4)]
     public static int Edit(TextWriter output, string file, string old, string @new, string all = "") => EditIn(output, Places(), file, old, @new, all);
 
-    [NstAction("write", "write a text file whole from standard input, making its folders; a file that exists keeps its encoding and line ends", 6)]
+    [NstAction("write", "write a text file whole from standard input, making its folders; a file that exists keeps its encoding and line ends; refused inside a repository's .git folder or on a worktree's .git file, naming the git action to use instead", 6)]
     public static int Write(TextWriter output, string file) => WriteIn(output, Places(), file, StandardInput());
 
-    [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite", 4)]
+    [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite; refused from or to a place inside a repository's .git folder or a worktree's .git file, naming the git action to use instead", 4)]
     public static int Move(TextWriter output, string from, string to, string overwrite = "") => MoveIn(output, Places(), from, to, overwrite);
 
     /// <summary>Standard input as bytes, never decoded by the console's code page; refused when nothing is piped in, so nst never waits on a keyboard.</summary>
@@ -109,7 +110,7 @@ public static class FileActions
     {
         if (all is not ("" or "--all")) throw new InvalidOperationException($"all is --all or left out, not '{all}'");
         if (old.Length == 0) throw new InvalidOperationException("the old text is empty; give the text to replace");
-        var target = TextFile.Load(Place(places, file));
+        var target = TextFile.Load(Changeable(places, file));
         var text = target.Text;
         // Text typed on a command line ends its lines with LF, so it is first matched with the file's own line end.
         var (from, to) = (old, @new);
@@ -148,7 +149,7 @@ public static class FileActions
         string text;
         try { text = TextFile.Utf8.GetString(bytes); }
         catch (DecoderFallbackException) { throw new InvalidOperationException("standard input is not UTF-8 text; nothing was written"); }
-        var path = Place(places, file);
+        var path = Changeable(places, file);
         if (File.Exists(path) || Directory.Exists(path))
         {
             var target = TextFile.Load(path);
@@ -168,9 +169,9 @@ public static class FileActions
     public static int MoveIn(TextWriter output, IReadOnlyList<string> places, string from, string to, string overwrite = "")
     {
         if (overwrite is not ("" or "--overwrite")) throw new InvalidOperationException($"overwrite is --overwrite or left out, not '{overwrite}'");
-        var source = TextFile.Load(Place(places, from));
-        var target = Place(places, to);
-        if (Directory.Exists(target)) target = Place(places, System.IO.Path.Combine(target, System.IO.Path.GetFileName(source.Path)));
+        var source = TextFile.Load(Changeable(places, from));
+        var target = Changeable(places, to);
+        if (Directory.Exists(target)) target = Changeable(places, System.IO.Path.Combine(target, System.IO.Path.GetFileName(source.Path)));
         if (string.Equals(source.Path, target, Comparison)) throw new InvalidOperationException($"{source.Path} is already there; nothing was moved");
         if (File.Exists(target) && overwrite.Length == 0)
             throw new InvalidOperationException($"{target} already exists; nothing was moved; --overwrite replaces it");
@@ -225,6 +226,18 @@ public static class FileActions
     }
 
     static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>file as a full path that edit, write and move may change: as Place, and refused inside a repository's .git folder or on
+    /// a worktree's .git file, in order that a repository changes only through git, never by its internal files written by hand, as
+    /// order 62's consumer once wrote a bad sha into a ref.</summary>
+    public static string Changeable(IReadOnlyList<string> places, string file)
+    {
+        var full = Place(places, file);
+        var parts = full.Split([System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Any(p => string.Equals(p, ".git", Comparison)))
+            throw new InvalidOperationException($"{full} is git's own file, inside .git; nothing was changed: change a repository through nst's git actions instead: branch, switch, commit, merge-ref, merge-abort, cherry-pick, cherry-pick-abort, fetch and push, and compare two commits with diff <from> <to>");
+        return full;
+    }
 
     /// <summary>file as a full path, refused when it is not under one of places, or is a link that leads out of them.</summary>
     public static string Place(IReadOnlyList<string> places, string file)

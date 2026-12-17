@@ -130,7 +130,9 @@ fixed in `src/nst/RepoActions.cs`, and an input goes only where git or dotnet re
 | Action | Runs |
 | --- | --- |
 | `status` | `git status` |
-| `diff` | `git diff` |
+| `diff [from] [to] [names]` | `git diff`, the uncommitted change; with two refs, `git diff <from> <to> --`, and `--name-only` for the names only, so two commits are compared without reading git's own files |
+| `merge-ref <ref...>` | `git merge --no-ff --no-edit <ref...>`: one merge commit with git's own message, whose parents are the branch and every ref; on a conflict the files show it, to fix and commit, or `merge-abort` |
+| `merge-abort` | `git merge --abort` |
 | `build [project]` | `dotnet build <file>`, where file is a project or solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in the current folder; any other file is refused in one line naming it and why, as is a build while a project, solution, `.props`, `.targets` or `.rsp` file of the repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.*` aside) or a `Directory.Build` file sits above the repository, so a build runs only the build steps the repository has committed |
 | `commit <message>` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added |
 | `push <branch>` | `git push origin HEAD:refs/heads/<branch>`, never forced, so a detached HEAD makes the branch too |

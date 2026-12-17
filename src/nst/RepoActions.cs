@@ -12,8 +12,16 @@ public static class RepoActions
     [NstAction("status", "print git status of the current folder's repository: its branch and changed files", 3)]
     public static int Status(TextWriter output) => Program(output, "git", ["status"]);
 
-    [NstAction("diff", "print the uncommitted changes of the current folder's repository, as git diff shows them", 3)]
-    public static int Diff(TextWriter output) => Program(output, "git", ["diff"]);
+    [NstAction("diff", "print the uncommitted changes of the current folder's repository, as git diff shows them; from and to, two refs such as a commit and an origin branch, print git diff between them instead; names, as --name-only, prints only the files that differ", 3)]
+    public static int Diff(TextWriter output, string from = "", string to = "", string names = "")
+    {
+        if (from.Length == 0 && to.Length == 0 && names.Length == 0) return Program(output, "git", ["diff"]);
+        if (from == "--name-only" && to.Length == 0 && names.Length == 0) return Program(output, "git", ["diff", "--name-only"]);
+        if (Refused(output, ("from", from), ("to", to))) return 1;
+        if (names.Length > 0 && names != "--name-only") return Fail(output, 1, $"names is {names}: give --name-only or leave it out");
+        var (code, text) = Run("git", names.Length > 0 ? ["diff", "--name-only", from, to, "--"] : ["diff", from, to, "--"]);
+        return code != 0 ? Fail(output, code, text) : text.Length == 0 ? 0 : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
+    }
 
     [NstAction("build", "run dotnet build on a project or solution file that git tracks in the current folder's repository, and print how it ended: project is the file or its folder, the current folder when left out, whose one project or solution file is built; any other file is refused in one line naming it and why, as are a build while a project, solution, .props, .targets or .rsp file of the repository is uncommitted or untracked, and a Directory.Build file above the repository, so a build runs only the build steps the repository has committed", 3)]
     public static int Build(TextWriter output, string project = "")
@@ -178,6 +186,18 @@ public static class RepoActions
 
     [NstAction("cherry-pick-abort", "give up the cherry-pick under way in the current folder, putting the branch back as it was before it", 3)]
     public static int CherryPickAbort(TextWriter output) => Program(output, "git", ["cherry-pick", "--abort"]);
+
+    [NstAction("merge-ref", "merge one or more refs, such as origin branches, into the current branch of the current folder with a merge commit and git's own message, one commit whose parents are the branch and every ref; on a conflict the files show it: fix them and commit, which ends the merge, or merge-abort", 3)]
+    public static int MergeRef(TextWriter output, params string[] refs)
+    {
+        var given = refs.Where(r => r.Length > 0).ToArray();
+        if (given.Length == 0) return Fail(output, 1, "give one or more refs to merge, such as origin/develop");
+        if (Refused(output, [.. given.Select(r => ("ref", r))])) return 1;
+        return Program(output, "git", ["merge", "--no-ff", "--no-edit", .. given]);
+    }
+
+    [NstAction("merge-abort", "give up the merge under way in the current folder, putting the branch back as it was before it", 3)]
+    public static int MergeAbort(TextWriter output) => Program(output, "git", ["merge", "--abort"]);
 
     [NstAction("pr-view", "print pull request pr of the current folder's repository: its title, state, branches, body and comments", 3)]
     public static int PrView(TextWriter output, string pr)
