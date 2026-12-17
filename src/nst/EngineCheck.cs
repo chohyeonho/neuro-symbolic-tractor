@@ -101,8 +101,8 @@ public static class EngineCheck
         if (!File.Exists(file)) return false;
         try
         {
-            return Settings.Json(File.ReadAllText(file)) is JsonObject keys && keys[MachineSetup.HomeKey] is JsonArray [JsonValue home]
-                && home.TryGetValue<string>(out var path) && Path.IsPathFullyQualified(path) && Same(path, folder);
+            return Settings.Json(File.ReadAllText(file)) is JsonObject keys && keys[MachineSetup.HomeKey] is JsonArray { Count: 1 } homes
+                && homes[0] is JsonValue home && home.TryGetValue<string>(out var path) && Path.IsPathFullyQualified(path) && Same(path, folder);
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return false; }
     }
