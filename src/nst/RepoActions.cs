@@ -130,12 +130,26 @@ public static class RepoActions
         return Exists(install) ? install : null;
     }
 
-    [NstAction("commit","commit every change of the current folder's repository, new files too, with message as the whole commit message, stored as written", 3)]
-    public static int Commit(TextWriter output, string message)
+    /// <remarks>With paths, only they are staged and committed, and every other change stays as it was, staged or not, in order that a
+    /// session commits only the files its work changed in a repository that also holds the owner's own uncommitted files (15:08,
+    /// order 2151). A path is read literally, as git's :(literal), so no character in it is a pattern; one with no change refuses the
+    /// whole commit, so a mistyped path never commits less than was meant.</remarks>
+    [NstAction("commit","commit the changes of the current folder's repository, new files too, with message as the whole commit message, stored as written: paths, any number after the message, each a file or folder relative to the current folder, commits only those and leaves every other change as it is, staged or not, and a path with no change is named and refuses the commit; with no path, every change is committed", 3)]
+    public static int Commit(TextWriter output, string message, params string[] paths)
     {
-        var (code, text) = Run("git", ["add", "-A"]);
-        if (code != 0) { Print(output, text); return code; }
-        return Program(output, "git", ["commit", "-m", message]);
+        var given = paths.Where(p => p.Length > 0).ToArray();
+        if (given.Length == 0)
+        {
+            var (code, text) = Run("git", ["add", "-A"]);
+            if (code != 0) { Print(output, text); return code; }
+            return Program(output, "git", ["commit", "-m", message]);
+        }
+        string[] specs = [.. given.Select(p => ":(literal)" + p)];
+        var unchanged = given.Where((_, i) => Run("git", ["status", "--porcelain", "--untracked-files=all", "--", specs[i]]) is not (0, { Length: > 0 })).ToArray();
+        if (unchanged.Length > 0) return Fail(output, 1, $"commit refused: no change to commit in {string.Join(", ", unchanged)}; nothing was committed");
+        var (added, addText) = Run("git", ["add", "-A", "--", .. specs]);
+        if (added != 0) { Print(output, addText); return added; }
+        return Program(output, "git", ["commit", "-m", message, "--only", "--", .. specs]);
     }
 
     [NstAction("push", "push the current commit of the current folder's repository to origin as branch, a branch name", 3)]
