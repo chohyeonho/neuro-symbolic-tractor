@@ -13,6 +13,9 @@ public static class ChatPanes
     /// <summary>How long the view waits between looks at the ledger.</summary>
     const int LookMs = 200;
 
+    /// <summary>What clears a pane and its scrollback and puts the cursor at its top, so a pane shows only what nst draws next.</summary>
+    public const string Clear = "\x1b[2J\x1b[3J\x1b[H";
+
     /// <summary>The name the owner goes by in the chat: the machine file's OwnerName, else "owner".</summary>
     static string OwnerWord(IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
         machine.TryGetValue("OwnerName", out var name) && name.Count == 1 && name[0].Length > 0 ? name[0] : "owner";
@@ -105,7 +108,9 @@ public static class ChatPanes
         var owner = OwnerWord(machine);
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         var line = new StringBuilder();
-        output.Write("> ");
+        // The pane shows only the line being typed: the launch line the shell echoed goes now, and a sent line goes once sent,
+        // as the chat pane above shows it.
+        output.Write(Clear + "> ");
         while (true)
         {
             var key = Console.ReadKey(intercept: true);
@@ -121,10 +126,9 @@ public static class ChatPanes
                     continue;
                 }
                 var text = line.ToString().Trim();
-                output.WriteLine();
                 if (text.Length > 0) ledger.Owner(owner, text);
                 line.Clear();
-                output.Write("> ");
+                output.Write(Clear + "> ");
                 continue;
             }
             if (key.KeyChar == '\x16' || (key.Key == ConsoleKey.V && alt && !ctrl))

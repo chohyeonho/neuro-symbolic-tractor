@@ -336,7 +336,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             // owner's lines to it, and the chat window answers into it.
             var pane = new WindowLedger(WindowLedger.Folder(session));
             // The view starts on a clear pane, so the line that launched it does not stay above the conversation.
-            output.Write("\x1b[2J\x1b[3J\x1b[H");
+            output.Write(ChatPanes.Clear);
             ChatPanes.View(pane, output, machine.TryGetValue("OwnerName", out var name) && name.Count == 1 ? name[0] : "owner", stopView.Token);
             // The chat holds only the owner and the producer: the handoff logs its lines and types a failed order into the producer's pane.
             var inbox = new ProducerInbox(new OrderLog(OrderLog.Of(session)), new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files).Send);
