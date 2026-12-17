@@ -8,7 +8,7 @@ namespace Nst;
 /// does, as it does for any move of that HEAD.</remarks>
 public static class SkimDeploy
 {
-    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout, refused when it holds an uncommitted change, fetch origin, run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, and only when they all pass merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
+    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is, run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, and only when they all pass merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
     public static int Deploy(TextWriter output, string branch)
     {
         if (RepoActions.Refused(output, ("branch", branch))) return 1;
@@ -16,14 +16,13 @@ public static class SkimDeploy
         if (!Directory.Exists(Path.Combine(repo, ".git"))) return Refuse(output, $"{repo} is not skim's main checkout: it has no .git folder");
         (int Code, string Text) Git(params string[] args) => RepoActions.Run("git", args, repo);
 
-        var (status, dirty) = Git("status", "--porcelain", "--untracked-files=no");
-        if (status != 0 || dirty.Length > 0) { Refuse(output, $"{repo} holds uncommitted changes, so nothing was merged; whoever made them commits or drops them first:"); RepoActions.Print(output, dirty); return 1; }
         if (Git("symbolic-ref", "--quiet", "--short", "HEAD") is not (0, { Length: > 0 } current)) return Refuse(output, $"{repo} is on no branch (a detached HEAD), so there is no branch to merge into");
         var (fetched, fetchText) = Git("fetch", "origin");
         if (fetched != 0) { Refuse(output, "git fetch origin failed, so nothing was merged:"); RepoActions.Print(output, fetchText); return 1; }
         var source = "origin/" + branch;
         if (Git("rev-parse", "--verify", "--quiet", source + "^{commit}") is not (0, { Length: > 0 } sha)) return Refuse(output, $"there is no {source} after the fetch, so nothing was merged");
         output.WriteLine($"skim-deploy: {source} is {sha[..Math.Min(12, sha.Length)]}; {repo} is on {current}");
+        if (Mixed(output, repo, source)) return 1;
 
         var pushed = true;
         if (Git("merge-base", "--is-ancestor", source, "HEAD").Code == 0) output.WriteLine($"skim-deploy: {current} already holds {source}, so nothing was tested or merged");
@@ -46,6 +45,33 @@ public static class SkimDeploy
             if (!pushed) RepoActions.Print(output, pushText);
         }
         return Deployed(output, repo) && pushed ? 0 : 1;
+    }
+
+    /// <summary>Whether the checkout's uncommitted changes would mix with the merge, saying so: a file changed both in the checkout and
+    /// on the branch since the two parted refuses the deploy, naming the files, so the merge never touches work not yet committed and
+    /// an undone merge has nothing of it to lose. Other uncommitted files, such as the logs and stamps tools write in that checkout
+    /// all day or another session's work in progress, stay as they are and are named, since skim's watch deploys HEAD, not them.</summary>
+    static bool Mixed(TextWriter output, string repo, string source)
+    {
+        string[] Names(params string[] args) => RepoActions.Run("git", ["-c", "core.quotePath=false", .. args], repo) is (0, var text)
+            ? text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
+        var staged = Names("diff", "--cached", "--name-only");
+        if (staged.Length > 0)
+        {
+            output.WriteLine($"skim-deploy: refused: {repo} has changes staged for a commit, which git merge would record in the merge commit, so nothing was merged; whoever staged them commits or unstages them first: {string.Join(", ", staged.Take(5))}");
+            return true;
+        }
+        var dirty = Names("diff", "--name-only", "HEAD");
+        if (dirty.Length == 0) return false;
+        var both = dirty.Intersect(Names("diff", "--name-only", "HEAD..." + source), StringComparer.Ordinal).ToArray();
+        if (both.Length > 0)
+        {
+            output.WriteLine($"skim-deploy: refused: these files have uncommitted changes in {repo} and change on {source} too, so nothing was merged; whoever made the changes commits or drops them first:");
+            foreach (var name in both) output.WriteLine("  " + name);
+            return true;
+        }
+        output.WriteLine($"skim-deploy: {dirty.Length} files with uncommitted changes, none of them changed on {source}, stay as they are and are not deployed: {string.Join(", ", dirty.Take(5))}{(dirty.Length > 5 ? $" and {dirty.Length - 5} more" : "")}");
+        return false;
     }
 
     /// <summary>Runs the skim tests on commit in a worktree of their own under nst's state, apart from the main checkout, so the checkout
