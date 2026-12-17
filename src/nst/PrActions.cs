@@ -30,19 +30,45 @@ public static class PrActions
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
         if (!purpose.Any(c => c is >= '가' and <= '힣')) { output.WriteLine("nst: purpose holds no Korean: his decision list is read by him, so write what the PR is for in one plain Korean sentence; nothing was written"); return 1; }
-        if (HashNumbers.Refusal("purpose", purpose) is { } bare) { output.WriteLine($"nst: {bare}; nothing was written"); return 1; }
         var bodyFile = body.Length == 0 ? "" : Path.GetFullPath(body);
         if (bodyFile.Length > 0 && !File.Exists(bodyFile)) { output.WriteLine($"nst: there is no body file {bodyFile}; nothing was written"); return 1; }
         var repo = Repo();
+        // The PRs and issues the purpose names become links first, so a #number it names opens as one instead of being refused as a tag.
+        var linked = Linked(repo, purpose);
+        if (HashNumbers.Refusal("purpose", linked) is { } bare) { output.WriteLine($"nst: {bare}; nothing was written"); return 1; }
         var (code, heads) = Git(["ls-remote", "--heads", "origin", branch]);
         if (code != 0 || heads.Trim().Length == 0) { output.WriteLine($"nst: origin of {repo} has no branch {branch}, so his tick could not open its draft; push it first; nothing was written"); return 1; }
         list = Decide.List(list);
-        var entry = Decide.Ask(list, Asking + purpose, $"{OpenWords}: {repo} {branch}{(bodyFile.Length > 0 ? " 본문 " + bodyFile : "")}", [KeepWords],
-            $"{repo}의 {branch}를 {Base}로 보내는 draft PR을 체크하시면 엽니다", DateTime.Now, "nst draft-request");
+        // The description is what he reads and clicks: the branch opens its compare view, the body file opens itself. The option
+        // lines stay plain, as OpenOption reads them when settle carries his tick out.
+        var compare = Target($"https://github.com/{repo}/compare/{Base}...{branch}");
+        var bodyLink = bodyFile.Length > 0 ? $"([PR 본문](<file:///{bodyFile.Replace('\\', '/')}>))" : "";
+        var entry = Decide.Ask(list, Asking + linked, $"{OpenWords}: {repo} {branch}{(bodyFile.Length > 0 ? " 본문 " + bodyFile : "")}", [KeepWords],
+            $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 draft PR을 체크하시면 엽니다{bodyLink}", DateTime.Now, "nst draft-request");
         output.WriteLine($"nst added to {list}:");
         foreach (var line in entry) output.WriteLine(line);
         return 0;
     }
+
+    /// <summary>A place in a purpose that names a PR or an issue of the repository, as PR 87, 드래프트 108, 이슈 32 or #87, or a link, a
+    /// code span or an address already there, which is left as it is.</summary>
+    static readonly Regex Named = new(@"!?\[[^\]]*\]\((?:<[^>]*>|[^)]*)\)|`[^`]*`|<https?://[^>]*>|https?://\S+|(?<![\p{L}\p{N}_])(?<word>PR|드래프트|이슈) ?(?<n>\d+)(?!\d)|(?<![\p{L}\p{N}_&/#])#(?<hash>\d+)(?!\d)", RegexOptions.CultureInvariant);
+
+    /// <summary>A Markdown link, whose words are its text.</summary>
+    static readonly Regex Link = new(@"\[(?<text>[^\]]*)\]\((?:<[^>]*>|[^)]*)\)", RegexOptions.CultureInvariant);
+
+    /// <summary>purpose with each PR and issue it names linked to its page in repo, so he opens it with one click from his list: PR
+    /// and 드래프트 to the pull request, 이슈 and #number to the issue, whose page GitHub forwards to the pull request a number is.</summary>
+    public static string Linked(string repo, string purpose) => Named.Replace(purpose, m =>
+        m.Groups["word"].Success ? $"[{m.Value}](https://github.com/{repo}/{(m.Groups["word"].Value == "이슈" ? "issues" : "pull")}/{m.Groups["n"].Value})"
+        : m.Groups["hash"].Success ? $"[{m.Value}](https://github.com/{repo}/issues/{m.Groups["hash"].Value})"
+        : m.Value);
+
+    /// <summary>text with each Markdown link left as its words.</summary>
+    public static string Unlinked(string text) => Link.Replace(text, m => m.Groups["text"].Value);
+
+    /// <summary>An address as a Markdown link's target: in angle brackets when a space or a parenthesis in it would end the link.</summary>
+    static string Target(string url) => url.Any(c => c is ' ' or '(' or ')') ? $"<{url}>" : url;
 
     /// <summary>What his tick did when a ticked option of a waiting entry is a draft request's open option: the draft opened, or why
     /// not; null when no ticked option is one, so the entry is any other waiting decision.</summary>
@@ -51,7 +77,8 @@ public static class PrActions
         var open = ticked.Select(t => OpenOption.Match(t.Trim())).FirstOrDefault(m => m.Success);
         if (open is null) return null;
         var (repo, branch, body) = (open.Groups["repo"].Value, open.Groups["branch"].Value, open.Groups["body"].Value.Trim());
-        var purpose = title.StartsWith(Asking, StringComparison.Ordinal) ? title[Asking.Length..] : title;
+        // The title's links are for him in the list; the PR's title and body take their words only.
+        var purpose = Unlinked(title.StartsWith(Asking, StringComparison.Ordinal) ? title[Asking.Length..] : title);
         if (body.Length > 0 && !File.Exists(body)) return (false, $"its body file {body} is gone, so the draft of {branch} was not opened");
         try
         {
