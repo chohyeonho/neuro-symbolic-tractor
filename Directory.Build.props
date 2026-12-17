@@ -132,7 +132,7 @@
     <NstSetting Include="SkimFolder" Value="tools/skim" />
     <NstSetting Include="SkimTests" Value="tools/skim/tests/Skim.Tests" />
     <NstSetting Include="SkimStamp" Value="tools/skim/bin/out/skim.commit" />
-    <NstSetting Include="SkimDeployWaitMs" Value="240000" />
+    <NstSetting Include="SkimDeployWaitMs" Value="60000" />
     <AssemblyMetadata Include="@(NstSetting)" />
   </ItemGroup>
 </Project>
