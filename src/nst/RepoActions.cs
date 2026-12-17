@@ -73,7 +73,8 @@ public static class RepoActions
                     default: skipped++; break;
                 }
             output.WriteLine($"test: {file}: {passed} passed, {failed} failed, {skipped} skipped, of {passed + failed + skipped}");
-            foreach (var line in failures) output.WriteLine(line);
+            foreach (var line in failures.Take(20)) output.WriteLine(line);
+            if (failures.Count > 20) output.WriteLine($"... and {failures.Count - 20} more failures");
             if (passed + failed + skipped == 0) output.WriteLine("test: no test ran, so this is not a test project or its tests were all filtered out");
             var run = new TestRun(code, passed, failed, skipped);
             return run with { Code = run.AllPassed ? 0 : code == 0 ? 1 : code };

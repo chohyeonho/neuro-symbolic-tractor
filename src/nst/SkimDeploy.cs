@@ -75,7 +75,8 @@ public static class SkimDeploy
     }
 
     /// <summary>Runs the skim tests on commit in a worktree of their own in the temp folder, apart from the main checkout, so the checkout
-    /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run. It is the temp folder, not nst's
+    /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run. skim is first built in Release into
+    /// the worktree's own bin/out, the folder of SkimStamp, since the tests start that skim.exe, which a fresh worktree lacks. It is the temp folder, not nst's
     /// home, since skim's build links its CUDA library with tools that cannot open a path of non-ASCII letters, as a test home under a
     /// Korean folder name is.</summary>
     static bool Tested(TextWriter output, string repo, string commit)
@@ -89,6 +90,11 @@ public static class SkimDeploy
         if (added != 0) { output.WriteLine($"skim-deploy: no worktree for the tests at {tree}:"); RepoActions.Print(output, addText); return false; }
         try
         {
+            var skim = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimFolder")), tree, out var unbuilt);
+            if (skim is null) { output.WriteLine($"skim-deploy: build {unbuilt}"); return false; }
+            var exe = Path.Combine(tree, Path.GetDirectoryName(Settings.Value("SkimStamp"))!);
+            var (built, buildText) = RepoActions.Run("dotnet", ["build", skim, "-c", "Release", "-o", exe, "-nodeReuse:false"], tree);
+            if (built != 0) { output.WriteLine($"skim-deploy: skim did not build on {commit[..Math.Min(12, commit.Length)]}, so no test ran:"); RepoActions.Print(output, buildText); return false; }
             var project = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimTests")), tree, out var refusal);
             if (project is null) { output.WriteLine($"skim-deploy: test {refusal}"); return false; }
             return RepoActions.Tests(output, tree, project).AllPassed;
