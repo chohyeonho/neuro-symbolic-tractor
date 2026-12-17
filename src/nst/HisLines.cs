@@ -214,8 +214,18 @@ public static partial class HisLines
     static string Theory(string text, List<PointLine> notes) =>
         string.Concat(Recall.Points(text, notes, Settings.Positive("TheoryLimit"), least: 1).Select(r => $"\n    theory ({Path.GetFileName(r.Where.Split(", under ")[0])}): {r.Text}"));
 
-    /// <summary>The window an action reads: the folder given, or else nst's own.</summary>
-    internal static string Window(string window) => window.Length > 0 ? Path.GetFullPath(Settings.Full(window)) : Own(Environment.CurrentDirectory);
+    /// <summary>The environment variable a producer session given a chat window sets, so every nst action it runs, each its own nst
+    /// process, reads and posts to that window when it names none.</summary>
+    public const string WindowVariable = "NST_WINDOW";
+
+    /// <summary>The window the producer session this runs under was given, or null when it was given none.</summary>
+    public static string? Given() => Environment.GetEnvironmentVariable(WindowVariable) is { Length: > 0 } given ? Path.GetFullPath(Settings.Full(given)) : null;
+
+    /// <summary>The window an action reads: the folder given, else the one its producer session was given, else nst's own.</summary>
+    internal static string Window(string window) => window.Length > 0 ? Path.GetFullPath(Settings.Full(window)) : Given() ?? Own(Environment.CurrentDirectory);
+
+    /// <summary>The lines of his in window no answer has named, as of now, from as far back as they are kept in front of the producer.</summary>
+    public static List<Message> Open(string window, DateTime now) => Unanswered(window, From(now), now);
 
     [NstAction("lines", "print every line of his not answered yet, verbatim with its time, oldest first and the newest last, each with the say that replies to it under it, ready to fill; a line counts as answered only once a reply to it is posted, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under each line, the lines of nst's own rule notes its words name; under them all, the corrections of his still open, as nst corrections prints them, until correction-close closes each; and under those, the entries of his decision list where he ticked an option that is not the recommendation, as work to carry out, until nst settle names that ticked key")]
     public static int Lines(TextWriter output, string window = "", string at = "")
