@@ -160,6 +160,7 @@ public sealed partial class Recall
         var machine = Settings.Machine();
         var owner = machine.TryGetValue("OwnerName", out var name) && name.Count == 1 ? name[0] : "";
         var windows = new List<string> { HisLines.Own(Environment.CurrentDirectory) };
+        if (HisLines.Given() is { } given) windows.Add(given);
         if (machine.TryGetValue("HisWindows", out var more)) windows.AddRange(more.Select(Settings.Full));
         return [.. windows.Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(w => HisLines.Since(w, DateTime.UnixEpoch.AddDays(1), hisOnly: true))
             .Where(m => m.His && Written(m.Who, owner)).Select(m => new PointLine(m.At.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), m.Text, m.At, 0))];
