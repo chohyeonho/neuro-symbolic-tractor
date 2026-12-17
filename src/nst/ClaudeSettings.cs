@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -40,7 +41,7 @@ public static class ClaudeSettings
         if (settings["hooks"] is not JsonObject hooks) { settings["hooks"] = hooks = new JsonObject(); changed = true; }
         if (hooks[PostToolUse] is not JsonArray after) { hooks[PostToolUse] = after = new JsonArray(); changed = true; }
         changed |= Hook(after, HeardCommand(window));
-        var json = settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
+        var json = settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
         if (changed)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
