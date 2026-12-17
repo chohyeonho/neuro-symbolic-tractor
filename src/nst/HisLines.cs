@@ -136,7 +136,9 @@ public static partial class HisLines
         if (open.Count == 0) return "";
         // With rules, each line carries under it the lines of nst's own rule notes its words name, the theory that bears on it.
         var notes = rules ? Recall.OwnRuleLines() : [];
-        var shown = open.Select(h => Shown(h) + "\n  reply: " + SayLine(h, given) + (rules ? Theory(h.Text, notes) : "")).ToList();
+        // The conversation before each line, his lines and the replies, so whoever replies sees what the line follows up on.
+        var talk = Since(window, open[0].At.AddDays(-1)).Where(m => m.At <= now && (m.His || m.Answer)).ToList();
+        var shown = open.Select(h => Fitted(Shown(h), Before(h, talk), "\n  reply: " + SayLine(h, given) + (rules ? Theory(h.Text, notes) : ""), max)).ToList();
         var left = 0;
         while (left < shown.Count - 1 && shown.Skip(left).Sum(s => s.Length + 1) > max) left++;
         var head = new StringBuilder("Lines of his not answered yet, oldest first; an answer is a reply to one message of his, so each line has its own say under it, which posts your reply under that line; the line stays here until its reply is posted:\n");
@@ -160,6 +162,42 @@ public static partial class HisLines
     /// <summary>A line of his as the block shows it: its time, and its text whole, each further line of it indented.</summary>
     internal static string Shown(Message h) =>
         $"[{h.At:yyyy-MM-dd HH:mm:ss}] " + string.Join("\n  ", h.Text.ReplaceLineEndings("\n").Split('\n'));
+
+    /// <summary>The most messages of the window shown before a line of his.</summary>
+    internal const int BeforeCount = 8;
+
+    /// <summary>The most characters of one message's words shown before a line of his.</summary>
+    const int BeforeWidth = 120;
+
+    /// <summary>The messages of talk posted just before line h, his lines and the replies, at most BeforeCount, oldest first.</summary>
+    static List<Message> Before(Message h, List<Message> talk)
+    {
+        var index = talk.FindIndex(m => m.Id == h.Id);
+        var earlier = index >= 0 ? talk.Take(index) : talk.Where(m => string.CompareOrdinal(m.Id, h.Id) < 0);
+        return [.. earlier.TakeLast(BeforeCount)];
+    }
+
+    /// <summary>One message before a line of his, cut to one line: its time, who wrote it, and its words up to BeforeWidth.</summary>
+    static string Earlier(Message m)
+    {
+        var text = ChatWindow.Line(m.Text);
+        if (text.Length > BeforeWidth) text = text[..BeforeWidth] + "…";
+        return $"    [{m.At:yyyy-MM-dd HH:mm:ss}] {(m.His ? "his" : "reply")}: {text}";
+    }
+
+    /// <summary>Line h as the block shows it: its text, the messages before it under "before it:", then tail, its reply and theory;
+    /// the oldest of the messages before it drop first until the whole fits in max characters, so the context never outgrows the
+    /// block.</summary>
+    static string Fitted(string line, List<Message> before, string tail, int max)
+    {
+        while (true)
+        {
+            var context = before.Count == 0 ? "" : "\n  before it:\n" + string.Join("\n", before.Select(Earlier));
+            var item = line + context + tail;
+            if (item.Length <= max || before.Count == 0) return item;
+            before = before.Skip(1).ToList();
+        }
+    }
 
     /// <summary>The say that replies to line h, with its full time and the reply left to fill: the TOOL line for nst's own window, or
     /// the command line naming given, the window a caller passed.</summary>
