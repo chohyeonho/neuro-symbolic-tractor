@@ -34,15 +34,16 @@ public static class RepoActions
     }
 
     /// <summary>How a test run ended: its exit code for the action, and its counts for a caller that goes on only when all passed.</summary>
-    internal readonly record struct TestRun(int Code, int Passed, int Failed, int Skipped)
+    internal sealed record TestRun(int Code, int Passed, int Failed, int Skipped, IReadOnlyList<(string Name, string Line)> Failures)
     {
         public bool AllPassed => Code == 0 && Failed == 0 && Passed > 0;
+        public bool Ran => Passed + Failed > 0;
     }
 
     /// <summary>Runs dotnet test on file from folder, asking it for TRX result files in a folder of its own, and prints the counts and
     /// each failure's name and message read from them, so the reader learns how it ended without reading dotnet's log. A run that wrote
     /// no result, as when the build failed, prints dotnet's last lines instead.</summary>
-    internal static TestRun Tests(TextWriter output, string folder, string file)
+    internal static TestRun Tests(TextWriter output, string folder, string file, int listed = 20)
     {
         var results = Path.Combine(Path.GetTempPath(), "nst-test-" + Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(results);
@@ -57,9 +58,9 @@ public static class RepoActions
             {
                 output.WriteLine($"test: dotnet test on {file} ended {code} and wrote no test result, so no test was counted; its last lines:");
                 Print(output, text);
-                return new(code == 0 ? 1 : code, 0, 0, 0);
+                return new(code == 0 ? 1 : code, 0, 0, 0, []);
             }
-            var (passed, failed, skipped, failures) = (0, 0, 0, new List<string>());
+            var (passed, failed, skipped, failures) = (0, 0, 0, new List<(string Name, string Line)>());
             XNamespace ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
             foreach (var result in trx.SelectMany(f => XDocument.Load(f).Descendants(ns + "UnitTestResult")).Where(r => r.Parent?.Name == ns + "Results"))
                 switch ((string?)result.Attribute("outcome"))
@@ -68,15 +69,16 @@ public static class RepoActions
                     case "Failed" or "Error" or "Timeout" or "Aborted":
                         failed++;
                         var message = result.Descendants(ns + "Message").FirstOrDefault()?.Value ?? "";
-                        failures.Add($"failed: {(string?)result.Attribute("testName")}: {OneLine(message)}");
+                        var name = (string?)result.Attribute("testName") ?? "";
+                        failures.Add((name, $"failed: {name}: {OneLine(message)}"));
                         break;
                     default: skipped++; break;
                 }
             output.WriteLine($"test: {file}: {passed} passed, {failed} failed, {skipped} skipped, of {passed + failed + skipped}");
-            foreach (var line in failures.Take(20)) output.WriteLine(line);
-            if (failures.Count > 20) output.WriteLine($"... and {failures.Count - 20} more failures");
+            foreach (var (_, line) in failures.Take(listed)) output.WriteLine(line);
+            if (listed > 0 && failures.Count > listed) output.WriteLine($"... and {failures.Count - listed} more failures");
             if (passed + failed + skipped == 0) output.WriteLine("test: no test ran, so this is not a test project or its tests were all filtered out");
-            var run = new TestRun(code, passed, failed, skipped);
+            var run = new TestRun(code, passed, failed, skipped, failures);
             return run with { Code = run.AllPassed ? 0 : code == 0 ? 1 : code };
         }
         finally

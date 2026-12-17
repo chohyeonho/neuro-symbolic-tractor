@@ -8,7 +8,7 @@ namespace Nst;
 /// does, as it does for any move of that HEAD.</remarks>
 public static class SkimDeploy
 {
-    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is, run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, and only when they all pass merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
+    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is, run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, skim built into its bin/out first, and only when they all pass, or every test failing there fails on the checkout's HEAD too, merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
     public static int Deploy(TextWriter output, string branch)
     {
         if (RepoActions.Refused(output, ("branch", branch))) return 1;
@@ -28,7 +28,7 @@ public static class SkimDeploy
         if (Git("merge-base", "--is-ancestor", source, "HEAD").Code == 0) output.WriteLine($"skim-deploy: {current} already holds {source}, so nothing was tested or merged");
         else
         {
-            if (!Tested(output, repo, sha)) { output.WriteLine($"skim-deploy: the skim tests did not all pass on {source}, so it was not merged and nothing was deployed"); return 1; }
+            if (!Passes(output, repo, current, source, sha)) return 1;
             var (merged, mergeText) = Git("merge", "--no-edit", source);
             if (merged != 0)
             {
@@ -74,30 +74,59 @@ public static class SkimDeploy
         return false;
     }
 
+    /// <summary>Whether the branch's skim tests let it merge, saying why: every test passes on it, or, as the checkout's own HEAD may
+    /// already fail some, every test that fails on it fails on HEAD too, so the merge breaks no test that held and still carries the
+    /// fix; a test it fails that HEAD passes, or a run that could not count its tests, keeps it out.</summary>
+    static bool Passes(TextWriter output, string repo, string current, string source, string sha)
+    {
+        var after = Tested(output, repo, sha, source);
+        if (after is null || !after.Ran) { output.WriteLine($"skim-deploy: no skim test ran on {source}, so it was not merged and nothing was deployed"); return false; }
+        if (after.AllPassed) return true;
+        var head = RepoActions.Run("git", ["rev-parse", "HEAD"], repo).Text;
+        var before = Tested(output, repo, head, $"HEAD of {current}");
+        if (before is null || !before.Ran)
+        {
+            output.WriteLine($"skim-deploy: {after.Failed} skim tests fail on {source} and none could be counted on {current} to tell which it broke, so it was not merged and nothing was deployed");
+            return false;
+        }
+        var held = before.Failures.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+        var broken = after.Failures.Where(f => !held.Contains(f.Name)).ToList();
+        if (broken.Count == 0)
+        {
+            output.WriteLine($"skim-deploy: every one of the {after.Failed} tests that fail on {source} fails on {current} too, so it breaks no test that held");
+            return true;
+        }
+        output.WriteLine($"skim-deploy: {broken.Count} skim tests fail on {source} that pass on {current}, so it was not merged and nothing was deployed:");
+        foreach (var (_, line) in broken.Take(20)) output.WriteLine(line);
+        if (broken.Count > 20) output.WriteLine($"... and {broken.Count - 20} more");
+        return false;
+    }
+
     /// <summary>Runs the skim tests on commit in a worktree of their own in the temp folder, apart from the main checkout, so the checkout
     /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run. skim is first built in Release into
     /// the worktree's own bin/out, the folder of SkimStamp, since the tests start that skim.exe, which a fresh worktree lacks. It is the temp folder, not nst's
     /// home, since skim's build links its CUDA library with tools that cannot open a path of non-ASCII letters, as a test home under a
     /// Korean folder name is.</summary>
-    static bool Tested(TextWriter output, string repo, string commit)
+    static RepoActions.TestRun? Tested(TextWriter output, string repo, string commit, string label)
     {
+        output.WriteLine($"skim-deploy: the skim tests on {label} ({commit[..Math.Min(12, commit.Length)]}):");
         var tree = Path.Combine(Path.GetTempPath(), "nst-skim-deploy", commit[..Math.Min(12, commit.Length)]);
         RepoActions.Run("git", ["worktree", "remove", "--force", tree], repo);
         if (Directory.Exists(tree)) Directory.Delete(tree, true);
         RepoActions.Run("git", ["worktree", "prune"], repo);
         Directory.CreateDirectory(Path.GetDirectoryName(tree)!);
         var (added, addText) = RepoActions.Run("git", ["worktree", "add", "--detach", tree, commit], repo);
-        if (added != 0) { output.WriteLine($"skim-deploy: no worktree for the tests at {tree}:"); RepoActions.Print(output, addText); return false; }
+        if (added != 0) { output.WriteLine($"skim-deploy: no worktree for the tests at {tree}:"); RepoActions.Print(output, addText); return null; }
         try
         {
             var skim = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimFolder")), tree, out var unbuilt);
-            if (skim is null) { output.WriteLine($"skim-deploy: build {unbuilt}"); return false; }
+            if (skim is null) { output.WriteLine($"skim-deploy: build {unbuilt}"); return null; }
             var exe = Path.Combine(tree, Path.GetDirectoryName(Settings.Value("SkimStamp"))!);
             var (built, buildText) = RepoActions.Run("dotnet", ["build", skim, "-c", "Release", "-o", exe, "-nodeReuse:false"], tree);
-            if (built != 0) { output.WriteLine($"skim-deploy: skim did not build on {commit[..Math.Min(12, commit.Length)]}, so no test ran:"); RepoActions.Print(output, buildText); return false; }
+            if (built != 0) { output.WriteLine($"skim-deploy: skim did not build on {commit[..Math.Min(12, commit.Length)]}, so no test ran:"); RepoActions.Print(output, buildText); return null; }
             var project = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimTests")), tree, out var refusal);
-            if (project is null) { output.WriteLine($"skim-deploy: test {refusal}"); return false; }
-            return RepoActions.Tests(output, tree, project).AllPassed;
+            if (project is null) { output.WriteLine($"skim-deploy: test {refusal}"); return null; }
+            return RepoActions.Tests(output, tree, project, 0);
         }
         finally
         {
