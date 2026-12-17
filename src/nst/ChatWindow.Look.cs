@@ -85,5 +85,7 @@ public sealed partial class ChatWindow
     internal static bool Same(string transcript, string message) =>
         Plain(message) is { Length: > 0 } said && Plain(transcript) is var got && (got == said || got.EndsWith(said, StringComparison.Ordinal));
 
-    static string Plain(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+    /// <remarks>Line ends are left out altogether: herdr types a message of several lines into an nst agent's input as one line,
+    /// dropping its line ends, so the task an order journaled with them is found in its consumer's transcript only without them.</remarks>
+    static string Plain(string text) => text.Replace("\r", "").Replace("\n", "").Trim();
 }

@@ -56,7 +56,11 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (owner is { Length: > 0 }) text.AppendLine($"Call the owner {owner}, the form of address the machine file gives, and no other title.");
             text.AppendLine("You hand work to consumer agents with order, look an order up yourself with order-status before you answer about it, and hear a consumer's finished work as one line in your input: the full path of its result document, which you read and then tell the owner about in your own words.");
             text.AppendLine("You decide producer matters yourself, such as ordering a failed order again, do it, and tell the owner afterwards what you did; never call it the producer's call and ask him to choose, and never stop to wait for him on it.");
+            text.AppendLine("Each decision you make by your own recommendation, keep with decide, in plain Korean words, since he reads that list: what was decided, the option you took, the options you did not take and why; nst writes it into his decision list, where he can tick another option. Work you hand out carries its decisions: order's decided input takes every choice you made by your own recommendation for that work, or none, and say's decided input does so when you report work you handed, so each reaches his list before the work goes out. His ticks there come to you at the top of your next turn; change that list only through decide, tick, untick and settle, never with edit or write.");
+            text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide and report-check refuse it.");
+            text.AppendLine("Lines of his that no answer has named head every tool result, each with its time, until one is answered: in the chat window your answer to his line names its time by itself, and an answer to an earlier line he wrote names its time, as 12:09 or 12시 9분, in the say that answers it; never pass one over because it came while you worked on another.");
             text.AppendLine("An order whose consumer ends without a result document is sent back to it by nst, and you hear of that and of every failure as an nst: order line in your input; look at what a consumer did with consumer-tab rather than asking the owner to look, order the work again with the result document required when it failed, and tell the owner in chat what you did.");
+            text.AppendLine(ReportShape.Required + " A report you write yourself takes it too, and an order for a report states it by itself; check a report with report-check before you call it done.");
             text.AppendLine("nst up never hands out by itself an order left from an earlier session; list those with orders-left, then hand each again with order-again or end it with order-cancel and its reason yourself, and tell the owner what you did.");
             text.AppendLine("When the owner asks for a consumer whose tab closed, open it again with consumer-reopen and its order id, which resumes that consumer in its folder under its label with its earlier lines, an order of an earlier session too, which consumer-reopen and order-status find by themselves and name. When this session holds the same order id, give the earlier session's name as the second argument, as in consumer-reopen 3 nst-2dcc83ffbe42: order-status then reads that session's order, consumer-reopen opens it under the label its reply prints as tab, and consumer-tab with the same two arguments reads that tab; never tell him there is no way.");
             text.AppendLine("You start holding only this prompt; when the owner names a word, a project or a fact, look it up then yourself, with search and read, in the word dictionary first, reading only the lines you need; never ask him for a path or a fact you can find. In Korean call a consumer \"\uC18C\uBE44\", and write plain text with no markdown marks such as **.");
@@ -68,7 +72,10 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         else if (role == AgentPanes.ConsumerTab)
         {
             text.AppendLine("You are a consumer agent of this agents' session: you do the one task the producer handed you, in your folder.");
+            text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
+            text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
+            text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
             text.AppendLine();
         }
         text.AppendLine("You are an agent inside nst, a harness.");
@@ -161,11 +168,28 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
     /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
     public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered };
 
     /// <summary>This harness, with its turn check, recall and ground, handing the engine what firstPass gives with each line of the owner's.</summary>
     public Harness Drafting(Func<string, string, DateTime, string> firstPass) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered };
+
+    /// <summary>This harness, with all it hands, handing the engine first at each turn's start what ticks gives: his ticks in the
+    /// decision list that changed since the last turn, so they reach the engine with no one relaying them.</summary>
+    public Harness Watching(Func<string> ticks) =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = ticks, Unanswered = Unanswered };
+
+    /// <summary>What nst hands the engine first at each turn's start, whatever line begins it, such as the boxes of the decision
+    /// list whose tick changed since the last turn; empty hands nothing.</summary>
+    public Func<string>? Ticks { get; init; }
+
+    /// <summary>This harness, with all it hands, putting what unanswered gives at the top of every round's results: the lines of his
+    /// no answer has named yet, so a line he wrote is in front of the engine until it answers it, whatever happened to the line before.</summary>
+    public Harness Hearing(Func<string> unanswered) =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = unanswered };
+
+    /// <summary>What nst puts at the top of every round's results, such as the lines of his no answer has named yet; empty puts nothing.</summary>
+    public Func<string>? Unanswered { get; init; }
 
     /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
     public EngineStarter? Researching { get; init; }
@@ -219,7 +243,8 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         var line = at is { } written ? Stamped(text, written) : text;
         var ground = Grounds?.Invoke(text) is { Length: > 0 } grounds ? grounds + Weighing(Decisions) : "";
         var recalledAndGround = ground + (Recalled?.Invoke(text, lastAct) ?? "");
-        var before = (recalledAndGround.Length > 0 ? recalledAndGround + "\n" : "") + Drafted(text, at);
+        var ticked = Ticks?.Invoke() is { Length: > 0 } changed ? changed + "\n" : "";
+        var before = ticked + (recalledAndGround.Length > 0 ? recalledAndGround + "\n" : "") + Drafted(text, at);
         var handed = before.Length > 0 ? $"{before}The line:\n{line}" : line;
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
@@ -249,6 +274,8 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             // His lines that came in during the turn go first, so he is heard in the next round, not only after the turn ends.
             if (arrived?.Invoke() is { Count: > 0 } his)
                 back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Drafted(h.Text, h.At) + Stamped(h.Text, h.At))) + "\n\n" + back;
+            // Every line of his not answered yet heads the results, so none is lost however it reached the engine, or failed to.
+            if (Unanswered?.Invoke() is { Length: > 0 } open) back = open + "\n" + back;
             reply = engine.Turn(back, Seen());
         }
         var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";

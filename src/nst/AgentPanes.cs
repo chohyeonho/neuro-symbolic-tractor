@@ -376,7 +376,10 @@ public sealed class AgentPanes(Herdr herdr)
     {
         if (MachineSetup.Engine(machine, sonnet: false) is null) throw new InvalidOperationException(NoAgentProgram);
         // A consumer's turn ends only once its answer reached the producer's input.
-        return NstProgram("agent", research ? ResearchRole : consumer ? ConsumerTab : ProducerTab);
+        var role = research ? ResearchRole : consumer ? ConsumerTab : ProducerTab;
+        // A consumer runs the installed nst, not the one that opens its tab, so it holds the actions of the last install even when
+        // the chat window running the handoff started before it; with none installed, it runs this nst.
+        return (consumer || research) && NstInstall.Installed() is { } installed ? [installed, "agent", role] : NstProgram("agent", role);
     }
 
     /// <summary>Whether a research argument says research: true for ResearchFlag, false when left out; any other text is refused.</summary>

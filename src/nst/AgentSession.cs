@@ -175,6 +175,10 @@ public static partial class AgentSession
                 line => FromOwner(line) ? Recall.Grounds(line) : "", Recall.DecisionList());
         // and the first pass of an episode for that line, so keeping one is a single remember call with only what needs judgment.
         if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => new EpisodeStore().FirstPass(line, act, at));
+        // and, first of all, his ticks in the decision list that changed since its last turn, read by nst from the file itself.
+        if (role == AgentPanes.ProducerTab) harness = harness.Watching(() => Decide.Ticks(Recall.DecisionList()));
+        // and, at the top of every round's results, each line of his in its chat window that no answer has named yet.
+        if (role == AgentPanes.ProducerTab) { var window = HisLines.Own(folder); harness = harness.Hearing(() => HisLines.Heard(window)); }
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {

@@ -52,9 +52,15 @@ public static class Settings
     /// <summary>A full path, with a leading '~' as the user's home folder.</summary>
     public static string Full(string path) => Path.GetFullPath(path.StartsWith('~') ? Path.Combine(Home, path.TrimStart('~', '/', '\\')) : path);
 
-    /// <summary>The user's home folder: on Windows USERPROFILE when set, as HOME is elsewhere, since .NET takes the Windows one
-    /// from the registry; so whoever starts nst, a test among them, can give it a home of its own.</summary>
-    static string Home => OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("USERPROFILE") is { Length: > 0 } profile
-        ? profile
-        : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    /// <summary>The variable that gives nst a test home in place of the user's, so nst test-home can run an action on a copy of
+    /// the owner's decision list; git and gh read the user's home as before, so their logins and config stay his.</summary>
+    public const string TestHomeVariable = "NST_TEST_HOME";
+
+    /// <summary>The user's home folder: the test home when NST_TEST_HOME names one; else on Windows USERPROFILE when set, as HOME is
+    /// elsewhere, since .NET takes the Windows one from the registry; so whoever starts nst, a test among them, can give it a home of its own.</summary>
+    public static string Home => Environment.GetEnvironmentVariable(TestHomeVariable) is { Length: > 0 } test
+        ? Path.GetFullPath(test)
+        : OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("USERPROFILE") is { Length: > 0 } profile
+            ? profile
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 }

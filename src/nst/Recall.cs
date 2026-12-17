@@ -33,12 +33,16 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         return [.. recalled.Take(limit)];
     }
 
-    [NstAction("recall", "print the episodes his line, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, then the lines of the text files under the work roots they recall", 2)]
+    [NstAction("recall", "print for his line, first the theory and October rule lines on its point, then his own earlier lines on it with their dates, then the dated episodes it, my last act and my feeling (None, Shame, Gratitude, Sadness or Anger) recall, leaving out one a later episode corrects, then the lines of the text files under the work roots they recall", 2)]
     public static int Print(TextWriter output, string line, string act = "", string feeling = "None")
     {
+        if (Feelings.Named(feeling) is null) return PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), null!);
+        PrintPoints(output, line);
+        output.WriteLine("Episodes, each dated as it was remembered:");
         using var embedder = new Embedder();
         var code = PrintWith(output, line, act, feeling, new EpisodeStore(), new Store(), embedder);
         if (code != 0) return code;
+        output.WriteLine("Lines under the work roots:");
         var index = CorpusIndex.Shared();
         index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
         PrintLines(output, index, $"{line} {act}".Trim(), embedder, Settings.Positive("CorpusQuotes"));
@@ -58,7 +62,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         var recall = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit"));
         foreach (var (episode, _, _) in recall.For(new(line, act, felt.Value), strategies.Strategy()))
         {
-            output.WriteLine($"{episode.Id} ({episode.Feeling})");
+            output.WriteLine($"{episode.Id} ({episode.Feeling}), {episode.At.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}");
             output.WriteLine($"  his line: {episode.Situation.Words}");
             output.WriteLine($"  cause: {episode.Cause}");
             output.WriteLine($"  instead: {episode.ShouldHaveDone}");
@@ -102,7 +106,7 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         }
     }
 
-    /// <summary>What nst hands the engine with his line beside the episodes: the sections of the theory and proven practice notes in
+    /// <summary>What nst hands the engine with his line beside the episodes: the lines of nst's own rule notes his words name, then the sections of the theory and proven practice notes in
     /// Home's wiki, its folders the TheoryFolders setting names, whose lines nst search ranks highest for his line, each with its
     /// path, line and heading; empty when none names a word of it.</summary>
     /// <remarks>The search ranking picks them by his words, so no model judges which to hand. One that cannot run says why in what it
@@ -116,8 +120,11 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
             var index = CorpusIndex.Shared();
             index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
             var found = Lines(index, line, null, Settings.Positive("TheoryLimit"), path => Theory(path, wiki, folders));
-            if (found.Count == 0) return "";
+            // nst's own rule notes, such as his three kinds of fixes, come before the wiki's, as recall prints them first.
+            var own = Points(line, OwnRuleLines(), Settings.Positive("TheoryLimit"), least: 1);
+            if (found.Count == 0 && own.Count == 0) return "";
             var text = new System.Text.StringBuilder("nst found these sections of the theory and proven practice in the wiki for the line below:\n");
+            foreach (var r in own) text.AppendLine($"- {r.Where}\n  {r.Text}");
             foreach (var l in found)
             {
                 text.AppendLine($"- {l.Path}:{l.Line}{(Heading(l.Path, l.Line) is { } heading ? $", under {heading}" : "")}");
