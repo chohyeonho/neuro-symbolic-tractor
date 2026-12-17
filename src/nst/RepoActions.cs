@@ -399,9 +399,63 @@ public static class RepoActions
     public static int PrView(TextWriter output, string pr)
     {
         if (!IsNumber(pr)) return Fail(output, 1, $"pr is {pr}: give the pull request's number");
-        var (code, text) = Run("gh", ["pr", "view", pr, "--comments"]);
-        return code != 0 ? Fail(output, code, text) : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
+        // gh pr view --comments prints only the comments when its output is not a terminal, as here, so a PR with none printed
+        // nothing and exited 0; the fields are read as JSON instead and written out by PrLines, so every part is there.
+        var (code, text) = Run("gh", ["pr", "view", pr, "--json", PrFields]);
+        if (code != 0)
+        {
+            output.WriteLine($"nst: gh could not read PR {pr}: {(text.Trim().Length > 0 ? OneLine(text) : $"it ended with exit {code} and said nothing")}");
+            return 1;
+        }
+        if (PrLines(text, out var reason) is not { } lines) { output.WriteLine($"nst: gh read PR {pr} but {reason}"); return 1; }
+        return Head(output, lines);
     }
+
+    /// <summary>The fields of a pull request pr-view reads from gh.</summary>
+    const string PrFields = "number,title,state,isDraft,author,headRefName,baseRefName,url,body,comments";
+
+    /// <summary>The lines pr-view prints for the JSON gh pr view --json prints with PrFields: the title, the state, the author, the
+    /// branches and the address, then the body and each comment with its author and time; null, with the reason, when the JSON is
+    /// not a pull request, so pr-view never ends 0 having printed nothing.</summary>
+    static IReadOnlyList<string>? PrLines(string json, out string reason)
+    {
+        reason = "";
+        JsonElement view;
+        try { using var document = JsonDocument.Parse(json); view = document.RootElement.Clone(); }
+        catch (JsonException e) { reason = $"what it printed is not JSON: {OneLine(e.Message)}"; return null; }
+        if (view.ValueKind != JsonValueKind.Object || !view.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String)
+        { reason = $"what it printed holds no title: {OneLine(json)}"; return null; }
+        var draft = view.TryGetProperty("isDraft", out var isDraft) && isDraft.ValueKind == JsonValueKind.True;
+        var lines = new List<string>
+        {
+            $"title:\t{title.GetString()}",
+            $"state:\t{Str(view, "state")}{(draft ? " (draft)" : "")}",
+            $"author:\t{Login(view)}",
+            $"branches:\t{Str(view, "headRefName")} into {Str(view, "baseRefName")}",
+            $"number:\t{(view.TryGetProperty("number", out var number) ? number.ToString() : "")}",
+            $"url:\t{Str(view, "url")}",
+            "--",
+        };
+        var body = Str(view, "body").ReplaceLineEndings("\n").TrimEnd('\n');
+        lines.AddRange(body.Length > 0 ? body.Split('\n') : ["(no body)"]);
+        List<JsonElement> comments = view.TryGetProperty("comments", out var list) && list.ValueKind == JsonValueKind.Array ? [.. list.EnumerateArray()] : [];
+        lines.Add($"-- comments: {comments.Count}");
+        foreach (var comment in comments)
+        {
+            lines.Add($"-- {Login(comment)} at {Str(comment, "createdAt")}");
+            var said = Str(comment, "body").ReplaceLineEndings("\n").TrimEnd('\n');
+            lines.AddRange(said.Length > 0 ? said.Split('\n') : ["(empty)"]);
+        }
+        return lines;
+    }
+
+    /// <summary>The string a JSON object holds under name, or empty when it holds none.</summary>
+    static string Str(JsonElement value, string name) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() ?? "" : "";
+
+    /// <summary>The login of the author a pull request or a comment names, or empty when it names none.</summary>
+    static string Login(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty("author", out var author) ? Str(author, "login") : "";
 
     [NstAction("pr-diff", "print the change pull request pr of the current folder's repository makes, as a patch; names, as --name-only, prints only the files it changes", 3)]
     public static int PrDiff(TextWriter output, string pr, string names = "")
