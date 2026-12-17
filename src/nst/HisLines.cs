@@ -160,7 +160,7 @@ public static partial class HisLines
     const int HeardChars = 8000;
 
     /// <summary>A line of his as the block shows it: its time, and its text whole, each further line of it indented.</summary>
-    static string Shown(Message h) =>
+    internal static string Shown(Message h) =>
         $"[{h.At:yyyy-MM-dd HH:mm:ss}] " + string.Join("\n  ", h.Text.ReplaceLineEndings("\n").Split('\n'));
 
     /// <summary>The most messages of the window shown before a line of his.</summary>
