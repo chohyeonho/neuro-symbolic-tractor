@@ -51,15 +51,18 @@ public static class RepoActions
     /// <summary>Runs dotnet test on file from folder, asking it for TRX result files in a folder of its own, and prints the counts and
     /// each failure's name and message read from them, so the reader learns how it ended without reading dotnet's log. A run that wrote
     /// no result, as when the build failed, prints dotnet's last lines instead.</summary>
-    internal static TestRun Tests(TextWriter output, string folder, string file, int listed = 20)
+    internal static TestRun Tests(TextWriter output, string folder, string file, int listed = 20, IReadOnlyCollection<string>? only = null)
     {
         var results = Path.Combine(Path.GetTempPath(), "nst-test-" + Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(results);
         try
         {
-            IReadOnlyList<string> args = UsesTestingPlatform(folder)
-                ? ["test", "--project", file, "--results-directory", results, "--report-trx"]
+            var platform = UsesTestingPlatform(folder);
+            var methods = (only ?? []).Select(n => n.Split('(')[0].Trim()).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            List<string> args = platform
+                ? ["test", "--project", file, "--results-directory", results, "--report-trx", .. methods.SelectMany(m => (string[])["--filter-method", m])]
                 : ["test", file, "--results-directory", results, "--logger", "trx"];
+            if (!platform && methods.Count > 0) args.AddRange(["--filter", string.Join("|", methods.Select(m => "FullyQualifiedName=" + Escaped(m)))]);
             var (code, text) = Run("dotnet", args, folder);
             var trx = Directory.GetFiles(results, "*.trx", SearchOption.AllDirectories);
             if (trx.Length == 0)
@@ -114,6 +117,9 @@ public static class RepoActions
         }
         return false;
     }
+
+    /// <summary>A test's name as a value of VSTest's --filter, its operator characters escaped as VSTest reads them.</summary>
+    static string Escaped(string name) => string.Concat(name.Select(c => c is '\\' or '(' or ')' or '&' or '|' or '=' or '!' or '~' ? "\\" + c : c.ToString()));
 
     /// <summary>A failure's message on one line, cut to what a reader takes in at a glance.</summary>
     static string OneLine(string text)
