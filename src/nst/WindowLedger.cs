@@ -7,8 +7,8 @@ namespace Nst;
 /// <summary>The chat's lines, kept in a folder of nst's own beside the machine file: the chat window takes the owner's lines from it
 /// and posts its answers to it, the input pane (nst chat-input) posts the owner's lines, and the view draws it in the upper pane.</summary>
 /// <remarks>The folder holds one JSON file per message under msgs, named by a time that sorts, its kind, and the writer's process:
-/// {"id","kind","at","who","text"}. The owner's lines come as kind in; answers go out as kind out under who answered, and
-/// reasons as kind mark. The last line taken is kept in the folder, so a window started again never takes a line twice.</remarks>
+/// {"id","kind","at","who","text"}, and "re" on a reply. The owner's lines come as kind in; answers go out as kind out under
+/// who answered, each a reply naming in re the id of the one message of his it answers, and reasons as kind mark. The last line taken is kept in the folder, so a window started again never takes a line twice.</remarks>
 public sealed class WindowLedger : IChatPane
 {
     /// <summary>The kind of a line the owner sent.</summary>
@@ -93,6 +93,14 @@ public sealed class WindowLedger : IChatPane
         else Post("mark", "nst", body);
     }
 
+    /// <summary>Posts who's answer as the reply to the message of his posted at, yyyy-MM-dd HH:mm:ss, kept as answering that one
+    /// message and drawn under it; when no line of his was posted then, it is posted as an answer to none.</summary>
+    public void Reply(string at, string who, string text)
+    {
+        var line = HisLines.Line(folder, at, DateTime.Now);
+        Post("out", Who(who), text.ReplaceLineEndings("\n").Trim('\n'), line?.Id);
+    }
+
     /// <summary>The producer's word in the chat, as the owner calls it.</summary>
     const string Producer = HisLines.Producer;
 
@@ -102,8 +110,9 @@ public sealed class WindowLedger : IChatPane
     /// <summary>Posts a line the owner sent, under who, the name he goes by in the chat.</summary>
     public void Owner(string who, string text) => Post(FromOwner, who, text);
 
-    /// <summary>One message as the view draws it: its id, which sorts, when it was posted, its kind, who wrote it, and its text.</summary>
-    public sealed record Message(string Id, string At, string Kind, string Who, string Text);
+    /// <summary>One message as the view draws it: its id, which sorts, when it was posted, its kind, who wrote it, its text, and for a
+    /// reply the id of the message of his it answers.</summary>
+    public sealed record Message(string Id, string At, string Kind, string Who, string Text, string? Re = null);
 
     /// <summary>The whole messages whose id sorts after id, oldest first; a file still being written is left for the next look.</summary>
     public IReadOnlyList<Message> After(string id)
@@ -112,14 +121,14 @@ public sealed class WindowLedger : IChatPane
         foreach (var name in Directory.EnumerateFiles(msgs, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Where(i => string.CompareOrdinal(i, id) > 0).Order(StringComparer.Ordinal))
         {
             if (Read(name) is not { } m) break;
-            found.Add(new(name, (string?)m["at"] ?? "", (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["text"] ?? ""));
+            found.Add(new(name, (string?)m["at"] ?? "", (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["text"] ?? "", (string?)m["re"]));
         }
         return found;
     }
 
     /// <summary>Writes one message whole under a name that sorts after every one before it, so the upper pane never reads half of one,
     /// and returns its id.</summary>
-    internal string Post(string kind, string who, string text)
+    internal string Post(string kind, string who, string text, string? re = null)
     {
         long ns;
         lock (gate) ns = lastNs = Math.Max((DateTime.UtcNow.Ticks - DateTime.UnixEpoch.Ticks) * 100, lastNs + 1);
@@ -128,6 +137,8 @@ public sealed class WindowLedger : IChatPane
         {
             ["id"] = id, ["kind"] = kind, ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), ["who"] = who, ["text"] = text,
         };
+        // A reply keeps the id of the one message of his it answers, which marks that line answered and draws it under that line.
+        if (re is not null) msg["re"] = re;
         var part = Path.Combine(msgs, id + ".part");
         File.WriteAllText(part, msg.ToJsonString(), new UTF8Encoding(false));
         File.Move(part, Path.Combine(msgs, id + ".json"));

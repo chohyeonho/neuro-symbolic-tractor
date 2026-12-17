@@ -39,6 +39,10 @@ public interface IChatPane
 
     /// <summary>When the message the last line ReadLine returned belongs to was posted, yyyy-MM-dd HH:mm:ss, or null when the pane keeps no time.</summary>
     string? At => null;
+
+    /// <summary>Writes who's answer as the reply to the message posted at, yyyy-MM-dd HH:mm:ss: a pane that keeps messages keeps it
+    /// as answering that one message and draws it under it; any other pane writes it under who, as Write does.</summary>
+    void Reply(string at, string who, string text) => Write($"{who}:\n{text}\n\n");
 }
 
 /// <summary>The producer agent as the window reaches it; any call throws SessionGone once the agents' session is gone.</summary>

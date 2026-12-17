@@ -271,8 +271,13 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
 
     void Print(ChatRecord m, string answer)
     {
-        // The answer names the time of the line it answers, so that line counts as answered and leaves the unanswered lines.
-        Show($"producer [{m.Id}]:\n{(m.At is { Length: >= 19 } at ? at[11..19] + " " : "")}{Escaped(answer)}\n\n");
+        // The answer is the reply to the message of his it was sent for, so that line counts as answered and it is drawn under it.
+        if (m.At is { Length: >= 19 } at)
+        {
+            try { pane.Reply(at, $"producer [{m.Id}]", Escaped(answer)); }
+            catch (IOException e) { throw new PaneClosed(e); }
+        }
+        else Show($"producer [{m.Id}]:\n{Escaped(answer)}\n\n");
         Put(m with { State = ChatState.Printed });
     }
 
