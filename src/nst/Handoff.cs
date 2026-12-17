@@ -42,6 +42,10 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
     /// <summary>The path of the result document a Done order's consumer sent the producer.</summary>
     public string? Report { get; init; }
 
+    /// <summary>The result document nst named for this order alone, unique per session and id, which its task gives the consumer
+    /// and which the order's result is read from; null for an order journaled before nst named one.</summary>
+    public string? Document { get; init; }
+
     /// <summary>The consumer's nst agent session, once the handoff found it, which consumer-reopen resumes.</summary>
     public string? Session { get; init; }
 
@@ -180,11 +184,15 @@ public sealed class OrderJournal
     /// <summary>Every order in the journal, in id order.</summary>
     public IReadOnlyList<OrderRecord> Records() => Locked(Read);
 
-    /// <summary>Journals order as Queued under the next id, even while another process adds one; returns its record.</summary>
-    public OrderRecord Add(WorkOrder order) => Locked(() =>
+    /// <summary>Journals order as Queued under the next id, even while another process adds one; returns its record. document,
+    /// when given, names the order's result document from its id, and the task then ends with the line that gives it the consumer.</summary>
+    public OrderRecord Add(WorkOrder order, Func<long, string>? document = null) => Locked(() =>
     {
         var records = Read();
-        var record = new OrderRecord(records.Count == 0 ? 1 : records[^1].Id + 1, order.Folder, order.Task, OrderState.Queued) { Research = order.Research };
+        var id = records.Count == 0 ? 1 : records[^1].Id + 1;
+        var named = document?.Invoke(id);
+        var task = named is null ? order.Task : OrderShape.WithDocument(order.Task, named);
+        var record = new OrderRecord(id, order.Folder, task, OrderState.Queued) { Research = order.Research, Document = named };
         Write(records.Append(record));
         return record;
     });
@@ -258,6 +266,7 @@ public sealed class OrderJournal
         if (r.SendFailedAt is { } failed) node["sendFailedAt"] = failed.ToString("O", CultureInfo.InvariantCulture);
         if (r.Result is not null) node["result"] = r.Result;
         if (r.Report is not null) node["report"] = r.Report;
+        if (r.Document is not null) node["document"] = r.Document;
         if (r.Session is not null) node["session"] = r.Session;
         if (r.Returns > 0) node["returns"] = r.Returns;
         if (r.Reason is not null) node["reason"] = r.Reason;
@@ -291,6 +300,7 @@ public sealed class OrderJournal
             SendFailedAt = Moment("sendFailedAt"),
             Result = Optional<string>("result"),
             Report = Optional<string>("report"),
+            Document = Optional<string>("document"),
             Session = Optional<string>("session"),
             Returns = o["returns"] is null ? 0 : Field<int>("returns"),
             Reason = Optional<string>("reason"),
@@ -353,11 +363,12 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; print its id and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout the order goes to the idle worker of that repository, else to a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done its worker stays as the one idle worker and the one idle before it closes together with its worktree, which nst removes once it holds no uncommitted change, no commit missing from origin and no other order's worker, else keeps and says why, so what stays is the working workers and one idle worker", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout the order goes to the idle worker of that repository, else to a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done its worker stays as the one idle worker and the one idle before it closes together with its worktree, which nst removes once it holds no uncommitted change, no commit missing from origin and no other order's worker, else keeps and says why, so what stays is the working workers and one idle worker", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
+        string document;
         IReadOnlyList<IReadOnlyList<string>> kept;
         try
         {
@@ -366,15 +377,22 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             var decisions = Decide.Parse(decided);
             var task = OrderShape.Task(purpose, fixes, done);
             if (Decide.Told(decisions) is { Length: > 0 } told) task += "\n" + told;
-            var order = WorkOrder.Parse(folder, task, HandoffLimits.Configured().TaskMax, AgentPanes.Researches(research));
-            var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+            var home = AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory);
+            var session = AgentPanes.SessionName(home);
+            var max = HandoffLimits.Configured().TaskMax;
+            // The task is checked with its result document line as long as any id makes it, so the journaled task is never over the limit.
+            WorkOrder.Parse(folder, OrderShape.WithDocument(task, OrderShape.Document(home, session, long.MaxValue)), max);
+            var order = WorkOrder.Parse(folder, task, max, AgentPanes.Researches(research));
+            Directory.CreateDirectory(OrderShape.Documents(home, session));
             kept = Decide.Keep(decisions, DateTime.Now);
-            id = new OrderJournal(OrderJournal.Of(session)).Add(order).Id;
+            var record = new OrderJournal(OrderJournal.Of(session)).Add(order, n => OrderShape.Document(home, session, n));
+            (id, document) = (record.Id, record.Document!);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         Reply.Write(output, new JsonObject
         {
             ["id"] = id,
+            ["document"] = document,
             ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)string.Join("\n", e))]),
         });
         return 0;
@@ -669,7 +687,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         output.WriteLine($"order [{r.Id}]: {r.State} in {r.Folder}, tab {(r.State == OrderState.Queued ? "not opened yet" : Label(r))}");
         output.WriteLine("task: " + ChatWindow.Escaped(r.Task));
-        if (r.Report is not null) output.WriteLine("result document: " + ChatWindow.Escaped(r.Report));
+        if (r.Document is { } own)
+            output.WriteLine("result document: " + ChatWindow.Escaped(own) + (File.Exists(own) ? "" : ", not written yet"));
+        else if (r.Report is not null) output.WriteLine("result document: " + ChatWindow.Escaped(r.Report));
         if (r.Result is not null) output.WriteLine("result: " + ChatWindow.Escaped(r.Result));
         if (r.Reason is not null) output.WriteLine("reason: " + ChatWindow.Line(r.Reason));
         if (r.Work is not null) foreach (var line in r.Work.Split('\n')) output.WriteLine("consumer's work: " + ChatWindow.Line(line));
@@ -903,7 +923,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     /// <summary>Prints the guard lines in link's transcript after r's mark, and ends r as Done once a turn of its consumer ended
-    /// having sent the producer an existing result document's path with tell, the order's result; a turn that ended without one
+    /// having sent the producer, with tell, the path of the result document nst named for r, which then exists, the order's result
+    /// (for an order journaled before nst named one, any existing result document's path); a turn that ended without one
     /// sends the consumer back to write it, OrderHandTries times, and then fails r. True when r ended.</summary>
     /// <remarks>A turn that ends before the consumer took the task, such as its opening, is none of the order's.</remarks>
     bool Look(ref OrderRecord r, IConsumerLink link)
@@ -924,7 +945,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             }
             else if (e.Role == "assistant")
             {
-                if (e.Told is { } line && Tell.Report(line)) told = line;
+                if (e.Told is { } line && Tell.Report(line) && Own(r, line)) told = line;
                 if (!e.EndsTurn) continue;
                 if (told is not null)
                 {
@@ -940,7 +961,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                     return true;
                 }
                 // The producer hears of it through its input and reports it; the owner is asked nothing.
-                try { link.Send(SendBack); }
+                try { link.Send(SendBackOf(r)); }
                 catch (InvalidOperationException ex) when (ex is not SessionGone) { Show($"nst: order {r.Id}: {Label(r)} could not be sent back: {ChatWindow.Line(ex.Message)}\n"); }
                 r = Put(r with { Returns = r.Returns + 1 });
                 Show($"nst: order {r.Id}: {Label(r)} ended without a result document, so nst sent it back to write one (time {r.Returns} of {limits.HandTries}); its last words: {ChatWindow.Line(e.Text)}\n");
@@ -948,6 +969,16 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         return false;
     }
+
+    /// <summary>Whether told, a path a consumer sent the producer, is order r's result document: the one nst named for it, or,
+    /// for an order journaled before nst named one, any.</summary>
+    static bool Own(OrderRecord r, string told) =>
+        r.Document is not { } own || string.Equals(Path.GetFullPath(told), Path.GetFullPath(own), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What r's consumer is sent back when it ended without telling r's result document: the one nst named for it, or
+    /// SendBack for an order journaled before nst named one.</summary>
+    public static string SendBackOf(OrderRecord r) => r.Document is not { } own ? SendBack
+        : $"nst: your order is not done: its result document {own} did not reach the producer. nst named that path for this order alone: write your result there, send that full path and nothing else with TOOL {{\"action\":\"tell\",\"args\":[\"producer\",\"{own.Replace("\\", "\\\\", StringComparison.Ordinal)}\"]}}, then end the turn.";
 
     /// <summary>What a consumer that ended without a result document is sent back.</summary>
     public const string SendBack = "nst: your order is not done: no result document reached the producer. Write your result to a result document, send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";

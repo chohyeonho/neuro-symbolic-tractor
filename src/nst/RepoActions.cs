@@ -25,7 +25,7 @@ public static class RepoActions
         return code != 0 ? Fail(output, code, text) : text.Length == 0 ? 0 : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
     }
 
-    [NstAction("build", "run dotnet build on a project or solution file that git tracks in the current folder's repository, and print how it ended: project is the file or its folder, the current folder when left out, whose one project or solution file is built; any other file is refused in one line naming it and why, as are a build while a project, solution, .props, .targets or .rsp file of the repository is uncommitted or untracked, and a Directory.Build file above the repository, so a build runs only the build steps the repository has committed", 3)]
+    [NstAction("build", "run dotnet build on a project or solution file that git tracks in the current folder's repository, and print how it ended: project is the file or its folder, the current folder when left out, whose one project or solution file is built; any other file is refused in one line naming it and why, as are a build while a project, solution, .props, .targets or .rsp file of the repository is uncommitted or untracked, or any file of a project the build loads as an analyzer or a source generator (a ProjectReference with OutputItemType Analyzer or ReferenceOutputAssembly false), named in the refusal, and a Directory.Build file above the repository, so a build runs only the build steps and the compiler code the repository has committed: commit first, then build", 3)]
     public static int Build(TextWriter output, string project = "")
     {
         var target = BuildTarget(project.Length == 0 ? Environment.CurrentDirectory : Path.GetFullPath(project), Environment.CurrentDirectory, out var refusal);
@@ -33,7 +33,7 @@ public static class RepoActions
         return Program(output, "dotnet", ["build", target]);
     }
 
-    [NstAction("test", "run dotnet test on a test project that git tracks in the current folder's repository, and print how many tests passed, failed and were skipped and each failure's name and message, ending 1 when any fails: project is the project file or its folder, refused as build refuses any other file, and an uncommitted or untracked MSBuild file of the repository or a Directory.Build file above it", 3)]
+    [NstAction("test", "run dotnet test on a test project that git tracks in the current folder's repository, and print how many tests passed, failed and were skipped and each failure's name and message, ending 1 when any fails: project is the project file or its folder, refused as build refuses any other file, and an uncommitted or untracked MSBuild file of the repository or file of an analyzer or source generator project it loads, or a Directory.Build file above it", 3)]
     public static int Test(TextWriter output, string project)
     {
         var target = BuildTarget(Path.GetFullPath(project), Environment.CurrentDirectory, out var refusal);
@@ -133,7 +133,9 @@ public static class RepoActions
     /// takes only a file git tracks, and only while every file MSBuild could read from the repository is as committed: a tracked
     /// project, solution, .props, .targets or .rsp file with an uncommitted change, an untracked .props, .targets or .rsp file anywhere
     /// in it, ignored folders such as obj/ included, except NuGet's own generated obj/*.nuget.g.props and .targets, which restore
-    /// writes again, or a Directory.Build or Directory.Packages file in a folder above it refuses the build.</summary>
+    /// writes again, or a Directory.Build or Directory.Packages file in a folder above it refuses the build. So does any uncommitted
+    /// or untracked file, outside bin/ and obj/, of a project the build runs inside the compiler as an analyzer or a source generator,
+    /// such as src/Nst.Generators, whose code runs in every build of nst: a consumer that changes one commits first and then builds.</summary>
     internal static string? BuildTarget(string path, string folder, out string refusal)
     {
         refusal = "";
@@ -162,6 +164,18 @@ public static class RepoActions
         var (_, others) = Run("git", ["-C", repo, "ls-files", "--others", "--", "*.props", "*.targets", "*.rsp"]);
         var loose = others.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(f => !IsNuGetGenerated(f)).ToArray();
         if (loose.Length > 0) { refusal = $"refused {file}: {repo} holds MSBuild files git does not track, which a build may import: {Few(string.Join('\n', loose))}"; return null; }
+        var analyzers = AnalyzerProjects(repo, out var unresolved);
+        if (unresolved.Length > 0) { refusal = $"refused {file}: {unresolved}"; return null; }
+        foreach (var folderOf in analyzers)
+        {
+            var (_, edited) = Run("git", ["-C", repo, "status", "--porcelain", "--untracked-files=no", "--", folderOf]);
+            var (_, added) = Run("git", ["-C", repo, "ls-files", "--others", "--", folderOf]);
+            var unsaved = edited.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim())
+                .Concat(added.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(f => !IsBuildOutput(f, folderOf)).Select(f => "?? " + f))
+                .ToArray();
+            if (unsaved.Length > 0)
+            { refusal = $"refused {file}: {folderOf} is a project a build runs inside the compiler as an analyzer or a source generator, and its files are uncommitted or untracked, so commit them first: {Few(string.Join('\n', unsaved))}"; return null; }
+        }
         for (var above = Directory.GetParent(repo); above is not null; above = above.Parent)
             foreach (var name in (string[])["Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp", "Directory.Packages.props"])
                 if (File.Exists(Path.Combine(above.FullName, name)))
@@ -180,6 +194,77 @@ public static class RepoActions
     static bool IsNuGetGenerated(string file) =>
         (file.StartsWith("obj/", StringComparison.Ordinal) || file.Contains("/obj/", StringComparison.Ordinal))
         && (file.EndsWith(".nuget.g.props", StringComparison.Ordinal) || file.EndsWith(".nuget.g.targets", StringComparison.Ordinal));
+
+    /// <summary>The folders, relative to repo, of every project a build runs inside the compiler: one that a tracked project of repo
+    /// references as an analyzer or a source generator (a ProjectReference whose OutputItemType names Analyzer, or whose
+    /// ReferenceOutputAssembly is false), and every project such a one references in turn. Their code runs in the build, so build
+    /// refuses while any of their files is uncommitted, as with project files. A reference whose path MSBuild works out only at build
+    /// time, or a project outside repo, cannot be checked against git, so it sets unresolved, the reason build is refused.</summary>
+    internal static IReadOnlyList<string> AnalyzerProjects(string repo, out string unresolved)
+    {
+        unresolved = "";
+        var (_, listed) = Run("git", ["-C", repo, "ls-files", "--", "*proj"]);
+        var queue = new Queue<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tracked in listed.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var project = Path.GetFullPath(Path.Combine(repo, tracked.Trim()));
+            if (!IsProjectOrSolution(project) || !File.Exists(project)) continue;
+            foreach (var (include, analyzer) in References(project))
+                if (analyzer && !Resolve(project, include, ref unresolved, queue, seen)) return [];
+        }
+        var folders = new List<string>();
+        while (queue.Count > 0)
+        {
+            var project = queue.Dequeue();
+            var relative = Path.GetRelativePath(repo, Path.GetDirectoryName(project)!).Replace('\\', '/');
+            if (relative == ".." || relative.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            { unresolved = $"{project} runs in the build as an analyzer or a source generator but lies outside {repo}, so git cannot show it is committed"; return []; }
+            folders.Add(relative == "." ? "." : relative);
+            if (!File.Exists(project)) continue;
+            foreach (var (include, _) in References(project))
+                if (!Resolve(project, include, ref unresolved, queue, seen)) return [];
+        }
+        return folders;
+    }
+
+    /// <summary>Each ProjectReference of a project file, with whether it loads the project as an analyzer or a source generator; an
+    /// attribute or a child element of that name both count, as MSBuild reads either.</summary>
+    static IEnumerable<(string Include, bool Analyzer)> References(string project)
+    {
+        XDocument? document;
+        try { document = XDocument.Load(project); }
+        catch (Exception e) when (e is System.Xml.XmlException or IOException or UnauthorizedAccessException) { document = null; }
+        if (document is null) yield break;
+        foreach (var reference in document.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
+        {
+            string Value(string name) => (string?)reference.Attribute(name) ?? reference.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value ?? "";
+            var include = Value("Include");
+            if (include.Length == 0) continue;
+            var analyzer = Value("OutputItemType").Contains("Analyzer", StringComparison.OrdinalIgnoreCase)
+                || Value("ReferenceOutputAssembly").Trim().Equals("false", StringComparison.OrdinalIgnoreCase);
+            foreach (var one in include.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) yield return (one, analyzer);
+        }
+    }
+
+    /// <summary>Queues the project include names from the project file that names it, once; false, with the reason in unresolved,
+    /// when MSBuild works its path out only at build time, from a property, an item, a metadata or a wildcard.</summary>
+    static bool Resolve(string project, string include, ref string unresolved, Queue<string> queue, HashSet<string> seen)
+    {
+        if (include.IndexOfAny(['$', '@', '%', '*', '?']) >= 0)
+        { unresolved = $"{project} references {include}, whose path MSBuild works out only at build time, so build cannot check that a project it runs inside the compiler is committed"; return false; }
+        var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include.Replace('\\', Path.DirectorySeparatorChar)));
+        if (seen.Add(full)) queue.Enqueue(full);
+        return true;
+    }
+
+    /// <summary>Whether an untracked file under an analyzer project's folder is the build's own output, under a bin/ or obj/ folder,
+    /// which the compiler leaves out of the project's sources.</summary>
+    static bool IsBuildOutput(string file, string folder)
+    {
+        var rest = folder == "." ? file : file.StartsWith(folder + "/", StringComparison.Ordinal) ? file[(folder.Length + 1)..] : file;
+        return rest.Split('/').SkipLast(1).Any(part => part is "bin" or "obj");
+    }
 
     /// <summary>The first three lines of a git listing on one line, and how many more, so a refusal stays one line.</summary>
     static string Few(string listing)
@@ -314,9 +399,63 @@ public static class RepoActions
     public static int PrView(TextWriter output, string pr)
     {
         if (!IsNumber(pr)) return Fail(output, 1, $"pr is {pr}: give the pull request's number");
-        var (code, text) = Run("gh", ["pr", "view", pr, "--comments"]);
-        return code != 0 ? Fail(output, code, text) : Head(output, text.ReplaceLineEndings("\n").Split('\n'));
+        // gh pr view --comments prints only the comments when its output is not a terminal, as here, so a PR with none printed
+        // nothing and exited 0; the fields are read as JSON instead and written out by PrLines, so every part is there.
+        var (code, text) = Run("gh", ["pr", "view", pr, "--json", PrFields]);
+        if (code != 0)
+        {
+            output.WriteLine($"nst: gh could not read PR {pr}: {(text.Trim().Length > 0 ? OneLine(text) : $"it ended with exit {code} and said nothing")}");
+            return 1;
+        }
+        if (PrLines(text, out var reason) is not { } lines) { output.WriteLine($"nst: gh read PR {pr} but {reason}"); return 1; }
+        return Head(output, lines);
     }
+
+    /// <summary>The fields of a pull request pr-view reads from gh.</summary>
+    const string PrFields = "number,title,state,isDraft,author,headRefName,baseRefName,url,body,comments";
+
+    /// <summary>The lines pr-view prints for the JSON gh pr view --json prints with PrFields: the title, the state, the author, the
+    /// branches and the address, then the body and each comment with its author and time; null, with the reason, when the JSON is
+    /// not a pull request, so pr-view never ends 0 having printed nothing.</summary>
+    static IReadOnlyList<string>? PrLines(string json, out string reason)
+    {
+        reason = "";
+        JsonElement view;
+        try { using var document = JsonDocument.Parse(json); view = document.RootElement.Clone(); }
+        catch (JsonException e) { reason = $"what it printed is not JSON: {OneLine(e.Message)}"; return null; }
+        if (view.ValueKind != JsonValueKind.Object || !view.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String)
+        { reason = $"what it printed holds no title: {OneLine(json)}"; return null; }
+        var draft = view.TryGetProperty("isDraft", out var isDraft) && isDraft.ValueKind == JsonValueKind.True;
+        var lines = new List<string>
+        {
+            $"title:\t{title.GetString()}",
+            $"state:\t{Str(view, "state")}{(draft ? " (draft)" : "")}",
+            $"author:\t{Login(view)}",
+            $"branches:\t{Str(view, "headRefName")} into {Str(view, "baseRefName")}",
+            $"number:\t{(view.TryGetProperty("number", out var number) ? number.ToString() : "")}",
+            $"url:\t{Str(view, "url")}",
+            "--",
+        };
+        var body = Str(view, "body").ReplaceLineEndings("\n").TrimEnd('\n');
+        lines.AddRange(body.Length > 0 ? body.Split('\n') : ["(no body)"]);
+        List<JsonElement> comments = view.TryGetProperty("comments", out var list) && list.ValueKind == JsonValueKind.Array ? [.. list.EnumerateArray()] : [];
+        lines.Add($"-- comments: {comments.Count}");
+        foreach (var comment in comments)
+        {
+            lines.Add($"-- {Login(comment)} at {Str(comment, "createdAt")}");
+            var said = Str(comment, "body").ReplaceLineEndings("\n").TrimEnd('\n');
+            lines.AddRange(said.Length > 0 ? said.Split('\n') : ["(empty)"]);
+        }
+        return lines;
+    }
+
+    /// <summary>The string a JSON object holds under name, or empty when it holds none.</summary>
+    static string Str(JsonElement value, string name) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() ?? "" : "";
+
+    /// <summary>The login of the author a pull request or a comment names, or empty when it names none.</summary>
+    static string Login(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty("author", out var author) ? Str(author, "login") : "";
 
     [NstAction("pr-diff", "print the change pull request pr of the current folder's repository makes, as a patch; names, as --name-only, prints only the files it changes", 3)]
     public static int PrDiff(TextWriter output, string pr, string names = "")

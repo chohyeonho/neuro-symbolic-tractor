@@ -10,7 +10,16 @@ The owner writes in plain words; the chat window has no command of its own for w
 message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <purpose> <fixes> <done> [--research]`
 in its own pane, adding `--research` when the consumer only researches and changes nothing: fixes holds one fix per line, the place it changes then what changes there, and nst writes the task from
 the three inputs as a Purpose line, a `- ` line per fix and a When done line. The action checks the folder and the task's
-length, journals it, prints its id as JSON and returns at once.
+length, journals it, prints its id and its result document as JSON and returns at once.
+
+nst names each order's result document itself, `<Home>/tmp/orders/<session>/<id>_result.md`, unique per session and order
+id, makes its folder, and ends the task with a `Result document:` line giving that path, so no consumer writes over another
+order's result, as two producers numbering result documents by hand from the same clock once did. A result path the
+producer writes in fixes or done is not needed, and when given nst still uses its own: the task's last line tells the
+consumer to write there and not at a path written above. The order is done only once its consumer tells the producer that
+path; a turn that ends having told none, or another, sends the consumer back naming it. `nst order-status` prints that path,
+and says when it is not written yet. An order journaled before nst named one keeps the earlier check, any existing result
+document's path told.
 
 The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
 consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
@@ -44,7 +53,11 @@ whatever a project file, or a file it imports, says, such as an `Exec` task, so 
 solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in
 the current folder. It refuses any other file, a build while a project, solution, `.props`, `.targets` or `.rsp` file of the
 repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.props` and `.targets` aside), and a `Directory.Build`
-or `Directory.Packages` file above the repository, each in one line naming the file and why. A check that needs a live run
+or `Directory.Packages` file above the repository, each in one line naming the file and why. The compiler also runs code
+during a build: a project loaded as an analyzer or a source generator, a `ProjectReference` with `OutputItemType` Analyzer
+or `ReferenceOutputAssembly` false, such as `src/Nst.Generators` for nst, and every project it references in turn. So build
+also refuses while any file of such a project, outside its `bin/` and `obj/`, is uncommitted or untracked, naming the files;
+a consumer that changes a generator commits first and then builds, as with project files. A check that needs a live run
 goes through the action made for it, such as `nst test-home` for orders, never through a project file of its own. A check
 that needs a live Claude Code, such as whether a folder's settings deny grep or bring the owner's lines into a tool's result,
 runs `nst engine-check <folder> <prompt> [model]`: it starts Claude Code once, non-interactive, in a test home, a folder under
