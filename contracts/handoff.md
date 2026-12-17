@@ -54,6 +54,16 @@ files only inside the folder and refuses a Bash call no setting allows; the mode
 opus; it prints the exit code and the full output, stream events included, and ends a run past `EngineCheckTimeoutMs`,
 printing its output so far.
 
+`nst test <project>` runs `dotnet test` on a test project that git tracks in the current folder's repository, refusing any
+other file and any uncommitted MSBuild file as `nst build` does, and prints how many tests passed, failed and were skipped and
+each failure's name and message, ending 1 when any fails or none ran. A consumer that fixed skim deploys it with
+`nst skim-deploy <branch>`, since the `~/.claude` main checkout, whose HEAD moving deploys skim, is outside its folder: it
+refuses when a file with an uncommitted change in that checkout changes on the branch too, or a change is staged there,
+leaving any other uncommitted file, such as the logs tools write there all day, as it is; it runs the skim tests on `origin/<branch>` in a worktree of their own,
+and only when they all pass, or every test failing there fails on the checkout's own HEAD too, so the branch breaks no
+test that held, merges `origin/<branch>` into the checkout's branch and pushes it, then waits for skim's stamp to
+hold what HEAD holds; a merge that conflicts is undone and its files are named, and nothing is deployed.
+
 The clauses below describe the handoff through these parts:
 
 | Part | What it is |
