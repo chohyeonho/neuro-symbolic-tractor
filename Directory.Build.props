@@ -29,6 +29,8 @@
     <!-- The harness: an agent session runs at most EngineMaxRounds rounds of tool calls in one turn, and one tool call at most EngineToolTimeoutMs. -->
     <NstSetting Include="EngineMaxRounds" Value="60" />
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
+    <!-- nst engine-check ends a Claude Code run that outlasts EngineCheckTimeoutMs, well inside one tool call, so its output so far still comes back. -->
+    <NstSetting Include="EngineCheckTimeoutMs" Value="300000" />
     <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
          a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
     <NstSetting Include="EarlierChars" Value="120000" />
