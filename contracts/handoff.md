@@ -44,7 +44,11 @@ whatever a project file, or a file it imports, says, such as an `Exec` task, so 
 solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in
 the current folder. It refuses any other file, a build while a project, solution, `.props`, `.targets` or `.rsp` file of the
 repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.props` and `.targets` aside), and a `Directory.Build`
-or `Directory.Packages` file above the repository, each in one line naming the file and why. A check that needs a live run
+or `Directory.Packages` file above the repository, each in one line naming the file and why. The compiler also runs code
+during a build: a project loaded as an analyzer or a source generator, a `ProjectReference` with `OutputItemType` Analyzer
+or `ReferenceOutputAssembly` false, such as `src/Nst.Generators` for nst, and every project it references in turn. So build
+also refuses while any file of such a project, outside its `bin/` and `obj/`, is uncommitted or untracked, naming the files;
+a consumer that changes a generator commits first and then builds, as with project files. A check that needs a live run
 goes through the action made for it, such as `nst test-home` for orders, never through a project file of its own. A check
 that needs a live Claude Code, such as whether a folder's settings deny grep or bring the owner's lines into a tool's result,
 runs `nst engine-check <folder> <prompt> [model]`: it starts Claude Code once, non-interactive, in a test home, a folder under
