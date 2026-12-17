@@ -49,7 +49,7 @@ goes through the action made for it, such as `nst test-home` for orders, never t
 that needs a live Claude Code, such as whether a folder's settings deny grep or bring the owner's lines into a tool's result,
 runs `nst engine-check <folder> <prompt> [model]`: it starts Claude Code once, non-interactive, in a test home, a folder under
 one, or a scratch folder under Home's `tmp`, refusing any other, with the variables and denied rules nst gives every Claude
-Code it starts, Claude Code's own tools, the folder's project and local settings, and a permission mode that reads and edits
+Code it starts, Claude Code's shell and file tools (Bash, Read, Edit, Write, Glob, Grep), the folder's project and local settings, and a permission mode that reads and edits
 files only inside the folder and refuses a Bash call no setting allows; the model is haiku when not given, else sonnet or
 opus; it prints the exit code and the full output, stream events included, and ends a run past `EngineCheckTimeoutMs`,
 printing its output so far.

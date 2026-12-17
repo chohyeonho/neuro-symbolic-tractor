@@ -9,7 +9,7 @@ namespace Nst;
 /// <summary>Runs Claude Code once, non-interactive, in a test folder, so a check that needs a live Claude Code, such as whether a folder's
 /// settings deny grep or bring his lines into a tool's result, goes through one nst action and never through a hand-made build.</summary>
 /// <remarks>It starts claude as the engine does, with the variables and the denied rules every Claude Code nst starts gets, and with
-/// Claude Code's own tools and the folder's project and local settings, since those are what such a check looks at; its permission
+/// Claude Code's shell and file tools and the folder's project and local settings, since those are what such a check looks at; its permission
 /// mode lets it read and edit files only inside the folder, and a Bash call no setting allows is refused, so the run can touch
 /// nothing outside the folder. Only a test home, a folder under one, or a scratch folder under Home's tmp is taken.</remarks>
 public static class EngineCheck
@@ -17,17 +17,22 @@ public static class EngineCheck
     /// <summary>The models a check may run on, the cheapest first, which is the one taken when none is given.</summary>
     static readonly string[] Models = ["haiku", "sonnet", "opus"];
 
-    /// <summary>The flags of a check besides the model: one prompt read from standard input, every stream event printed, the folder's
+    /// <summary>The Claude Code tools a check gets: the shell and the file tools, which a folder's settings and hooks are seen on,
+    /// and none that reaches past the machine, starts another agent or schedules work, such as WebSearch, Task or CronCreate.</summary>
+    static readonly string[] Tools = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"];
+
+    /// <summary>The flags of a check besides the model: one prompt read from standard input, every stream event printed, the shell and
+    /// file tools only, the folder's
     /// project and local settings and no other, no MCP server, no slash command, the rules nst denies every Claude Code, and the
     /// permission mode that edits files in the folder without asking and refuses whatever no setting allows.</summary>
     public static IReadOnlyList<string> Flags(string model) =>
     [
         "--model", model, "-p", "--output-format", "stream-json", "--verbose",
-        "--setting-sources", "project,local", "--strict-mcp-config", "--disable-slash-commands",
+        "--tools", string.Join(',', Tools), "--setting-sources", "project,local", "--strict-mcp-config", "--disable-slash-commands",
         "--permission-mode", "acceptEdits", "--disallowedTools", .. ClaudeEngine.Denied,
     ];
 
-    [NstAction("engine-check", "start Claude Code once, non-interactive, in folder, with the variables and denied rules nst gives every Claude Code it starts, its own tools and the folder's project and local settings, such as those claude-settings writes, and a permission mode that reads and edits files only inside the folder, and print its exit code and its full output, stream events included, so a check that needs a live Claude Code, such as a hook or a denied rule, runs through nst and never through a build: folder is a test home, a folder under one, or a scratch folder under Home's tmp, any other refused; prompt is what it is asked; model is haiku when left out, or sonnet or opus; a run past EngineCheckTimeoutMs is ended and its output so far printed", 3)]
+    [NstAction("engine-check", "start Claude Code once, non-interactive, in folder, with the variables and denied rules nst gives every Claude Code it starts, its shell and file tools (Bash, Read, Edit, Write, Glob, Grep) and the folder's project and local settings, such as those claude-settings writes, and a permission mode that reads and edits files only inside the folder, and print its exit code and its full output, stream events included, so a check that needs a live Claude Code, such as a hook or a denied rule, runs through nst and never through a build: folder is a test home, a folder under one, or a scratch folder under Home's tmp, any other refused; prompt is what it is asked; model is haiku when left out, or sonnet or opus; a run past EngineCheckTimeoutMs is ended and its output so far printed", 3)]
     public static int Run(TextWriter output, string folder, string prompt, string model = "")
     {
         model = model.Trim().Length == 0 ? Models[0] : model.Trim().ToLowerInvariant();
