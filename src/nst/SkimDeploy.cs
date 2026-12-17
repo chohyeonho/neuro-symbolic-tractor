@@ -2,13 +2,12 @@ namespace Nst;
 
 /// <summary>Deploys a skim fix pushed on a branch, so it reaches the owner without a shell session doing the last steps by hand:
 /// skim deploys when the HEAD of its main checkout moves, so this tests the branch apart from that checkout, and only when its tests
-/// pass merges it there and pushes, then reads skim's own stamp to say whether the deploy landed.</summary>
-/// <remarks>The skim folder, the test project, the stamp and the wait are settings, and the branch is the one input, read by git only
-/// as a name, so no input becomes a flag or a command. Nothing here deploys skim itself: skim's watch does, as it does for any move of
-/// that HEAD.</remarks>
+/// pass merges it there and pushes, then deploys that HEAD through skim's own deploy and reads skim's stamp to say it landed.</summary>
+/// <remarks>The skim folder, the test project and the stamp are settings, and the branch is the one input, read by git only as a
+/// name, so no input becomes a flag or a command.</remarks>
 public static class SkimDeploy
 {
-    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is; run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, skim built into its bin/out first, and only when they all pass, or every test failing there fails on the checkout's HEAD too or passes when run again, merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
+    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is; run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, skim built into its bin/out first, and only when they all pass, or every test failing there fails on the checkout's HEAD too or passes when run again, merge origin/<branch> into the main checkout's branch and push it; then, unless skim's stamp already holds that HEAD, build HEAD and install it with the deployed skim's own deploy, the swap skim's watch makes when HEAD moves; prints the test counts, the merge, the push and the deploy's outcome read from skim's stamp; a merge that conflicts is undone and its files named", 3)]
     public static int Deploy(TextWriter output, string branch)
     {
         if (RepoActions.Refused(output, ("branch", branch))) return 1;
@@ -24,7 +23,6 @@ public static class SkimDeploy
         output.WriteLine($"skim-deploy: {source} is {sha[..Math.Min(12, sha.Length)]}; {repo} is on {current}");
         if (Mixed(output, repo, source)) return 1;
 
-        var pushed = true;
         if (Git("merge-base", "--is-ancestor", source, "HEAD").Code == 0) output.WriteLine($"skim-deploy: {current} already holds {source}, so nothing was tested or merged");
         else
         {
@@ -39,9 +37,13 @@ public static class SkimDeploy
                 return 1;
             }
             output.WriteLine($"skim-deploy: merged {source} into {current}: {mergeText.ReplaceLineEndings("\n").Split('\n')[0]}");
+        }
+        var pushed = true;
+        if (Git("rev-list", "--count", $"origin/{current}..HEAD") is not (0, "0"))
+        {
             var (push, pushText) = Git("push", "origin", "HEAD:refs/heads/" + current);
             pushed = push == 0;
-            output.WriteLine(pushed ? $"skim-deploy: pushed {current} to origin" : $"skim-deploy: the push of {current} to origin failed, so the merge is only in {repo}, where skim still deploys from:");
+            output.WriteLine(pushed ? $"skim-deploy: pushed {current} to origin" : $"skim-deploy: the push of {current} to origin failed, so the merge is only in {repo}, which skim still deploys from:");
             if (!pushed) RepoActions.Print(output, pushText);
         }
         return Deployed(output, repo) && pushed ? 0 : 1;
@@ -109,32 +111,31 @@ public static class SkimDeploy
 
     static bool Out(TextWriter output, string why) { output.WriteLine($"skim-deploy: {why}, so it was not merged and nothing was deployed"); return false; }
 
-    /// <summary>Waits for skim's stamp to name a commit whose skim folder is the one HEAD holds, as skim's watch writes once it has
-    /// built and deployed that HEAD, and says which it found; a stamp still elsewhere when the wait ends is said with when it was
-    /// written, since the watch may yet deploy it.</summary>
+    /// <summary>Deploys the checkout's HEAD unless skim's stamp already names a commit holding the same skim folder, and says which:
+    /// HEAD is built in a worktree of its own, and the deployed skim.exe installs that build into its own folder with skim's deploy,
+    /// the swap skim's watch makes when HEAD moves, so a deploy needs no watch running, and a watch that runs finds it done.</summary>
     static bool Deployed(TextWriter output, string repo)
     {
         var folder = Settings.Value("SkimFolder");
         var stamp = Path.Combine(repo, Settings.Value("SkimStamp"));
         string? Tree(string commit) => RepoActions.Run("git", ["rev-parse", "--verify", "--quiet", $"{commit}:{folder}"], repo) is (0, { Length: > 0 } t) ? t : null;
+        string Stamp() => File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : "";
         var head = RepoActions.Run("git", ["rev-parse", "HEAD"], repo).Text;
+        var short12 = head[..Math.Min(12, head.Length)];
         var want = Tree("HEAD");
-        var wait = Settings.Positive("SkimDeployWaitMs");
-        var until = DateTime.UtcNow.AddMilliseconds(wait);
-        var read = "";
-        while (true)
-        {
-            read = File.Exists(stamp) ? File.ReadAllText(stamp).Trim() : "";
-            if (read.Length > 0 && want is not null && Tree(read) == want)
-            {
-                output.WriteLine($"skim-deploy: deployed: {stamp} reads {read}, which holds the {folder} of HEAD {head[..Math.Min(12, head.Length)]}");
-                return true;
-            }
-            if (DateTime.UtcNow >= until) break;
-            Thread.Sleep(5000);
-        }
-        var written = File.Exists(stamp) ? $", written {File.GetLastWriteTime(stamp):yyyy-MM-dd HH:mm:ss}" : "";
-        output.WriteLine($"skim-deploy: not deployed within {wait / 1000} s: {stamp} reads {(read.Length > 0 ? read : "nothing")}{written}, not the {folder} of HEAD {head[..Math.Min(12, head.Length)]}; skim's watch deploys HEAD once it has been ahead for two minutes and builds, so call skim-deploy again to read the stamp, or look at the watch for a failed build");
+        if (want is null) { output.WriteLine($"skim-deploy: HEAD {short12} holds no {folder}, so nothing was deployed"); return false; }
+        var before = Stamp();
+        if (before.Length > 0 && Tree(before) == want) { output.WriteLine($"skim-deploy: already deployed: {stamp} reads {before}, which holds the {folder} of HEAD {short12}"); return true; }
+        var deployer = Path.Combine(Path.GetDirectoryName(stamp)!, OperatingSystem.IsWindows() ? "skim.exe" : "skim");
+        if (!File.Exists(deployer)) { output.WriteLine($"skim-deploy: there is no deployed skim at {deployer} to install the build with, so nothing was deployed"); return false; }
+        using var built = SkimTestTree.Open(output, repo, head);
+        if (built is null) { output.WriteLine($"skim-deploy: HEAD {short12} could not be built, so nothing was deployed"); return false; }
+        var (code, text) = RepoActions.Run(deployer, ["deploy", "--from", built.Out, "--commit", head], repo);
+        output.WriteLine($"skim-deploy: skim deploy --from the build of {short12} ended {code}:");
+        RepoActions.Print(output, text);
+        var after = Stamp();
+        if (after.Length > 0 && Tree(after) == want) { output.WriteLine($"skim-deploy: deployed: {stamp} reads {after}, which holds the {folder} of HEAD {short12}"); return true; }
+        output.WriteLine($"skim-deploy: not deployed: {stamp} reads {(after.Length > 0 ? after : "nothing")}, not the {folder} of HEAD {short12}");
         return false;
     }
 

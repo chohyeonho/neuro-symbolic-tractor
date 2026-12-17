@@ -9,7 +9,10 @@ sealed class SkimTestTree : IDisposable
 {
     readonly string repo, tree, project;
 
-    SkimTestTree(string repo, string tree, string project) => (this.repo, this.tree, this.project) = (repo, tree, project);
+    /// <summary>The folder skim was built into here, whose skim.exe the tests start and skim's deploy installs from.</summary>
+    public string Out { get; }
+
+    SkimTestTree(string repo, string tree, string project, string built) => (this.repo, this.tree, this.project, Out) = (repo, tree, project, built);
 
     /// <summary>The worktree at commit with skim built in it, or null after saying why it could not be made or built.</summary>
     public static SkimTestTree? Open(TextWriter output, string repo, string commit)
@@ -31,7 +34,7 @@ sealed class SkimTestTree : IDisposable
             Remove(repo, tree);
             return null;
         }
-        return new(repo, tree, project);
+        return new(repo, tree, project, exe);
     }
 
     /// <summary>Runs the skim tests here, all of them or only the named ones, printing their counts under label.</summary>
