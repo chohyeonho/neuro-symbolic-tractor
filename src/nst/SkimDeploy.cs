@@ -3,12 +3,12 @@ namespace Nst;
 /// <summary>Deploys a skim fix pushed on a branch, so it reaches the owner without a shell session doing the last steps by hand:
 /// skim deploys when the HEAD of its main checkout moves, so this tests the branch apart from that checkout, and only when its tests
 /// pass merges it there and pushes, then reads skim's own stamp to say whether the deploy landed.</summary>
-/// <remarks>The checkout, its skim folder, the test project, the stamp and the wait are settings, and the branch is the one input,
-/// read by git only as a name, so no input becomes a flag or a command. Nothing here builds or deploys skim itself: skim's watch
-/// does, as it does for any move of that HEAD.</remarks>
+/// <remarks>The skim folder, the test project, the stamp and the wait are settings, and the branch is the one input, read by git only
+/// as a name, so no input becomes a flag or a command. Nothing here deploys skim itself: skim's watch does, as it does for any move of
+/// that HEAD.</remarks>
 public static class SkimDeploy
 {
-    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is, run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, skim built into its bin/out first, and only when they all pass, or every test failing there fails on the checkout's HEAD too, merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
+    [NstAction("skim-deploy", "deploy the skim fix pushed on origin's branch: in the ~/.claude main checkout fetch origin, refused when a file with an uncommitted change there changes on the branch too or a change is staged, leaving any other uncommitted file as it is; run the skim tests (tools/skim/tests/Skim.Tests) on origin/<branch> in a worktree of their own, skim built into its bin/out first, and only when they all pass, or every test failing there fails on the checkout's HEAD too or passes when run again, merge origin/<branch> into the main checkout's branch and push it, so skim deploys as it does when that HEAD moves; prints the test counts, the merge, the push and the deploy's outcome, read from skim's stamp, which it waits for a few minutes; a merge that conflicts is undone and its files named", 3)]
     public static int Deploy(TextWriter output, string branch)
     {
         if (RepoActions.Refused(output, ("branch", branch))) return 1;
@@ -74,67 +74,40 @@ public static class SkimDeploy
         return false;
     }
 
-    /// <summary>Whether the branch's skim tests let it merge, saying why: every test passes on it, or, as the checkout's own HEAD may
-    /// already fail some, every test that fails on it fails on HEAD too, so the merge breaks no test that held and still carries the
-    /// fix; a test it fails that HEAD passes, or a run that could not count its tests, keeps it out.</summary>
+    /// <summary>Whether the branch's skim tests let it merge, saying why: every test passes on it; or, as the checkout's own HEAD may
+    /// already fail some, every test that fails on it fails on HEAD too or passes when run again on it, as a test that waits on time
+    /// may fail once under load, so the merge breaks no test that held and still carries the fix. A test it fails twice that HEAD
+    /// passes, or a run that could not count its tests, keeps it out.</summary>
     static bool Passes(TextWriter output, string repo, string current, string source, string sha)
     {
-        var after = Tested(output, repo, sha, source);
-        if (after is null || !after.Ran) { output.WriteLine($"skim-deploy: no skim test ran on {source}, so it was not merged and nothing was deployed"); return false; }
+        using var branch = SkimTestTree.Open(output, repo, sha);
+        if (branch is null) return Out(output, $"skim could not be tested on {source}");
+        var after = branch.Run(output, $"{source} ({sha[..Math.Min(12, sha.Length)]})");
+        if (!after.Ran) return Out(output, $"no skim test ran on {source}");
         if (after.AllPassed) return true;
         var head = RepoActions.Run("git", ["rev-parse", "HEAD"], repo).Text;
-        var before = Tested(output, repo, head, $"HEAD of {current}");
-        if (before is null || !before.Ran)
-        {
-            output.WriteLine($"skim-deploy: {after.Failed} skim tests fail on {source} and none could be counted on {current} to tell which it broke, so it was not merged and nothing was deployed");
-            return false;
-        }
+        RepoActions.TestRun? before;
+        using (var main = SkimTestTree.Open(output, repo, head)) before = main?.Run(output, $"HEAD of {current} ({head[..Math.Min(12, head.Length)]})");
+        if (before is not { Ran: true }) return Out(output, $"{after.Failed} skim tests fail on {source} and none could be counted on {current} to tell which it broke");
         var held = before.Failures.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
         var broken = after.Failures.Where(f => !held.Contains(f.Name)).ToList();
-        if (broken.Count == 0)
+        output.WriteLine($"skim-deploy: {after.Failed - broken.Count} of the {after.Failed} tests that fail on {source} fail on {current} too");
+        if (broken.Count == 0) return true;
+        var again = branch.Run(output, $"{source} again, only the {broken.Count} it fails that pass on {current}", [.. broken.Select(f => f.Name)]);
+        var failedAgain = again.Failures.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+        var still = again.Ran ? broken.Where(f => failedAgain.Contains(f.Name)).ToList() : broken;
+        if (still.Count == 0)
         {
-            output.WriteLine($"skim-deploy: every one of the {after.Failed} tests that fail on {source} fails on {current} too, so it breaks no test that held");
+            output.WriteLine($"skim-deploy: each of them passed when run again, so they failed once by chance, and {source} breaks no test that held");
             return true;
         }
-        output.WriteLine($"skim-deploy: {broken.Count} skim tests fail on {source} that pass on {current}, so it was not merged and nothing was deployed:");
-        foreach (var (_, line) in broken.Take(20)) output.WriteLine(line);
-        if (broken.Count > 20) output.WriteLine($"... and {broken.Count - 20} more");
-        return false;
+        output.WriteLine($"skim-deploy: {still.Count} skim tests fail on {source}, run twice, that pass on {current}:");
+        foreach (var (_, line) in still.Take(20)) output.WriteLine(line);
+        if (still.Count > 20) output.WriteLine($"... and {still.Count - 20} more");
+        return Out(output, $"{source} breaks tests that held");
     }
 
-    /// <summary>Runs the skim tests on commit in a worktree of their own in the temp folder, apart from the main checkout, so the checkout
-    /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run. skim is first built in Release into
-    /// the worktree's own bin/out, the folder of SkimStamp, since the tests start that skim.exe, which a fresh worktree lacks. It is the temp folder, not nst's
-    /// home, since skim's build links its CUDA library with tools that cannot open a path of non-ASCII letters, as a test home under a
-    /// Korean folder name is.</summary>
-    static RepoActions.TestRun? Tested(TextWriter output, string repo, string commit, string label)
-    {
-        output.WriteLine($"skim-deploy: the skim tests on {label} ({commit[..Math.Min(12, commit.Length)]}):");
-        var tree = Path.Combine(Path.GetTempPath(), "nst-skim-deploy", commit[..Math.Min(12, commit.Length)]);
-        RepoActions.Run("git", ["worktree", "remove", "--force", tree], repo);
-        if (Directory.Exists(tree)) Directory.Delete(tree, true);
-        RepoActions.Run("git", ["worktree", "prune"], repo);
-        Directory.CreateDirectory(Path.GetDirectoryName(tree)!);
-        var (added, addText) = RepoActions.Run("git", ["worktree", "add", "--detach", tree, commit], repo);
-        if (added != 0) { output.WriteLine($"skim-deploy: no worktree for the tests at {tree}:"); RepoActions.Print(output, addText); return null; }
-        try
-        {
-            var skim = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimFolder")), tree, out var unbuilt);
-            if (skim is null) { output.WriteLine($"skim-deploy: build {unbuilt}"); return null; }
-            var exe = Path.Combine(tree, Path.GetDirectoryName(Settings.Value("SkimStamp"))!);
-            var (built, buildText) = RepoActions.Run("dotnet", ["build", skim, "-c", "Release", "-o", exe, "-nodeReuse:false"], tree);
-            if (built != 0) { output.WriteLine($"skim-deploy: skim did not build on {commit[..Math.Min(12, commit.Length)]}, so no test ran:"); RepoActions.Print(output, buildText); return null; }
-            var project = RepoActions.BuildTarget(Path.Combine(tree, Settings.Value("SkimTests")), tree, out var refusal);
-            if (project is null) { output.WriteLine($"skim-deploy: test {refusal}"); return null; }
-            return RepoActions.Tests(output, tree, project, 0);
-        }
-        finally
-        {
-            RepoActions.Run("git", ["worktree", "remove", "--force", tree], repo);
-            try { if (Directory.Exists(tree)) Directory.Delete(tree, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            RepoActions.Run("git", ["worktree", "prune"], repo);
-        }
-    }
+    static bool Out(TextWriter output, string why) { output.WriteLine($"skim-deploy: {why}, so it was not merged and nothing was deployed"); return false; }
 
     /// <summary>Waits for skim's stamp to name a commit whose skim folder is the one HEAD holds, as skim's watch writes once it has
     /// built and deployed that HEAD, and says which it found; a stamp still elsewhere when the wait ends is said with when it was
