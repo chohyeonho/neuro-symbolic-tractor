@@ -131,7 +131,7 @@ fixed in `src/nst/RepoActions.cs`, and an input goes only where git or dotnet re
 | --- | --- |
 | `status` | `git status` |
 | `diff` | `git diff` |
-| `build [project]` | `dotnet build`, or `dotnet build <project>` with the project made a full path that must exist |
+| `build [project]` | `dotnet build <file>`, where file is a project or solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in the current folder; any other file is refused in one line naming it and why, as is a build while a project, solution, `.props`, `.targets` or `.rsp` file of the repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.*` aside) or a `Directory.Build` file sits above the repository, so a build runs only the build steps the repository has committed |
 | `commit <message>` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added |
 | `push <branch>` | `git push origin HEAD:refs/heads/<branch>`, never forced, so a detached HEAD makes the branch too |
 

@@ -15,13 +15,72 @@ public static class RepoActions
     [NstAction("diff", "print the uncommitted changes of the current folder's repository, as git diff shows them", 3)]
     public static int Diff(TextWriter output) => Program(output, "git", ["diff"]);
 
-    [NstAction("build", "run dotnet build in the current folder, or on project, a project or solution file or its folder, and print how it ended", 3)]
+    [NstAction("build", "run dotnet build on a project or solution file that git tracks in the current folder's repository, and print how it ended: project is the file or its folder, the current folder when left out, whose one project or solution file is built; any other file is refused in one line naming it and why, as are a build while a project, solution, .props, .targets or .rsp file of the repository is uncommitted or untracked, and a Directory.Build file above the repository, so a build runs only the build steps the repository has committed", 3)]
     public static int Build(TextWriter output, string project = "")
     {
-        if (project.Length == 0) return Program(output, "dotnet", ["build"]);
-        var full = Path.GetFullPath(project);
-        if (!File.Exists(full) && !Directory.Exists(full)) { output.WriteLine($"there is no project at {full}"); return 1; }
-        return Program(output, "dotnet", ["build", full]);
+        var target = BuildTarget(project.Length == 0 ? Environment.CurrentDirectory : Path.GetFullPath(project), out var refusal);
+        if (target is null) { output.WriteLine($"build: {refusal}"); return 1; }
+        return Program(output, "dotnet", ["build", target]);
+    }
+
+    /// <summary>The project or solution file build may hand dotnet, or null with the one-line reason it is refused. A consumer can do
+    /// only what nst's actions allow, and MSBuild runs whatever a project file or a file it imports says, such as an Exec task, so build
+    /// takes only a file git tracks, and only while every file MSBuild could read from the repository is as committed: a tracked
+    /// project, solution, .props, .targets or .rsp file with an uncommitted change, an untracked .props, .targets or .rsp file anywhere
+    /// in it, ignored folders such as obj/ included, except NuGet's own generated obj/*.nuget.g.props and .targets, which restore
+    /// writes again, or a Directory.Build or Directory.Packages file in a folder above it refuses the build.</summary>
+    static string? BuildTarget(string path, out string refusal)
+    {
+        refusal = "";
+        string file;
+        if (Directory.Exists(path))
+        {
+            var found = Directory.GetFiles(path).Where(IsProjectOrSolution).ToArray();
+            if (found.Length != 1)
+            {
+                refusal = found.Length == 0 ? $"refused {path}: it holds no project or solution file"
+                    : $"refused {path}: it holds {found.Length} project or solution files ({string.Join(", ", found.Select(Path.GetFileName))}); name one";
+                return null;
+            }
+            file = found[0];
+        }
+        else if (File.Exists(path)) file = path;
+        else { refusal = $"refused {path}: there is no such file or folder"; return null; }
+        if (!IsProjectOrSolution(file)) { refusal = $"refused {file}: it is not a project or solution file"; return null; }
+        var (top, root) = Run("git", ["rev-parse", "--show-toplevel"]);
+        if (top != 0) { refusal = $"refused {file}: the current folder {Environment.CurrentDirectory} is not in a git repository"; return null; }
+        var repo = Path.GetFullPath(root.Trim());
+        if (Run("git", ["-C", repo, "ls-files", "--error-unmatch", "--", file]).Code != 0)
+        { refusal = $"refused {file}: git does not track it in {repo}, and build runs only the repository's own projects and solutions"; return null; }
+        var (_, changed) = Run("git", ["-C", repo, "status", "--porcelain", "--untracked-files=no", "--", "*.sln", "*.slnx", "*.slnf", "*proj", "*.props", "*.targets", "*.rsp"]);
+        if (changed.Length > 0) { refusal = $"refused {file}: MSBuild files of {repo} have uncommitted changes, so commit them first: {Few(changed)}"; return null; }
+        var (_, others) = Run("git", ["-C", repo, "ls-files", "--others", "--", "*.props", "*.targets", "*.rsp"]);
+        var loose = others.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(f => !IsNuGetGenerated(f)).ToArray();
+        if (loose.Length > 0) { refusal = $"refused {file}: {repo} holds MSBuild files git does not track, which a build may import: {Few(string.Join('\n', loose))}"; return null; }
+        for (var above = Directory.GetParent(repo); above is not null; above = above.Parent)
+            foreach (var name in (string[])["Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp", "Directory.Packages.props"])
+                if (File.Exists(Path.Combine(above.FullName, name)))
+                { refusal = $"refused {file}: {Path.Combine(above.FullName, name)}, above the repository, would be imported into the build"; return null; }
+        return file;
+    }
+
+    static bool IsProjectOrSolution(string file)
+    {
+        var extension = Path.GetExtension(file).ToLowerInvariant();
+        return extension is ".sln" or ".slnx" or ".slnf" || (extension.Length >= 5 && extension.EndsWith("proj", StringComparison.Ordinal));
+    }
+
+    /// <summary>NuGet's restore writes obj/*.nuget.g.props and obj/*.nuget.g.targets itself, again whenever they differ from what it
+    /// would write, so they are the build's own and refuse nothing.</summary>
+    static bool IsNuGetGenerated(string file) =>
+        (file.StartsWith("obj/", StringComparison.Ordinal) || file.Contains("/obj/", StringComparison.Ordinal))
+        && (file.EndsWith(".nuget.g.props", StringComparison.Ordinal) || file.EndsWith(".nuget.g.targets", StringComparison.Ordinal));
+
+    /// <summary>The first three lines of a git listing on one line, and how many more, so a refusal stays one line.</summary>
+    static string Few(string listing)
+    {
+        var lines = listing.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToArray();
+        return string.Join(", ", lines.Take(3)) + (lines.Length > 3 ? $" and {lines.Length - 3} more" : "");
     }
 
     [NstAction("install-build", "install the nst built from the current folder, a checkout of nst: first it fetches origin and merges the origin branch this one follows (its upstream, else the origin branch of its name, else origin's InstallBranch, as for a detached HEAD), so an install never drops work another session pushed; a merge that conflicts is undone, its files are named and nothing is installed; then dotnet run --project src/nst -c Release -- install", 3)]

@@ -39,6 +39,14 @@ runs the action with folder as the user's home, its machine file a copy of this 
 passes on every arg after the action as given, any number, so `nst test-home <folder> order <folder> <purpose> <fixes> <done> <decided> [--research]`
 journals the order in the test home's own order journal and decision list, and the real session's journal gets nothing.
 
+A consumer can do only what nst's actions allow, so no action runs a command of the consumer's choosing. MSBuild runs
+whatever a project file, or a file it imports, says, such as an `Exec` task, so `nst build [project]` builds only a project or
+solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in
+the current folder. It refuses any other file, a build while a project, solution, `.props`, `.targets` or `.rsp` file of the
+repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.props` and `.targets` aside), and a `Directory.Build`
+or `Directory.Packages` file above the repository, each in one line naming the file and why. A check that needs a live run
+goes through the action made for it, such as `nst test-home` for orders, never through a project file of its own.
+
 The clauses below describe the handoff through these parts:
 
 | Part | What it is |
