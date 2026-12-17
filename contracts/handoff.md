@@ -10,7 +10,16 @@ The owner writes in plain words; the chat window has no command of its own for w
 message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <purpose> <fixes> <done> [--research]`
 in its own pane, adding `--research` when the consumer only researches and changes nothing: fixes holds one fix per line, the place it changes then what changes there, and nst writes the task from
 the three inputs as a Purpose line, a `- ` line per fix and a When done line. The action checks the folder and the task's
-length, journals it, prints its id as JSON and returns at once.
+length, journals it, prints its id and its result document as JSON and returns at once.
+
+nst names each order's result document itself, `<Home>/tmp/orders/<session>/<id>_result.md`, unique per session and order
+id, makes its folder, and ends the task with a `Result document:` line giving that path, so no consumer writes over another
+order's result, as two producers numbering result documents by hand from the same clock once did. A result path the
+producer writes in fixes or done is not needed, and when given nst still uses its own: the task's last line tells the
+consumer to write there and not at a path written above. The order is done only once its consumer tells the producer that
+path; a turn that ends having told none, or another, sends the consumer back naming it. `nst order-status` prints that path,
+and says when it is not written yet. An order journaled before nst named one keeps the earlier check, any existing result
+document's path told.
 
 The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
 consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
