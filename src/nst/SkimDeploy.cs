@@ -74,11 +74,13 @@ public static class SkimDeploy
         return false;
     }
 
-    /// <summary>Runs the skim tests on commit in a worktree of their own under nst's state, apart from the main checkout, so the checkout
-    /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run.</summary>
+    /// <summary>Runs the skim tests on commit in a worktree of their own in the temp folder, apart from the main checkout, so the checkout
+    /// that deploys skim moves only to a commit whose tests passed; the worktree goes after the run. It is the temp folder, not nst's
+    /// home, since skim's build links its CUDA library with tools that cannot open a path of non-ASCII letters, as a test home under a
+    /// Korean folder name is.</summary>
     static bool Tested(TextWriter output, string repo, string commit)
     {
-        var tree = Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "skim-deploy", commit[..Math.Min(12, commit.Length)]);
+        var tree = Path.Combine(Path.GetTempPath(), "nst-skim-deploy", commit[..Math.Min(12, commit.Length)]);
         RepoActions.Run("git", ["worktree", "remove", "--force", tree], repo);
         if (Directory.Exists(tree)) Directory.Delete(tree, true);
         RepoActions.Run("git", ["worktree", "prune"], repo);
