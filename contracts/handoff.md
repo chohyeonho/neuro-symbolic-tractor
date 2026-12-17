@@ -47,6 +47,14 @@ repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.props` and `.
 or `Directory.Packages` file above the repository, each in one line naming the file and why. A check that needs a live run
 goes through the action made for it, such as `nst test-home` for orders, never through a project file of its own.
 
+`nst test <project>` runs `dotnet test` on a test project that git tracks in the current folder's repository, refusing any
+other file and any uncommitted MSBuild file as `nst build` does, and prints how many tests passed, failed and were skipped and
+each failure's name and message, ending 1 when any fails or none ran. A consumer that fixed skim deploys it with
+`nst skim-deploy <branch>`, since the `~/.claude` main checkout, whose HEAD moving deploys skim, is outside its folder: it
+refuses while that checkout holds an uncommitted change, runs the skim tests on `origin/<branch>` in a worktree of their own,
+and only when they all pass merges `origin/<branch>` into the checkout's branch and pushes it, then waits for skim's stamp to
+hold what HEAD holds; a merge that conflicts is undone and its files are named, and nothing is deployed.
+
 The clauses below describe the handoff through these parts:
 
 | Part | What it is |
