@@ -240,7 +240,7 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "reply to one message of his in the chat window: at is that message's full time, yyyy-MM-dd HH:mm:ss, or HH:mm:ss for the latest day it fits, as the unanswered list prints it; text is posted as the producer's reply to that message, kept as answering it and drawn right under it in the chat view, and its words are never read for times; an at that names no line of his posts nothing and prints the unanswered list; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
+    [NstAction("say", "reply to one message of his in the chat window: at is that message's full time, yyyy-MM-dd HH:mm:ss, or HH:mm:ss for the latest day it fits, as the unanswered list prints it; text is posted as the producer's reply to that message, headed by that message's HH:mm:ss and a space, which nst writes so a window that shows only the text still names the line, kept as answering it and drawn right under it in the chat view, and its words are never read for times; an at that names no line of his posts nothing and prints the unanswered list; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
     public static int Say(TextWriter output, string at, string text, string window = "", string decided = "")
     {
         var folder = Window(window);
@@ -260,12 +260,17 @@ public static partial class HisLines
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         // His ticks are settled first, so no session has to remember to.
         output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
-        var id = new WindowLedger(folder).Post("out", Producer, text, line.Id);
+        // His line's time heads the reply, so a window that shows only a message's text, as skim's reply_window does, still names the
+        // line it answers; nst writes it, and the producer's text follows as given.
+        var id = new WindowLedger(folder).Post("out", Producer, Head(line) + text, line.Id);
         output.WriteLine($"said {id} in {folder}, the reply to his line [{line.At:yyyy-MM-dd HH:mm:ss}] {ChatWindow.Line(line.Text)}");
         output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200, given: given));
         foreach (var entry in kept) output.WriteLine("kept in his decision list:\n" + string.Join("\n", entry));
         return 0;
     }
+
+    /// <summary>What a reply to line h starts with: its time, HH:mm:ss, then a space.</summary>
+    internal static string Head(Message h) => h.At.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " ";
 
     [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds; a say posted meanwhile, by this session or another, never ends it; then print each new line of his with its full time and what nst recall prints for it, then every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first; under his lines it prints the corrections of his still open, as nst corrections does, and then the work his ticks of an option that is not the recommendation still ask for, until nst settle names that ticked key")]
     public static int Wait(TextWriter output, string seconds = "3600", string window = "")

@@ -79,12 +79,17 @@ public static class ChatPanes
         foreach (var (m, under) in lines) Draw(screen, m, owner, under);
     }
 
+    /// <summary>The head say puts on a reply: his line's time, HH:mm:ss, then a space.</summary>
+    static readonly System.Text.RegularExpressions.Regex ReplyHead = new(@"\A\d{2}:\d{2}:\d{2} ", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     static void Draw(TextWriter screen, WindowLedger.Message m, string owner, bool under)
     {
         var time = DateTime.TryParse(m.At, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at.ToString("HH:mm", CultureInfo.InvariantCulture) : "--:--";
         var who = m.Kind == "in" ? owner : m.Who;
         var lead = under ? "  └ " : "";
-        var text = m.Text.ReplaceLineEndings("\n").Replace("\n", "\n        " + (under ? "    " : ""));
+        // A reply drawn under its line already stands by the line's time, so the time say put at its head is not drawn again.
+        var words = under && ReplyHead.Match(m.Text) is { Success: true } head ? m.Text[head.Length..] : m.Text;
+        var text = words.ReplaceLineEndings("\n").Replace("\n", "\n        " + (under ? "    " : ""));
         screen.WriteLine($"{lead}[{time}] {who}: {text}");
     }
 
