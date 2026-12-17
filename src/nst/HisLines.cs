@@ -73,6 +73,24 @@ public static partial class HisLines
         return [.. his.Where(h => h.At >= from && !answered.Contains(h.Id))];
     }
 
+    /// <summary>The lines of his not answered yet, from a day back to now, that text would answer: each whose full time, second
+    /// and all, text names, of the latest day it fits, as Unanswered counts them; say refuses a text naming more than one, so each
+    /// line of his gets its own answer.</summary>
+    static List<Message> WouldAnswer(string window, string text, DateTime now)
+    {
+        var open = Unanswered(window, now.AddDays(-1), now);
+        var hit = new List<Message>();
+        foreach (var (hours, minute, second) in Named(text))
+        {
+            if (second is null) continue;
+            var named = open.Where(h => hours.Contains(h.At.Hour) && h.At.Minute == minute && h.At.Second == second).ToList();
+            if (named.Count == 0) continue;
+            var day = named.Max(h => h.At.Date);
+            hit.AddRange(named.Where(h => h.At.Date == day && !hit.Contains(h)));
+        }
+        return hit;
+    }
+
     /// <summary>Until when an answer naming only HH:MM still answers every line of his in that minute, as the MinuteAnswersUntil
     /// setting says; from then on an answer names a line only by its full HH:MM:SS.</summary>
     static DateTime MinuteAnswersUntil() =>
@@ -113,7 +131,7 @@ public static partial class HisLines
         var shown = open.Select(h => Shown(h) + (rules ? Theory(h.Text, notes) : "")).ToList();
         var left = 0;
         while (left < shown.Count - 1 && shown.Skip(left).Sum(s => s.Length + 1) > max) left++;
-        var head = new StringBuilder($"Lines of his no answer of yours has named yet, oldest first; each stays here until a say names its full time at the start of the answer, as {open[^1].At:HH:mm:ss}; one say answers several only by listing each full time, as {string.Join(" ", open.TakeLast(2).Select(h => h.At.ToString("HH:mm:ss", CultureInfo.InvariantCulture)))}, and a time without its second names none:\n");
+        var head = new StringBuilder($"Lines of his no answer of yours has named yet, oldest first; each gets its own say, which names its full time at the start of the answer, as {open[^1].At:HH:mm:ss}, and stays here until then; a say naming more than one of them is refused and posts nothing, and a time without its second names none:\n");
         if (left > 0) head.Append($"(left out here for length, also unanswered: {string.Join(", ", open.Take(left).Select(h => h.At.ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture)))})\n");
         return head + string.Join("\n", shown.Skip(left)) + "\n";
     }
@@ -156,12 +174,19 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers each line of his whose full time it names, as 12:09:06 or 12시 9분 6초, at the start of the answer; two lines in one minute need each its own full time, as 12:09:06 12:09:41, and a time without its second answers none; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
+    [NstAction("say", "answer him in the chat window: text is posted as the producer's answer, and it answers the one line of his whose full time it names, as 12:09:06 or 12시 9분 6초, at the start of the answer; each line of his gets its own say, so a say naming more than one line of his not yet answered is refused, naming their times, and nothing is posted or kept; a time without its second answers none; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
     public static int Say(TextWriter output, string text, string window = "", string decided = "")
     {
         var folder = Window(window);
         if (text.Trim().Length == 0) { output.WriteLine("say needs text"); return 1; }
         if (!Directory.Exists(Path.Combine(folder, "msgs"))) { output.WriteLine($"{folder} holds no chat window (no msgs folder)"); return 1; }
+        // One say answers one line of his: a say naming several is refused before anything is kept, settled or posted.
+        var several = WouldAnswer(folder, text, DateTime.Now);
+        if (several.Count > 1)
+        {
+            output.WriteLine($"nst: this say names {several.Count} lines of his, {string.Join(" ", several.Select(h => h.At.ToString("HH:mm:ss", CultureInfo.InvariantCulture)))}; one say answers one line, so nothing was said: answer each in its own say, naming only its full time");
+            return 1;
+        }
         IReadOnlyList<IReadOnlyList<string>> kept;
         try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
