@@ -16,7 +16,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
     const string LinesProperty = "NstMaxOutputLines";
     const string CharsProperty = "NstMaxOutputChars";
 
-    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is public or internal, static and not generic, in a type that is public or internal and not generic; it returns int and takes a TextWriter first, then only string or int parameters passed by value");
+    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is public or internal, static and not generic, in a type that is public or internal and not generic; it returns int and takes a TextWriter first, then only string or int parameters passed by value, the last of them a params string[] when it takes any number of arguments");
     static readonly DiagnosticDescriptor Duplicate = Rule("NST002", "Two [NstAction] methods share the name '{0}'");
     static readonly DiagnosticDescriptor ConsoleUse = Rule("NST003", "An [NstAction] method writes to its TextWriter, never to Console, so the caller that passed the writer gets all it prints");
     static readonly DiagnosticDescriptor NoCap = Rule("NST004", "The trusted limit {0} is not set in Directory.Build.props");
@@ -188,7 +188,14 @@ public sealed class ActionGenerator : IIncrementalGenerator
     {
         public string Name = "", Type = "";
         public string? Default;
+        /// <summary>Whether it is the last parameter, params string[], that takes every argument after the ones before it, however many.</summary>
+        public bool Rest;
+        /// <summary>The parameter as a usage line names it: &lt;name&gt; when needed, [name] when it may be left out, [name...] when it takes any number.</summary>
+        public string Shown => Rest ? $"[{Name}...]" : Default is null ? $"<{Name}>" : $"[{Name}]";
     }
+
+    /// <summary>Whether type is string[], the only array an action takes, as its last parameter with params.</summary>
+    static bool IsStrings(ITypeSymbol type) => type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_String };
 
     static Action Describe(IMethodSymbol method, AttributeData attribute, MethodDeclarationSyntax syntax, SemanticModel model)
     {
@@ -208,7 +215,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
         var shaped = method.IsStatic && !method.IsGenericMethod && Reachable(method) && method.ReturnType.SpecialType == SpecialType.System_Int32
             && ps.Length > 0 && ps[0].Type.ToDisplayString() == "System.IO.TextWriter"
             && ps.All(p => p.RefKind == RefKind.None)
-            && ps.Skip(1).All(p => p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
+            && ps.Skip(1).All(p => p.IsParams ? p.Ordinal == ps.Length - 1 && IsStrings(p.Type) : p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
         if (!shaped) action.Problems.Add(Diagnostic.Create(Shape, action.Where));
         if (!IsName(action.Name)) action.Problems.Add(Diagnostic.Create(BadName, action.Where, action.Name));
         foreach (var p in ps.Skip(1))
@@ -216,7 +223,8 @@ public sealed class ActionGenerator : IIncrementalGenerator
             {
                 Name = p.Name,
                 Type = p.Type.SpecialType == SpecialType.System_Int32 ? "int" : "string",
-                Default = !p.HasExplicitDefaultValue ? null
+                Rest = p.IsParams,
+                Default = p.IsParams ? "global::System.Array.Empty<string>()" : !p.HasExplicitDefaultValue ? null
                     : p.ExplicitDefaultValue is string s ? SymbolDisplay.FormatLiteral(s, quote: true)
                     : p.ExplicitDefaultValue is int i ? i.ToString(CultureInfo.InvariantCulture)
                     : "null",
@@ -271,19 +279,23 @@ public sealed class ActionGenerator : IIncrementalGenerator
         foreach (var a in actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()))
         {
             var required = a.Parameters.Count(p => p.Default is null);
-            cases.Append($"                case {SymbolDisplay.FormatLiteral(a.Name, quote: true)} when args.Length >= {1 + required} && args.Length <= {1 + a.Parameters.Count}:\n                {{\n");
+            // An action whose last parameter takes the rest has no most arguments.
+            var most = a.Parameters.Any(p => p.Rest) ? "" : $" && args.Length <= {1 + a.Parameters.Count}";
+            cases.Append($"                case {SymbolDisplay.FormatLiteral(a.Name, quote: true)} when args.Length >= {1 + required}{most}:\n                {{\n");
             for (var i = 0; i < a.Parameters.Count; i++)
             {
                 var p = a.Parameters[i];
                 var given = $"args.Length > {i + 1}";
-                cases.Append(p.Type == "int"
+                cases.Append(p.Rest
+                    ? $"                    string[] a{i} = {given} ? args[{i + 1}..] : {p.Default};\n"
+                    : p.Type == "int"
                     ? $"                    int a{i} = {p.Default ?? "0"};\n                    if ({given} && !int.TryParse(args[{i + 1}], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out a{i})) break;\n"
                     : $"                    string a{i} = {given} ? args[{i + 1}] : {p.Default ?? "\"\""};\n");
             }
             // Typed as TextWriter, the writer cannot pick a generic overload of the action's name over the action itself.
             cases.Append($"                    return {a.Call}((global::System.IO.TextWriter)output{string.Concat(Enumerable.Range(0, a.Parameters.Count).Select(i => $", a{i}"))});\n                }}\n");
         }
-        string Line(Action a, string indent) => indent + "nst " + string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]"))) + "  " + a.Help;
+        string Line(Action a, string indent) => indent + "nst " + string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Shown))) + "  " + a.Help;
         bool Kept(Action a) => a.Principle >= 1 && a.Principle <= principles.Length;
         // nst with no arguments, the first thing a session sees, prints what nst is and then the first principle lines as they
         // are; nst help is the plain list of commands. The principle an action keeps is only in the machine-read model below.
@@ -295,11 +307,11 @@ public sealed class ActionGenerator : IIncrementalGenerator
         // whole list: the first action of a name, as the cases above call it.
         var shapes = string.Join(",\n            ", actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()).Select(a =>
             $"({SymbolDisplay.FormatLiteral(a.Name, quote: true)}, {a.Parameters.Count(p => p.Default is null)}, new string[] {{ "
-            + string.Join(", ", a.Parameters.Select(p => SymbolDisplay.FormatLiteral(p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]", quote: true)))
-            + " }, new bool[] { " + string.Join(", ", a.Parameters.Select(p => p.Type == "int" ? "true" : "false")) + " })"));
+            + string.Join(", ", a.Parameters.Select(p => SymbolDisplay.FormatLiteral(p.Shown, quote: true)))
+            + " }, new bool[] { " + string.Join(", ", a.Parameters.Select(p => p.Type == "int" ? "true" : "false")) + " }, " + (a.Parameters.Any(p => p.Rest) ? "true" : "false") + ")"));
         var model = "[" + string.Join(",", actions.Select(a =>
             $"{{\"name\":{Json(a.Name)},\"help\":{Json(a.Help)},\"principle\":{(Kept(a) ? a.Principle : 0)},\"parameters\":[" + string.Join(",", a.Parameters.Select(p =>
-                $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}}}")) + "]}")) + "]";
+                $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}{(p.Rest ? ",\"rest\":true" : "")}}}")) + "]}")) + "]";
 
         context.AddSource("NstActions.g.cs", $$"""
             namespace Nst
@@ -324,9 +336,9 @@ public sealed class ActionGenerator : IIncrementalGenerator
                         {{usage}}
                     };
 
-                    /// <summary>Each action's name, how many of its parameters it needs, its parameters as its usage line names them, and
-                    /// which of them are whole numbers: what a call with wrong arguments is told.</summary>
-                    static readonly (string Name, int Required, string[] Parameters, bool[] Whole)[] Shapes =
+                    /// <summary>Each action's name, how many of its parameters it needs, its parameters as its usage line names them,
+                    /// which of them are whole numbers, and whether its last takes any number of arguments: what a call with wrong arguments is told.</summary>
+                    static readonly (string Name, int Required, string[] Parameters, bool[] Whole, bool AnyNumber)[] Shapes =
                     {
                         {{shapes}}
                     };
@@ -424,7 +436,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             var given = args.Length - 1;
                             var most = shape.Parameters.Length;
                             string wrong;
-                            if (given > most)
+                            if (given > most && !shape.AnyNumber)
                             {
                                 string flag = null;
                                 for (var i = 1 + most; i < args.Length && flag is null; i++)
@@ -439,7 +451,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
                             else
                             {
                                 wrong = "its arguments do not fit it";
-                                for (var i = 0; i < given; i++)
+                                for (var i = 0; i < given && i < shape.Whole.Length; i++)
                                     if (shape.Whole[i] && !int.TryParse(args[i + 1], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out _))
                                     {
                                         wrong = $"{shape.Parameters[i]} must be a whole number, not '{Cut(args[i + 1])}'";

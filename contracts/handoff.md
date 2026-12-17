@@ -34,6 +34,11 @@ that consumer committed since it was handed the order, on which branch, and whic
 producer knows what to take back; nst reverts nothing. The handoff then removes the cancelled order's worktree as a done
 order's, under the same checks.
 
+A consumer checks a change to orders end to end in a test home, never in the real session: `nst test-home <folder> <action> [args...]`
+runs the action with folder as the user's home, its machine file a copy of this machine's with Home set to folder, and
+passes on every arg after the action as given, any number, so `nst test-home <folder> order <folder> <purpose> <fixes> <done> <decided> [--research]`
+journals the order in the test home's own order journal and decision list, and the real session's journal gets nothing.
+
 The clauses below describe the handoff through these parts:
 
 | Part | What it is |

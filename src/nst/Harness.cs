@@ -41,7 +41,11 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     static IEnumerable<(string Name, string Usage)> Tools() =>
         JsonNode.Parse(Actions.Model)!.AsArray().Select(a => (Name: (string)a!["name"]!, Action: a!))
             .Where(t => !HarnessOnly.Contains(t.Name))
-            .Select(t => (t.Name, string.Join(' ', t.Action["parameters"]!.AsArray().Select(p => (bool)p!["optional"]! ? $"[{(string)p["name"]!}]" : $"<{(string)p["name"]!}>").Prepend(t.Name)) + "  " + (string)t.Action["help"]!));
+            .Select(t => (t.Name, string.Join(' ', t.Action["parameters"]!.AsArray().Select(Shown).Prepend(t.Name)) + "  " + (string)t.Action["help"]!));
+
+    /// <summary>A parameter as usage writes it: &lt;name&gt; when needed, [name] when it may be left out, [name...] when it takes any number of arguments.</summary>
+    static string Shown(JsonNode? p) =>
+        p!["rest"] is not null && (bool)p["rest"]! ? $"[{(string)p["name"]!}...]" : (bool)p["optional"]! ? $"[{(string)p["name"]!}]" : $"<{(string)p["name"]!}>";
 
     /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers;
     /// a producer or a consumer session gets its role first, the producer with what nst is and its first principle lines.</summary>
