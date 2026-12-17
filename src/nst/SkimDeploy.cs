@@ -12,7 +12,7 @@ public static class SkimDeploy
     public static int Deploy(TextWriter output, string branch)
     {
         if (RepoActions.Refused(output, ("branch", branch))) return 1;
-        var repo = Path.GetFullPath(Settings.Full(Settings.Value("SkimCheckout")));
+        var repo = ClaudeFolder();
         if (!Directory.Exists(Path.Combine(repo, ".git"))) return Refuse(output, $"{repo} is not skim's main checkout: it has no .git folder");
         (int Code, string Text) Git(params string[] args) => RepoActions.Run("git", args, repo);
 
@@ -101,6 +101,12 @@ public static class SkimDeploy
         output.WriteLine($"skim-deploy: not deployed within {wait / 1000} s: {stamp} reads {(read.Length > 0 ? read : "nothing")}{written}, not the {folder} of HEAD {head[..Math.Min(12, head.Length)]}; skim's watch deploys HEAD once it has been ahead for two minutes and builds, so call skim-deploy again to read the stamp, or look at the watch for a failed build");
         return false;
     }
+
+    /// <summary>skim's main checkout: Claude Code's own folder, CLAUDE_CONFIG_DIR when set, else .claude in the user's profile. It is
+    /// read from the profile, never from nst's home, since a test home gives nst a copy of the owner's decision list while git, gh and
+    /// this checkout stay his, so nst test-home skim-deploy deploys skim for real, as a push from a test home is real.</summary>
+    static string ClaudeFolder() => Path.GetFullPath(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } dir ? dir
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"));
 
     static int Refuse(TextWriter output, string why) { output.WriteLine($"skim-deploy: {why}"); return 1; }
 }

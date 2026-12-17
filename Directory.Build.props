@@ -124,10 +124,9 @@
     <NstSetting Include="PrBase" Value="develop" />
     <NstSetting Include="PrReviewRounds" Value="3" />
     <NstSetting Include="PrReviewer" Value="trigriofficial" />
-    <!-- skim-deploy: skim lives in SkimFolder of the SkimCheckout repository, whose main checkout's HEAD moving deploys it, as skim's
-         watch builds that HEAD and writes the commit it deployed into SkimStamp; skim-deploy merges a branch there only once
-         SkimTests pass on it, then waits at most SkimDeployWaitMs for the stamp to hold what HEAD holds. -->
-    <NstSetting Include="SkimCheckout" Value="~/.claude" />
+    <!-- skim-deploy: skim lives in SkimFolder of Claude Code's own folder (~/.claude, or CLAUDE_CONFIG_DIR), whose main checkout's
+         HEAD moving deploys it, as skim's watch builds that HEAD and writes the commit it deployed into SkimStamp; skim-deploy merges
+         a branch there only once SkimTests pass on it, then waits at most SkimDeployWaitMs for the stamp to hold what HEAD holds. -->
     <NstSetting Include="SkimFolder" Value="tools/skim" />
     <NstSetting Include="SkimTests" Value="tools/skim/tests/Skim.Tests" />
     <NstSetting Include="SkimStamp" Value="tools/skim/bin/out/skim.commit" />
