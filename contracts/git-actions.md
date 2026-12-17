@@ -21,3 +21,10 @@ order 62's consumer had no merge action and no diff between two refs, so it hand
   git actions to use instead: branch, switch, commit, merge-ref, merge-abort, cherry-pick, cherry-pick-abort, fetch and
   push, and diff to compare two commits. A name that only starts with .git, such as .github or .gitignore, is not
   refused. `nst read` still reads such a path.
+- **G4** `nst commit <message> [paths...]` with one or more paths after the message, each a file or folder relative to the
+  current folder and read literally (git's `:(literal)`, so no character in it is a pattern), stages only those paths,
+  new and deleted files too, and commits only them with `git commit --only`: every other change of the repository, staged
+  or not, tracked or untracked, stays as it was. A path with no change is named and refuses the whole commit, so nothing
+  is committed. With no path, `nst commit <message>` stages and commits every change, as before. This is in order that a
+  session commits only the files its work changed in a repository that also holds the owner's own uncommitted files, as
+  C:/Users/robor/.claude and C:/Users/robor/Documents/GitHub/DJ do.

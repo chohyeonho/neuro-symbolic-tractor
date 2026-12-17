@@ -134,7 +134,7 @@ fixed in `src/nst/RepoActions.cs`, and an input goes only where git or dotnet re
 | `merge-ref <ref...>` | `git merge --no-ff --no-edit <ref...>`: one merge commit with git's own message, whose parents are the branch and every ref; on a conflict the files show it, to fix and commit, or `merge-abort` |
 | `merge-abort` | `git merge --abort` |
 | `build [project]` | `dotnet build <file>`, where file is a project or solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in the current folder; any other file is refused in one line naming it and why, as is a build while a project, solution, `.props`, `.targets` or `.rsp` file of the repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.*` aside) or a `Directory.Build` file sits above the repository, so a build runs only the build steps the repository has committed |
-| `commit <message>` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added |
+| `commit <message> [paths...]` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added; with paths after the message, `git add -A -- <paths>`, then `git commit -m <message> --only -- <paths>`, so only those paths are committed and every other change stays as it was; each path is read literally, and one with no change is named and refuses the commit |
 | `push <branch>` | `git push origin HEAD:refs/heads/<branch>`, never forced, so a detached HEAD makes the branch too |
 
 Each prints the last lines of what the program said that fit the output caps, since a build or a push says how it ended last.
