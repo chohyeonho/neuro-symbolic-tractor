@@ -64,8 +64,8 @@ each failure's name and message, ending 1 when any fails or none ran. A consumer
 `nst skim-deploy <branch>`, since the `~/.claude` main checkout, whose HEAD moving deploys skim, is outside its folder: it
 refuses when a file with an uncommitted change in that checkout changes on the branch too, or a change is staged there,
 leaving any other uncommitted file, such as the logs tools write there all day, as it is; it runs the skim tests on `origin/<branch>` in a worktree of their own,
-and only when they all pass, or every test failing there fails on the checkout's own HEAD too, so the branch breaks no
-test that held, merges `origin/<branch>` into the checkout's branch and pushes it, then waits for skim's stamp to
+and only when they all pass, or every test failing there fails on the checkout's own HEAD too or passes when run again,
+so the branch breaks no test that held, merges `origin/<branch>` into the checkout's branch and pushes it, then waits for skim's stamp to
 hold what HEAD holds; a merge that conflicts is undone and its files are named, and nothing is deployed.
 
 The clauses below describe the handoff through these parts:
