@@ -79,6 +79,13 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>When an older nst made its folder an empty slot.</summary>
     public DateTimeOffset? EmptySince { get; init; }
+
+    /// <summary>What a cancelled order's consumer had done when order-cancel ended it: the commits it made, on which branch, which
+    /// of them are on origin, and a change left uncommitted, so the producer knows what to take back.</summary>
+    public string? Work { get; init; }
+
+    /// <summary>Whether a cancelled order's worktree waits for the handoff to remove it, as a finished worker's is.</summary>
+    public bool Removing { get; init; }
 }
 
 /// <summary>One checked work order: the folder a consumer works in, its task, and whether its consumer only researches.</summary>
@@ -260,6 +267,8 @@ public sealed class OrderJournal
         if (r.Idle) node["idle"] = true;
         if (r.Slot) node["slot"] = true;
         if (r.EmptySince is { } empty) node["emptySince"] = empty.ToString("O", CultureInfo.InvariantCulture);
+        if (r.Work is not null) node["work"] = r.Work;
+        if (r.Removing) node["removing"] = true;
         return node;
     }
 
@@ -293,6 +302,8 @@ public sealed class OrderJournal
             Idle = o["idle"] is not null && Field<bool>("idle"),
             Slot = o["slot"] is not null && Field<bool>("slot"),
             EmptySince = Moment("emptySince"),
+            Work = Optional<string>("work"),
+            Removing = o["removing"] is not null && Field<bool>("removing"),
         };
     }
 }
@@ -518,18 +529,63 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done", 3)]
-    public static int Cancel(TextWriter output, string id, string reason) => Cancel(output, Journal(), id, reason);
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order out with a consumer has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
+    public static int Cancel(TextWriter output, string id, string reason)
+    {
+        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        return Cancel(output, new OrderJournal(OrderJournal.Of(session)), id, reason, label => EndConsumer(session, label), ConsumerWork.Of);
+    }
 
-    /// <summary>Marks order id of journal Cancelled for reason; refused for a done order.</summary>
-    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason)
+    /// <summary>Marks order id of journal Cancelled for reason, with no consumer to end; refused for a done order.</summary>
+    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason) =>
+        Cancel(output, journal, id, reason, _ => null, (_, _) => null);
+
+    /// <summary>Cancels order id of journal for reason, so its work stops: an order out with a consumer has end close that consumer's tab
+    /// first, and stays as it is when end says why it could not; then work reads what the consumer did in its folder since it was handed
+    /// the order, which is printed and kept with the order, and its worktree is left for the handoff to remove. Refused for a done order.</summary>
+    /// <remarks>Nothing the consumer pushed is reverted: it is only named, so the producer takes it back on purpose.</remarks>
+    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason, Func<string, string?> end, Func<string, DateTimeOffset?, string?> work)
     {
         if (Find(output, journal, id) is not { } r) return 1;
         if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} is done; a done order is not cancelled"); return 1; }
         if (reason.Trim().Length == 0) { output.WriteLine("nst: give the reason the order is cancelled"); return 1; }
-        journal.Put(r with { State = OrderState.Cancelled, Reason = ChatWindow.Line(reason), Reported = true });
+        var consumer = r.State is OrderState.Handing or OrderState.Handed;
+        string? done = null;
+        if (consumer)
+        {
+            if (end(Label(r)) is { } why)
+            {
+                output.WriteLine($"nst: order {r.Id} is not cancelled: its consumer tab {Label(r)} could not be closed ({ChatWindow.Line(why)}), so its consumer may still work");
+                return 1;
+            }
+            // The handoff may have journaled the closed tab meanwhile; the cancel goes over what it wrote, unless the order ended done.
+            r = journal.Records().First(x => x.Id == r.Id);
+            if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} ended done before its consumer tab closed; it stays done"); return 1; }
+            done = work(r.Folder, r.HandedAt ?? r.Opened);
+        }
+        journal.Put(r with { State = OrderState.Cancelled, Reason = ChatWindow.Line(reason), Reported = true, Work = done, Removing = consumer });
         output.WriteLine($"order [{r.Id}]: cancelled: {ChatWindow.Line(reason)}");
+        if (!consumer) return 0;
+        output.WriteLine($"order [{r.Id}]: its consumer tab {Label(r)} was closed, and its consumer with it");
+        if (done is not null) foreach (var line in done.Split('\n')) output.WriteLine($"order [{r.Id}]: consumer's work: {ChatWindow.Line(line)}");
+        output.WriteLine($"order [{r.Id}]: the chat tab's handoff removes its worktree {r.Folder} as a finished worker's, when it holds no uncommitted change and no commit missing from origin; nst reverted nothing");
         return 0;
+    }
+
+    /// <summary>Closes every tab labelled label in session and waits until none is open; null once none is, else why.</summary>
+    /// <remarks>Closing a tab ends the processes in it, so its claude ends too. A session that is gone runs no consumer.</remarks>
+    static string? EndConsumer(string session, string label)
+    {
+        try
+        {
+            var herdr = Herdr.Pinned();
+            List<string> Open() => herdr.Tabs(session).Where(t => t.Label == label).Select(t => t.Tab).ToList();
+            foreach (var tab in Open()) herdr.CloseTab(new(session, ""), tab);
+            for (var tries = 0; tries < 10 && Open().Count > 0; tries++) Thread.Sleep(500);
+            return Open().Count == 0 ? null : "it is still open after it was closed";
+        }
+        catch (SessionGone) { return null; }
+        catch (InvalidOperationException e) { return e.Message; }
     }
 
     [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply", 3)]
@@ -616,6 +672,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (r.Report is not null) output.WriteLine("result document: " + ChatWindow.Escaped(r.Report));
         if (r.Result is not null) output.WriteLine("result: " + ChatWindow.Escaped(r.Result));
         if (r.Reason is not null) output.WriteLine("reason: " + ChatWindow.Line(r.Reason));
+        if (r.Work is not null) foreach (var line in r.Work.Split('\n')) output.WriteLine("consumer's work: " + ChatWindow.Line(line));
         return 0;
     }
 
@@ -671,6 +728,10 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 break;
             case OrderState.Handed:
                 Watch(r, null);
+                break;
+            // A cancelled order whose consumer order-cancel ended leaves its worktree as a finished worker's leaves, under the same checks.
+            case OrderState.Cancelled when r.Removing:
+                Remove(Put(r with { Removing = false }));
                 break;
             // A left order waits for the producer, and a cancelled one has ended; the handoff hands out neither by itself.
             case OrderState.Left or OrderState.Cancelled:
@@ -1066,6 +1127,68 @@ public sealed class GitWorkFolders(string? root = null) : IWorkFolders
         }
         if (code != 0) throw new InvalidOperationException($"git worktree remove failed: {(said + error).Trim()}");
         return [];
+    }
+}
+
+/// <summary>What a consumer did in its folder since it was handed its order, read from git, so order-cancel can tell the producer what to
+/// take back.</summary>
+public static class ConsumerWork
+{
+    /// <summary>One line each: the commits made in folder's worktree since since, oldest first, each with the origin branches that hold
+    /// it, the branch it stands on, and a change left uncommitted; null when folder is no git folder.</summary>
+    /// <remarks>A commit is told from the worktree's own HEAD reflog, so one made on any branch it switched to is named, and one made
+    /// there before since, by an earlier order of the same worker, is not.</remarks>
+    public static string? Of(string folder, DateTimeOffset? since)
+    {
+        if (!Directory.Exists(folder)) return $"its folder {folder} is gone, so what it did is not known";
+        var (code, head, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"], folder, 30000);
+        if (code != 0) return null;
+        var on = head.Trim() == "HEAD" ? "a detached HEAD" : $"branch {head.Trim()}";
+        var lines = new List<string>();
+        if (since is not { } at) lines.Add($"nst did not journal when its consumer started, so its commits in {folder} are not told apart ({on})");
+        else if (Commits(folder, at) is not { Count: > 0 } commits) lines.Add($"it committed nothing in {folder} ({on})");
+        else
+        {
+            lines.Add($"it made {commits.Count} commit(s) in {folder}, which now stands on {on}:");
+            foreach (var (sha, subject) in commits)
+            {
+                var origin = Origin(folder, sha);
+                lines.Add($"{sha[..Math.Min(7, sha.Length)]} {subject}: " + (origin.Count > 0 ? "pushed, on " + string.Join(", ", origin) : "not pushed"));
+            }
+        }
+        var (status, said, _) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
+        if (status == 0 && said.Trim().Length > 0) lines.Add($"it left uncommitted changes in {folder}");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>The commits folder's HEAD reflog took in at or after since, oldest first, with their subjects.</summary>
+    static List<(string Sha, string Subject)> Commits(string folder, DateTimeOffset since)
+    {
+        var (code, said, _) = Proc.Run("git", ["-C", folder, "log", "-g", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD"], folder, 30000);
+        var made = new List<(string Sha, string Subject)>();
+        if (code != 0) return made;
+        var from = since.ToUnixTimeSeconds();
+        string[] kinds = ["commit", "merge", "cherry-pick", "revert", "pull"];
+        foreach (var line in said.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.TrimEnd('\r').Split('\t', 3);
+            if (parts.Length < 3) continue;
+            var open = parts[1].IndexOf("@{", StringComparison.Ordinal);
+            if (open < 0 || !long.TryParse(parts[1][(open + 2)..].TrimEnd('}'), NumberStyles.None, CultureInfo.InvariantCulture, out var at) || at < from) continue;
+            if (!kinds.Any(k => parts[2].StartsWith(k, StringComparison.Ordinal)) || made.Any(m => m.Sha == parts[0])) continue;
+            var colon = parts[2].IndexOf(": ", StringComparison.Ordinal);
+            made.Add((parts[0], colon >= 0 ? parts[2][(colon + 2)..] : parts[2]));
+        }
+        made.Reverse();
+        return made;
+    }
+
+    /// <summary>The origin branches that hold sha, as the repository last saw origin; a push from any of its worktrees moves them.</summary>
+    static List<string> Origin(string folder, string sha)
+    {
+        var (code, said, _) = Proc.Run("git", ["-C", folder, "branch", "-r", "--contains", sha, "--format=%(refname:short)"], folder, 30000);
+        return code != 0 ? [] : said.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(b => b.StartsWith("origin/", StringComparison.Ordinal) && b != "origin/HEAD").ToList();
     }
 }
 

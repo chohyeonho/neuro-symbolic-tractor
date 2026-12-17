@@ -27,7 +27,12 @@ prompt asks it to send its result document's path to the producer with `nst tell
 neither the end of its turn nor the text it leaves in its own tab. The producer looks an order up itself with `nst order-status <id>`, which
 prints the order's state, its consumer tab, and its result or why it failed, from the order journal. When an order is done and
 no open order works in its folder, a folder that is a linked git worktree is removed with `git worktree remove`, its tab
-closed first and its branch kept; one holding files not committed stays, and one line names them.
+closed first and its branch kept; one holding files not committed stays, and one line names them. `nst order-cancel <id> <reason>`
+stops an order's work: an order out with a consumer has its consumer tab closed, and the claude in it with it, before the
+journal marks it cancelled, and stays as it was when the tab cannot be closed. It prints, and keeps for `nst order-status`, what
+that consumer committed since it was handed the order, on which branch, and which commits are already on origin, so the
+producer knows what to take back; nst reverts nothing. The handoff then removes the cancelled order's worktree as a done
+order's, under the same checks.
 
 The clauses below describe the handoff through these parts:
 
