@@ -31,11 +31,13 @@
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
     <!-- nst engine-check ends a Claude Code run that outlasts EngineCheckTimeoutMs, well inside one tool call, so its output so far still comes back. -->
     <NstSetting Include="EngineCheckTimeoutMs" Value="300000" />
-    <!-- web-ask finds the chrome-macro native messaging host by a NativeMessagingHosts registry subkey whose name holds one of
-         WebAskHostNames; the detached nst it starts waits at most WebAskWaitMs for the answer file, and tells the asker its path once
-         the file has held text unchanged for WebAskSettleMs, so a ChatGPT answer still being written is not told half done. -->
-    <NstSetting Include="WebAskHostNames" Value="chrome_macro;chrome-macro;chromemacro" />
-    <NstSetting Include="WebAskWaitMs" Value="1200000" />
+    <!-- web-ask runs the local chrome-macro bridge's chatgpt ask: the machine file's ChromeMacroProgram when set, else the
+         chrome-macro.exe that runs, else the newest <build>\bridge\chrome-macro.exe under ChromeMacroBuilds, where its builds go in
+         dated folders. The detached nst it starts waits at most WebAskWaitMs for the answer file or its .fail.txt, and tells the
+         asker its path once the file has held text unchanged for WebAskSettleMs, so a ChatGPT answer still being written is not told
+         half done; an ask may wait 30 min for an idle chatgpt.com tab and 25 min more for the reply, so the wait outlasts both. -->
+    <NstSetting Include="ChromeMacroBuilds" Value="D:\orca\builds" />
+    <NstSetting Include="WebAskWaitMs" Value="3600000" />
     <NstSetting Include="WebAskSettleMs" Value="10000" />
     <!-- unity-close, and the clearing of a finished worktree, give a hidden editor asked to quit through its pipeline server this
          long to end before its process is ended: an editor closes in seconds, and 60 s leaves room for one saving a large Library. -->
