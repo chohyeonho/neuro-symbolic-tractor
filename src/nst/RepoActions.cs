@@ -430,6 +430,75 @@ public static class RepoActions
         return 1;
     }
 
+    static string[] Lines(string text) => text.Length == 0 ? [] : text.ReplaceLineEndings("\n").Split('\n');
+
+    static string[] Conflicted(params string[] paths) =>
+        Lines(Run("git", ["ls-files", "-u", "--full-name", "--", .. paths]).Text)
+            .Select(l => l[(l.IndexOf('\t') + 1)..]).Distinct().ToArray();
+
+    [NstAction("resolve", "settle a conflicted file of the current folder's repository, as a stash-pop, merge or cherry-pick left it, by taking it as the working folder holds it, its content never touched: path, relative to the current folder, is one file git lists as unmerged; a file there is staged as git add does, one missing there, as the side that deleted it left it, has its removal staged as git rm --cached does; refused, nothing changed, for a path that is not in conflict or names more than one conflicted file; prints what it staged and the conflicted files still left", 3)]
+    public static int Resolve(TextWriter output, string path)
+    {
+        if (path.Trim().Length == 0) return Fail(output, 1, "resolve refused: path is empty; give the conflicted file");
+        var mine = Conflicted(path);
+        if (mine.Length == 0) return Fail(output, 1, $"resolve refused: {path} is not in conflict; nothing was changed");
+        if (mine.Length > 1) return Fail(output, 1, $"resolve refused: {path} names {mine.Length} conflicted files, {string.Join(", ", mine)}; give one file; nothing was changed");
+        var kept = File.Exists(path);
+        var (code, text) = kept ? Run("git", ["add", "--", path]) : Run("git", ["rm", "--cached", "--quiet", "--", path]);
+        if (code != 0) return Fail(output, code, text);
+        output.WriteLine(kept
+            ? $"resolve: {mine[0]} taken as the working folder holds it, staged as git add does"
+            : $"resolve: {mine[0]} is not in the working folder, so its removal is staged as git rm --cached does");
+        var left = Conflicted(":/");
+        output.WriteLine($"{left.Length} conflicted files left{(left.Length == 0 ? "" : ":")}");
+        foreach (var file in left) output.WriteLine(file);
+        return 0;
+    }
+
+    [NstAction("unstage", "take files of the current folder's repository out of the index back to HEAD, as git restore --staged does, their content in the working folder left as it is, so each shows as changed or untracked: paths, any number, each a file or folder relative to the current folder, unstage only those, and with no path every staged file is unstaged; with nothing staged it says so in one line and changes nothing; refused, nothing changed, while a file under them is in conflict, those files printed, since only resolve settles one; prints the files it unstaged", 3)]
+    public static int Unstage(TextWriter output, params string[] paths)
+    {
+        string[] specs = paths.Length == 0 ? [":/"] : paths;
+        var conflicted = Conflicted(specs);
+        if (conflicted.Length > 0)
+        {
+            output.WriteLine($"unstage refused: {conflicted.Length} files are in conflict; settle each with resolve first; nothing was changed:");
+            foreach (var file in conflicted) output.WriteLine(file);
+            return 1;
+        }
+        var (listed, names) = Run("git", ["diff", "--cached", "--name-only", "--", .. specs]);
+        if (listed != 0) return Fail(output, listed, names);
+        var staged = Lines(names);
+        if (staged.Length == 0) return Fail(output, 0, "unstage: nothing is staged there; nothing was changed");
+        var (code, text) = Run("git", ["restore", "--staged", "--", .. specs]);
+        if (code != 0) return Fail(output, code, text);
+        output.WriteLine($"unstage: {staged.Length} files unstaged, the working folder left as it is:");
+        foreach (var file in staged) output.WriteLine(file);
+        return 0;
+    }
+
+    [NstAction("stash-drop", "drop one stash of the current folder's repository, as git stash drop does: stash is stash@{n}, as git stash list names it; refused, nothing changed, for any other form, a stash that is not there, or one not made on the current branch, since every worktree of a repository shares its stashes; prints its message and the full id of its commit, which brings it back while git still keeps it", 3)]
+    public static int StashDrop(TextWriter output, string stash)
+    {
+        var number = stash.StartsWith("stash@{") && stash.EndsWith('}') ? stash[7..^1] : "";
+        if (number.Length == 0 || !number.All(char.IsAsciiDigit) || !int.TryParse(number, out var n))
+            return Fail(output, 1, $"stash-drop refused: {stash} is not of the form stash@{{n}}; nothing was changed");
+        var (listed, list) = Run("git", ["stash", "list", "--format=%H%x09%gs"]);
+        if (listed != 0) return Fail(output, listed, list);
+        var stashes = Lines(list);
+        if (n >= stashes.Length) return Fail(output, 1, $"stash-drop refused: there is no {stash}, git stash list holds {stashes.Length}; nothing was changed");
+        var tab = stashes[n].IndexOf('\t');
+        var (hash, message) = (stashes[n][..tab], stashes[n][(tab + 1)..]);
+        var branch = Run("git", ["branch", "--show-current"]).Text;
+        var made = branch.Length == 0 ? "(no branch)" : branch;
+        if (!message.StartsWith($"On {made}: ") && !message.StartsWith($"WIP on {made}: "))
+            return Fail(output, 1, $"stash-drop refused: {stash} {message} was not made on {made}, and every worktree shares the stashes; nothing was changed");
+        var (code, text) = Run("git", ["stash", "drop", stash]);
+        if (code != 0) return Fail(output, code, text);
+        output.WriteLine($"stash-drop: dropped {stash} {message}; its commit was {hash}");
+        return 0;
+    }
+
     [NstAction("pull-ff", "fetch origin and move the current branch of the current folder forward to its upstream, else origin/<branch>, as git merge --ff-only does, with no merge commit: refused, nothing changed, when the branch and that ref have diverged, or when an untracked or changed file would be overwritten by it, those files printed", 3)]
     public static int PullFf(TextWriter output)
     {
