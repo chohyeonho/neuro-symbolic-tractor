@@ -139,7 +139,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
         text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session opens already holding its output");
         text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
-        text.AppendLine($"- worker <folder> <task> [research]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus. In Orca the worker's tab closes after its answer; a worker in a worktree made for it, as a consumer main's is, has the hidden Unity editor nst started in that worktree closed and the empty shell tabs in that worktree close with its tab, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line. nst keeps a record of each such worker under its state until its answer is delivered, so a worker whose consumer main or producer restarted while it worked still has its answer delivered to that main's current tab and its tab and worktree cleared, as above, once its agent ends.");
+        text.AppendLine($"- worker <folder> <task> [research]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus. A consumer main's workers in a Unity repository run only as many at once as the free memory holds hidden editors for, at least one: a worker over that waits in the repository's queue before its worktree and tab are made, the call saying its place, and starts by itself once a running one ends, its answer coming as any worker's does. In Orca the worker's tab closes after its answer; a worker in a worktree made for it, as a consumer main's is, has the hidden Unity editor nst started in that worktree closed and the empty shell tabs in that worktree close with its tab, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line. nst keeps a record of each such worker under its state until its answer is delivered, so a worker whose consumer main or producer restarted while it worked still has its answer delivered to that main's current tab and its tab and worktree cleared, as above, once its agent ends.");
         text.AppendLine();
         text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
         return text.ToString();
@@ -430,7 +430,11 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (Hire is { } hire) return (0, hire(place, call.Args[1], research));
             using var engine = (research ? Researching ?? start : start)(place);
             var inner = new Harness(start, runAction, maxRounds, workerDepth - 1);
-            return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
+            // An in-process worker's actions run in the worker role, so it changes his decision list no more than a tab's worker does.
+            var was = OwnHand.Acting.Value;
+            OwnHand.Acting.Value = AgentPanes.WorkerRole;
+            try { return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text }))); }
+            finally { OwnHand.Acting.Value = was; }
         }
         if (call.Action == Look) return Looked(call);
         // A picture opened with read, as one his line named that nst copied under tmp/attachments, comes to the engine as a picture,
@@ -459,6 +463,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        if (OwnHand.ForChild() is { } role) info.Environment[OwnHand.RoleVariable] = role;
         using var p = Process.Start(info) ?? throw new InvalidOperationException("nst did not start");
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();

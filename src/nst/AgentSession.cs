@@ -142,6 +142,9 @@ public static partial class AgentSession
         if (role == AgentPanes.ResearchRole) role = AgentPanes.ConsumerTab;
         // A worker the producer opened in a tab of its own runs as its in-process worker would, on SonnetProgram when it only researches.
         if (role == AgentPanes.ResearchWorkerRole) role = AgentPanes.WorkerRole;
+        // Every process under this session, each action, the engine and any shell beneath it, knows its role, so a consumer's never
+        // changes his decision list.
+        OwnHand.Take(role);
         if (MachineSetup.Engine(machine, sonnet: research) is not { } agent)
         {
             output.WriteLine($"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).");
@@ -158,6 +161,8 @@ public static partial class AgentSession
         var record = main is null ? new SessionRecord(files, Environment.ProcessId, resume.Length > 0 ? resume : null) : Main(main, files, Environment.ProcessId);
         // Every nst action the session runs is its own nst process, which reads and posts to the window it was given.
         if (window is not null) Environment.SetEnvironmentVariable(HisLines.WindowVariable, window);
+        // In Orca the tab keeps its title, producer-main for the producer, whoever opened it, nst or skim's switch through producer-line.
+        OrcaTitle.Keep(role == AgentPanes.ProducerTab ? OrcaTitle.ProducerMain : null);
         return Converse(agent, folder, record, role, window, OrcaSeat.Inbox(files, record.Id));
     }
 
@@ -616,6 +621,8 @@ public static partial class AgentSession
         if (MachineSetup.Engine(machine, sonnet: judge != JudgeFlag) is not { } agent) { output.WriteLine("nst needs AgentProgram in this machine's file"); return 1; }
         var place = Path.GetFullPath(folder);
         using var engine = Start(agent)(place);
+        // The agent asked answers as a worker does, so its actions change his decision list no more than a worker's.
+        OwnHand.Acting.Value = AgentPanes.WorkerRole;
         var answer = Configured().Ask(engine, question, place, step =>
         {
             if (step.Call is { } call && step.Text.Length > 0) output.WriteLine(Shown(step.Text));

@@ -323,13 +323,16 @@ public static class OrcaWorktrees
         {
             try { UnityActions.CloseIn(TextWriter.Null, folder); }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+            // and so do the Unity helper processes it leaves running on the worktree, which hold its files as long as they run.
+            try { UnityActions.EndLeftovers(TextWriter.Null, folder); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
         }
         try { CloseShells(orca, folder); }
         catch (InvalidOperationException) { }
         var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
         if (code != 0) return $"git status failed: {ChatWindow.Line((said + error).Trim())}";
         var files = said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
-        return files.Count > 0 ? "uncommitted " + string.Join(", ", files) : Remove(orca, folder);
+        return files.Count > 0 ? "uncommitted " + string.Join(", ", files) : WorktreeClearing.Remove(orca, folder);
     }
 
     /// <summary>Whether Orca lists folder as one of its worktrees.</summary>
@@ -546,12 +549,26 @@ public static class OrcaWorkers
     {
         var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
         var label = Label(OrcaWorkerRecords.WorkerLead[..^1]);
+        // The commit is the one folder stands on when the worker is asked for, though a queued worker's worktree is made later.
         var start = OrcaWorktrees.Head(folder);
-        var tree = OrcaWorktrees.Make(orca, main, label, start);
-        var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
-            + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
-        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Leave(orca, tree), session, parent, tree); }
-        catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
+        // A Unity repository's workers wait in its gate, before their worktree and tab are made, while the hidden editors they may start
+        // would need more memory than is free; the gate's slot frees once the worker's worktree was cleared.
+        var gate = WorkerGate.Of(orca, main);
+        string Launch()
+        {
+            var tree = OrcaWorktrees.Make(orca, main, label, start);
+            gate?.Made(label, tree);
+            var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
+                + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
+            string? Cleared()
+            {
+                try { return OrcaWorktrees.Leave(orca, tree); }
+                finally { gate?.Release(label); }
+            }
+            try { return Run(tabs, tree, label, told, research, resultMs, deliver, Cleared, session, parent, tree); }
+            catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
+        }
+        return gate is null ? Launch() : gate.Enter(label, Launch, deliver);
     }
 
     /// <summary>Opens the worker tab label in place, hands it task, and returns what the caller's worker call answers; after the answer,
