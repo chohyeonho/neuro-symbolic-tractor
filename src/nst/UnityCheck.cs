@@ -24,7 +24,9 @@ public static partial class UnityActions
     /// which gives this compile's raw error lines, as CompileOn does; then, each left out by a turn tried without them: Owner, the nst
     /// agent the call comes from, kept in its ticket (none when null); Runs, whether a process of that id started then still runs (every
     /// one does when null); Now, the clock; Unread, how long a ticket whose turn came, or a result, waits for its owner's call (the
-    /// CheckTurnUnreadMs setting when null); and Self, the process that runs the turn now (this process when null).</summary>
+    /// CheckTurnUnreadMs setting when null); Self, the process that runs the turn now (this process when null); and Restart, which ends
+    /// the check editor and starts it again when it gives no answer on the way out of play mode, returning what it did in one line
+    /// (no restart when null).</summary>
     public sealed record CheckHooks(
         string Queue,
         DateTime Deadline,
@@ -35,7 +37,8 @@ public static partial class UnityActions
         Func<int, DateTimeOffset, bool>? Runs = null,
         Func<DateTimeOffset>? Now = null,
         TimeSpan? Unread = null,
-        Func<(int Pid, DateTimeOffset Started)>? Self = null);
+        Func<(int Pid, DateTimeOffset Started)>? Self = null,
+        Func<string>? Restart = null);
 
     /// <summary>The name of a repository's check worktree folder in its Orca workspace.</summary>
     const string CheckFolder = "editor";
@@ -199,8 +202,24 @@ public static partial class UnityActions
         var hooks = new CheckHooks(Path.Combine(StateDir(), "unity-check", Key(spot.Main)), Deadline(),
             () => Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null,
             (o, project, ask, started, deadline) => Packages(o, project, PackagesState(project), ask, started, deadline, ResolveOn),
-            CompileOn, CallerAgent, (pid, started) => OrcaSeat.Runs(pid, started));
+            CompileOn, CallerAgent, (pid, started) => OrcaSeat.Runs(pid, started),
+            Restart: () => RestartCheckEditor(http, spot.Project, action, Deadline()));
         return TurnOn(output, spot, action, args, hooks, run);
+    }
+
+    /// <summary>Ends the check editor nst started on project, as unity-close does, and starts it again as the resident check editor is
+    /// started, whatever the free memory, waiting for its pipeline server until the deadline; returns what was done, in one line. An
+    /// editor nst did not start is not touched, and none is then started.</summary>
+    static string RestartCheckEditor(HttpClient http, string project, string action, DateTime deadline)
+    {
+        var said = new StringWriter();
+        var pids = NstEditors(project);
+        if (pids.Count == 0) said.WriteLine($"nst started no editor on {project} that still runs, so none was ended");
+        foreach (var pid in pids) Quit(said, project, pid);
+        // The lock file of an ended editor is free a moment after its process is gone.
+        for (var i = 0; i < 10 && Held(project); i++) Thread.Sleep(1000);
+        if (Open(said, http, project, action, deadline) is { } server) said.WriteLine($"the check editor is ready again: pid {server.Pid}, port {server.Port}");
+        return string.Join("; ", said.ToString().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0));
     }
 
     /// <summary>Runs one call of a worker on the repository's check editor in its turn: queues it, and when it has the turn, either runs it
@@ -395,7 +414,8 @@ public static partial class UnityActions
             }
             // An editor left in play mode takes no compile and runs no test, so it is brought into edit mode, its play mode start scene
             // cleared, before the commit changes; one that stays in play mode keeps its commit, and the turn is let go.
-            if (EditModeThenCheckout(output, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, CheckOut) != 0) return Done(1);
+            // An editor that gives no answer on the way is restarted once, and the call goes on with the one started.
+            if (EditModeThenCheckout(output, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, CheckOut, hooks.Restart) != 0) return Done(1);
             phase = "packages";
             Mark(phase, t => { t.Remove("packagesStarted"); t.Remove("packagesFailed"); });
         }

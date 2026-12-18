@@ -204,7 +204,7 @@ public static partial class UnityActions
                 var made = MergeBatch(step, spot.Root, tipRef, tip, members, out var c, out var m, out var f);
                 (commit, merged, conflicts) = (c, m, f);
                 return made;
-            });
+            }, hooks.Restart);
             output.Write(step.ToString());
             if (code != 0)
             {
