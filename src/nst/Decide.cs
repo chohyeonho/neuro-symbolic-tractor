@@ -30,10 +30,11 @@ public static class Decide
     /// <summary>One option of an entry as the list holds it.</summary>
     public sealed record Box(string Key, bool Ticked, bool Recommends, string Text, string Title, string Section, int Line);
 
-    [NstAction("decide", "keep a decision you made yourself by your recommendation: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason, changes what 현호님 sees or uses differently with each option, one line per option, taken first then each other in order, 없음 where nothing changes for him; " + Routing + "; give plain Korean words only, since he reads them, and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys" + OtherList + FolderInput)]
-    public static int Run(TextWriter output, string what, string taken, string others, string why, string changes, string list = "", string folder = "")
+    [NstAction("decide", "keep a decision you made yourself by your recommendation: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason, changes what 현호님 sees or uses differently with each option, one line per option, taken first then each other in order, 없음 where nothing changes for him; " + Routing + "; give plain Korean words only, since he reads them, and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys" + OtherList + FolderInput + OrderInput)]
+    public static int Run(TextWriter output, string what, string taken, string others, string why, string changes, string list = "", string folder = "", string order = "")
     {
         var from = From(folder);
+        if (OrderDocument(order) is { Refused: { } refusal }) { output.WriteLine(refusal); return 1; }
         var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
         var told = changes.ReplaceLineEndings("\n").Split('\n').Select(c => c.Trim()).ToList();
         while (told.Count > options.Count + 1 && told[^1].Length == 0) told.RemoveAt(told.Count - 1);
@@ -48,7 +49,7 @@ public static class Decide
         try
         {
             var tool = ToolRepository(from);
-            kept = Keep([decision], DateTime.Now, tool || Inner(decision) ? WorkingDocument(from) : null, List(list), tool)[0];
+            kept = Keep([decision], DateTime.Now, tool || Inner(decision) ? Document(order, from) : null, List(list), tool)[0];
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         output.WriteLine(kept.Said());
@@ -72,7 +73,7 @@ public static class Decide
     }
 
     /// <summary>Where decide, decided and the decided input of order and say put a decision, for their help.</summary>
-    public const string Routing = "when the changes are all 없음 or all the same, the decision is inner to the work and stays out of his decision list: it is written under ## 속 사정 결정 in the result document of the order (for decide and decided, the order worked in their folder), else in decisions-internal.md beside nst's machine file; else it goes into his decision list under 추천대로 하고 있는 것 with each change next to its option, so he can look back at it and tick another option; " + ToolRule;
+    public const string Routing = "when the changes are all 없음 or all the same, the decision is inner to the work and stays out of his decision list: it is written under ## 속 사정 결정 in the result document of the order (for decide and decided, the order their order input names, else the order worked in their folder), else in decisions-internal.md beside nst's machine file; else it goes into his decision list under 추천대로 하고 있는 것 with each change next to its option, so he can look back at it and tick another option; " + ToolRule;
 
     /// <summary>The rule for a decision from a tool repository's folder, for the help of every action that keeps one.</summary>
     public const string ToolRule = "a decision from a tool repository's folder, one whose main checkout machine.json's ToolRepositories lists, so any worktree of it too, goes inner whatever its changes say, into decisions-internal.md and under ## 속 사정 결정 of its order's result document when there is one, since that work is carried out by recommendation without asking him";
@@ -274,12 +275,49 @@ public static class Decide
         return null;
     }
 
-    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, as order's decided input does: " + DecidedInput + FolderInput)]
-    public static int Decided(TextWriter output, string decided, string folder = "")
+    /// <summary>How the optional order input of decide and decided reads, for their help.</summary>
+    public const string OrderInput = "; order, an order id such as 105, puts an inner decision under ## " + InnerSection + " of that order's own result document: give it when you work on an order, so the decision lands in that order's document";
+
+    /// <summary>Where an order named by id keeps its result: Document, its record's, from this session's journal, else the newest
+    /// earlier one's that holds the id, as order-status finds it; or Refused, the one line a call prints when the id names no such
+    /// order or the order has no document. Null when no order is named.</summary>
+    public sealed record Named(string? Document, string? Refused);
+
+    /// <summary>The result document of the order id names, or why it is refused; null when id is empty.</summary>
+    public static Named? OrderDocument(string id)
+    {
+        var given = id.Trim();
+        if (given.Length == 0) return null;
+        if (!long.TryParse(given, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+            return new(null, $"nst: order {ChatWindow.Line(given)} is not an order id, a number such as 105; nothing was written");
+        string session;
+        try { session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory)); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        { return new(null, $"nst: the order journal cannot be found to read order {n}: {ChatWindow.Line(e.Message)}; nothing was written"); }
+        foreach (var (journal, name) in OrderJournal.Earlier(session).Select(e => (e.Journal, (string?)e.Session)).Prepend((new OrderJournal(OrderJournal.Of(session)), null)))
+        {
+            OrderRecord? record;
+            // A journal that cannot be read holds no order to reach; the next one is tried.
+            try { record = journal.Records().LastOrDefault(r => r.Id == n); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { continue; }
+            if (record is null) continue;
+            var of = name is null ? $"this session {session}" : $"the earlier session {name}";
+            return record.Document is { Length: > 0 } document ? new(document, null)
+                : new(null, $"nst: order {n} of {of} has no result document; nothing was written");
+        }
+        return new(null, $"nst: no order {n} is in the order journal of this session {session} or of an earlier one; nothing was written");
+    }
+
+    /// <summary>The result document an inner decision goes to: that of order, when named, else the newest open order worked in from.</summary>
+    static string? Document(string order, string from) => OrderDocument(order) is { Document: { } named } ? named : WorkingDocument(from);
+
+    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, as order's decided input does: " + DecidedInput + FolderInput + OrderInput)]
+    public static int Decided(TextWriter output, string decided, string folder = "", string order = "")
     {
         IReadOnlyList<Kept> kept;
         var from = From(folder);
-        try { kept = Keep(Parse(decided), DateTime.Now, WorkingDocument(from), tool: ToolRepository(from)); }
+        if (OrderDocument(order) is { Refused: { } refusal }) { output.WriteLine(refusal); return 1; }
+        try { kept = Keep(Parse(decided), DateTime.Now, Document(order, from), tool: ToolRepository(from)); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         if (kept.Count == 0) output.WriteLine("none decided");
         foreach (var entry in kept) output.WriteLine(entry.Said());
@@ -298,7 +336,7 @@ public static class Decide
     }
 
     /// <summary>What the order's task tells its consumer of the decisions it makes itself, after the line naming its result document.</summary>
-    public const string ForConsumer = "A decision you make by your own recommendation: give decide, per option, what 현호님 sees or uses differently with it (changes), 없음 where nothing changes for him, as for which branch to push to or how to sort old records; one whose changes are all 없음 or all the same stays out of his list and nst writes it into this result document under ## " + InnerSection + ", so when you write the result document, keep that section.";
+    public const string ForConsumer = "A decision you make by your own recommendation: give decide, per option, what 현호님 sees or uses differently with it (changes), 없음 where nothing changes for him, as for which branch to push to or how to sort old records; one whose changes are all 없음 or all the same stays out of his list and nst writes it into this result document under ## " + InnerSection + " when you give decide or decided this order's id, the number this result document's name starts with, as their order argument, since another order in the same folder would take it otherwise, so when you write the result document, keep that section.";
 
     /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw, draft-request and ask reads, for their help.</summary>
     public const string OtherList = "; list, a decision list file, works on that file instead of his, such as a copy in a test home";
