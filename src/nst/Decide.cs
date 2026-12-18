@@ -42,10 +42,10 @@ public static class Decide
         return 0;
     }
 
-    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it: what is the question, recommended the option you recommend, others the other options, one per line, or none, why what the choice is for; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
-    public static int AskAction(TextWriter output, string what, string recommended, string others, string why, string list = "")
+    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it, each input a slot of its own: what, the question he answers; recommended, the option you recommend, which nst marks (추천); other, the option he may tick instead of it, and when there are more, each on a line of its own; why, what the choice is for, so he sees what each option leads to; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
+    public static int AskAction(TextWriter output, string what, string recommended, string other, string why, string list = "")
     {
-        var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
+        var options = other.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
         if (Unfit(new(what, recommended, options, why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
         list = List(list);
         IReadOnlyList<string> entry;
