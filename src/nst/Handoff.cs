@@ -18,7 +18,8 @@ public sealed record HandoffLimits(int TaskMax, int ConsumerMax, int HandTries, 
 
 /// <summary>Where an order got to; Done and Failed end it.</summary>
 /// <remarks>Left is an order nst up found open from before it with no consumer tab running it: it waits for the producer, which hands it
-/// again with order-again or ends it with order-cancel; Cancelled is one the producer ended.</remarks>
+/// again with order-again or ends it with order-cancel; order-again hands a Failed order again too when it ended with no result;
+/// Cancelled is one the producer ended.</remarks>
 public enum OrderState { Queued, Handing, Handed, Done, Failed, Left, Cancelled }
 
 /// <summary>One order in the journal: its id, folder, task and state, and how far the handoff got with it.</summary>
@@ -380,7 +381,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a repository's consumer main tab never closes", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes the hidden Unity editor it started in its worktree, then its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a repository's consumer main tab never closes", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -560,24 +561,32 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-again", "hand a left order id out again, as a new try of the same order", 3)]
+    [NstAction("order-again", "hand order id out again, as a new try of the same order: a left order, or a failed one that ended with no result, such as one whose consumer main tab closed before it told; a done or cancelled order, or one still queued or out with a consumer, is refused", 3)]
     public static int Again(TextWriter output, string id) => Again(output, Journal(), id);
 
-    /// <summary>Queues left order id of journal again from its start; refused for any other order.</summary>
+    /// <summary>Whether order r may be handed again: a left order, or a failed one that ended with no result document.</summary>
+    public static bool Again(OrderRecord r) => r.State == OrderState.Left || r.State == OrderState.Failed && r.Report is null;
+
+    /// <summary>Queues order id of journal again from its start, when it is left or failed with no result; refused for any other order.</summary>
     public static int Again(TextWriter output, OrderJournal journal, string id)
     {
         if (Find(output, journal, id) is not { } r) return 1;
-        if (r.State != OrderState.Left) { output.WriteLine($"nst: order {r.Id} is {r.State}, not left; only a left order is handed again"); return 1; }
-        journal.Put(r with { State = OrderState.Queued, Mark = 0, HandedAt = null, SendFailedAt = null, Announced = false, Reported = false, Waited = false, Reason = null });
-        output.WriteLine($"order [{r.Id}]: queued again; the chat tab's handoff hands it on");
+        if (!Again(r))
+        {
+            output.WriteLine($"nst: order {r.Id} is {r.State}{(r.State == OrderState.Failed ? " with a result" : "")}; only a left order, or a failed one that ended with no result, is handed again");
+            return 1;
+        }
+        var was = r.State;
+        journal.Put(r with { State = OrderState.Queued, Mark = 0, HandedAt = null, SendFailedAt = null, Announced = false, Reported = false, Waited = false, Reason = null, Tries = 0, Returns = 0, Removing = false });
+        output.WriteLine($"order [{r.Id}]: {was.ToString().ToLowerInvariant()}, queued again; the chat tab's handoff hands it on");
         return 0;
     }
 
-    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order out with a consumer has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that only waits in the main's queue behind the order it works on is cancelled in the journal alone, and the one it works on is cancelled by a line to the main to drop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
     public static int Cancel(TextWriter output, string id, string reason)
     {
         var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
-        return Cancel(output, new OrderJournal(OrderJournal.Of(session)), id, reason, label => EndConsumer(session, label), ConsumerWork.Of);
+        return Cancel(output, new OrderJournal(OrderJournal.Of(session)), id, reason, label => EndConsumer(session, label), ConsumerWork.Of, (label, text) => SendMain(session, label, text));
     }
 
     /// <summary>Marks order id of journal Cancelled for reason, with no consumer to end; refused for a done order.</summary>
@@ -587,13 +596,16 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Cancels order id of journal for reason, so its work stops: an order out with a consumer has end close that consumer's tab
     /// first, and stays as it is when end says why it could not; then work reads what the consumer did in its folder since it was handed
     /// the order, which is printed and kept with the order, and its worktree is left for the handoff to remove. Refused for a done order.</summary>
-    /// <remarks>Nothing the consumer pushed is reverted: it is only named, so the producer takes it back on purpose.</remarks>
-    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason, Func<string, string?> end, Func<string, DateTimeOffset?, string?> work)
+    /// <remarks>Nothing the consumer pushed is reverted: it is only named, so the producer takes it back on purpose. An order out with a
+    /// repository's consumer main goes through OnMain instead, so cancelling it never ends the main's other orders; send hands that main
+    /// a line, null once it took it, else why.</remarks>
+    public static int Cancel(TextWriter output, OrderJournal journal, string id, string reason, Func<string, string?> end, Func<string, DateTimeOffset?, string?> work, Func<string, string, string?>? send = null)
     {
         if (Find(output, journal, id) is not { } r) return 1;
         if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} is done; a done order is not cancelled"); return 1; }
         if (reason.Trim().Length == 0) { output.WriteLine("nst: give the reason the order is cancelled"); return 1; }
         var consumer = r.State is OrderState.Handing or OrderState.Handed;
+        if (consumer && OrcaChain.IsMain(r.Tab)) return OnMain(output, journal, r, ChatWindow.Line(reason), end, work, send ?? ((_, _) => "nst reaches no consumer main from here"));
         string? done = null;
         if (consumer)
         {
@@ -609,11 +621,78 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         journal.Put(r with { State = OrderState.Cancelled, Reason = ChatWindow.Line(reason), Reported = true, Work = done, Removing = consumer });
         output.WriteLine($"order [{r.Id}]: cancelled: {ChatWindow.Line(reason)}");
-        if (!consumer) return 0;
+        if (!consumer) { output.WriteLine($"order [{r.Id}]: it was {r.State.ToString().ToLowerInvariant()} and out with no consumer, so nst cancelled it in the journal alone"); return 0; }
         output.WriteLine($"order [{r.Id}]: its consumer tab {Label(r)} was closed, and its consumer with it");
         if (done is not null) foreach (var line in done.Split('\n')) output.WriteLine($"order [{r.Id}]: consumer's work: {ChatWindow.Line(line)}");
         output.WriteLine($"order [{r.Id}]: the chat tab's handoff removes its worktree {r.Folder} as a finished worker's, when it holds no uncommitted change and no commit missing from origin; nst reverted nothing");
         return 0;
+    }
+
+    /// <summary>Cancels order r, out with the repository's consumer main in tab r.Tab, for reason, so the main's other orders go on: one
+    /// that only waits in the main's queue is cancelled in the journal alone; the one the main works on is cancelled by send handing the
+    /// main a line to drop that work and go on with its next order, or, when no other order stands on the main, by end closing its tab
+    /// as order-cancel closes a consumer's own tab. Either way it stays as it is when the main could not be reached.</summary>
+    /// <remarks>The main takes its orders one at a time in the order they were handed to it, so the one it works on is the earliest
+    /// handed of the orders still out with it.</remarks>
+    static int OnMain(TextWriter output, OrderJournal journal, OrderRecord r, string reason, Func<string, string?> end, Func<string, DateTimeOffset?, string?> work, Func<string, string, string?> send)
+    {
+        var tab = r.Tab!;
+        var on = journal.Records().Where(x => x.Tab == tab && x.State is OrderState.Queued or OrderState.Handing or OrderState.Handed).ToList();
+        var others = on.Where(x => x.Id != r.Id).Select(x => x.Id.ToString(CultureInfo.InvariantCulture)).ToList();
+        var working = on.Where(x => x.State is OrderState.Handing or OrderState.Handed).OrderBy(x => x.HandedAt ?? DateTimeOffset.MaxValue).ThenBy(x => x.Id).First();
+        if (working.Id != r.Id)
+        {
+            journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true });
+            output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
+            output.WriteLine($"order [{r.Id}]: it only waited in consumer main {tab}'s queue behind order {working.Id}, the one it works on, so nst cancelled it in the journal alone; {tab} stays open for orders {string.Join(", ", others)}");
+            return 0;
+        }
+        if (others.Count > 0)
+        {
+            var line = $"order [{r.Id}] is cancelled by the producer: {reason}. Drop that work now: do no more of it, commit or push nothing more for it, tell no result for it, and go on with your next order.";
+            if (send(tab, line) is { } why)
+            {
+                output.WriteLine($"nst: order {r.Id} is not cancelled: its consumer main {tab} took no line ({ChatWindow.Line(why)}), so it may still work on it; {tab} was left open, since orders {string.Join(", ", others)} stand on it");
+                return 1;
+            }
+            r = journal.Records().First(x => x.Id == r.Id);
+            if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} ended done before its consumer main {tab} read the cancel; it stays done"); return 1; }
+            var did = work(r.Folder, r.HandedAt ?? r.Opened);
+            journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true, Work = did });
+            output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
+            output.WriteLine($"order [{r.Id}]: it was the order consumer main {tab} works on, so nst told {tab} to drop that work and go on with its next order; {tab} stays open for orders {string.Join(", ", others)}");
+            if (did is not null) foreach (var l in did.Split('\n')) output.WriteLine($"order [{r.Id}]: consumer's work: {ChatWindow.Line(l)}");
+            output.WriteLine($"order [{r.Id}]: nst reverted nothing and removes no folder, since {tab} goes on");
+            return 0;
+        }
+        if (end(tab) is { } gone)
+        {
+            output.WriteLine($"nst: order {r.Id} is not cancelled: its consumer main tab {tab} could not be closed ({ChatWindow.Line(gone)}), so its consumer may still work");
+            return 1;
+        }
+        r = journal.Records().First(x => x.Id == r.Id);
+        if (r.State == OrderState.Done) { output.WriteLine($"nst: order {r.Id} ended done before its consumer main tab closed; it stays done"); return 1; }
+        var done = work(r.Folder, r.HandedAt ?? r.Opened);
+        journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true, Work = done, Removing = true });
+        output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
+        output.WriteLine($"order [{r.Id}]: it was the order consumer main {tab} works on and no other order stood on {tab}, so nst closed {tab}, and its consumer with it");
+        if (done is not null) foreach (var l in done.Split('\n')) output.WriteLine($"order [{r.Id}]: consumer's work: {ChatWindow.Line(l)}");
+        output.WriteLine($"order [{r.Id}]: the chat tab's handoff removes its worktree {r.Folder} as a finished worker's, when it holds no uncommitted change and no commit missing from origin; nst reverted nothing");
+        return 0;
+    }
+
+    /// <summary>Hands text to the consumer main in the Orca tab labelled label of session, through its inbox as an order reaches it;
+    /// null once it took it, else why.</summary>
+    static string? SendMain(string session, string label, string text)
+    {
+        try
+        {
+            if (InOrca(session, Settings.Machine()) is not { } tabs) return "the producer runs in no Orca tab, so nst reaches no consumer main";
+            if (tabs.Find(label) is not { } agent) return $"{label} is not open in Orca";
+            agent.Send(text);
+            return null;
+        }
+        catch (InvalidOperationException e) { return e.Message; }
     }
 
     /// <summary>Closes every tab labelled label in session and waits until none is open; null once none is, else why.</summary>
@@ -1082,8 +1161,22 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (orders.Any(x => x.Id != o.Id && Same(x.Folder, o.Folder) && x.State is OrderState.Queued or OrderState.Handing or OrderState.Handed)) return;
         try { if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return; }
         catch (InvalidOperationException) { return; }
+        CloseEditors(o);
         tabs.Close(Label(o));
         Remove(o);
+    }
+
+    /// <summary>Closes the hidden Unity editors nst started on o's worktree or a Unity project inside it, as unity-close does, before
+    /// its tabs close and it is removed, since a worktree an editor runs in cannot be removed and the editor holds memory; one line
+    /// per step. None is no line.</summary>
+    void CloseEditors(OrderRecord o)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var said = new StringWriter();
+        try { UnityActions.CloseIn(said, o.Folder); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { said.WriteLine($"its hidden editor could not be closed: {e.Message}"); }
+        foreach (var line in said.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            Show($"nst: order {o.Id}: {ChatWindow.Line(line)}\n");
     }
 
     /// <summary>Removes o's worktree, whose worker's tab closed, and keeps its branch, when it is a linked worktree no other order's
@@ -1099,6 +1192,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         try
         {
             if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return;
+            CloseEditors(o);
             // An empty shell tab left in the worktree, such as the one Orca opens in a new worktree, holds no work and closes; a tab an
             // agent runs in stays, and so does its worktree.
             foreach (var t in tabs.Terminals(o.Folder).Where(t => t.Agent.Length == 0)) tabs.CloseTerminal(t.Handle);

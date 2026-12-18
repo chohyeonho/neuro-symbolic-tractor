@@ -1,0 +1,173 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+
+namespace Nst;
+
+/// <summary>Closes the hidden Unity editors nst started, so a finished order's or worker's editor gives its memory back: one on a
+/// checkout by hand, those in a worktree before it is cleared, and those in worktrees no work stands in when an editor start lacks memory.</summary>
+/// <remarks>An editor counts as nst's only when its command line opens the checkout and logs to nst's own log under its state, as
+/// Start writes it; no other editor is touched.</remarks>
+public static partial class UnityActions
+{
+    /// <summary>The code the pipeline server's script eval runs to quit the editor: the exit waits for the next editor update, so the
+    /// server answers first and the editor then saves nothing and ends as when its window closes.</summary>
+    const string QuitCode = "UnityEditor.EditorApplication.delayCall += () => UnityEditor.EditorApplication.Exit(0); return \"quitting\";";
+
+    /// <summary>How long nst waits on the server's answer to the quit call.</summary>
+    static readonly TimeSpan QuitAskTimeout = TimeSpan.FromSeconds(15);
+
+    [NstAction("unity-close", "end the hidden Unity editor nst started on a checkout, so its memory comes back: checkout is the Unity project's folder, a full path; its pipeline server is asked to quit first, and an editor not gone within UnityCloseWaitMs has its process ended; prints one line per step and the free memory after; an editor nst did not start is never touched, and when nst started none there that still runs it says so in one line and ends 0", 8)]
+    public static int Close(TextWriter output, string checkout)
+    {
+        if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-close runs only on Windows, where the hidden editor starts"); return 1; }
+        var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
+        var pids = NstEditors(project);
+        if (pids.Count == 0) { output.WriteLine($"nst started no editor on {project} that still runs, so there is nothing to close"); return 0; }
+        var ok = true;
+        foreach (var pid in pids) ok &= Quit(output, project, pid);
+        output.WriteLine(FreeLine());
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>Closes every hidden editor nst started on folder or on a Unity project inside it, as unity-close does, before the
+    /// worktree folder is cleared; writes nothing when there is none.</summary>
+    public static void CloseIn(TextWriter output, string folder)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var found = AllNstEditors().Where(e => Within(e.Project, root)).ToList();
+        if (found.Count == 0) return;
+        foreach (var (pid, project) in found) Quit(output, project, pid);
+        output.WriteLine(FreeLine());
+    }
+
+    /// <summary>When memory is short for a start on project: closes every hidden editor nst started whose checkout lies in a linked
+    /// worktree that no Queued, Handing or Handed order and no Orca tab with an agent stands in, one line each; returns how many went.</summary>
+    static int CloseIdle(TextWriter output, string project)
+    {
+        var editors = AllNstEditors().Where(e => !string.Equals(e.Project, project, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (editors.Count == 0) return 0;
+        if (Busy(output) is not { } busy) return 0;
+        var closed = 0;
+        foreach (var (pid, other) in editors)
+        {
+            if (WorktreeOf(other) is not { } tree) continue;
+            if (busy.Any(b => Within(b, tree) || Within(tree, b))) continue;
+            output.WriteLine($"memory is short, so the editor nst started on {other} (pid {pid}) is closed: its worktree {tree} has no working order or worker");
+            if (Quit(output, other, pid)) closed++;
+        }
+        return closed;
+    }
+
+    /// <summary>The folders work stands in: each Queued, Handing or Handed order's folder in every order journal under nst's state,
+    /// and each folder of an Orca terminal an agent runs in; null after one line saying why when Orca's terminals cannot be listed,
+    /// so no editor is closed on a guess.</summary>
+    static List<string>? Busy(TextWriter output)
+    {
+        var folders = new List<string>();
+        foreach (var (_, journal) in OrderJournal.Earlier(""))
+        {
+            try { folders.AddRange(journal.Records().Where(r => r.State is OrderState.Queued or OrderState.Handing or OrderState.Handed).Select(r => Norm(r.Folder))); }
+            catch (InvalidOperationException e) { output.WriteLine($"an order journal could not be read, so no idle editor is closed: {e.Message}"); return null; }
+        }
+        try
+        {
+            var orca = new OrcaCli(OrcaCli.Installed, Settings.Positive("HerdrTimeoutMs"));
+            foreach (var t in OrcaCli.Items(orca.Call("terminal", "list"), "terminals"))
+            {
+                var path = OrcaCli.Text(t, "worktreePath");
+                var agent = t["agentIdentity"] is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : t["agentIdentity"] is null ? "" : "agent";
+                if (path.Length > 0 && agent.Length > 0) folders.Add(Norm(path));
+            }
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            output.WriteLine($"Orca's terminals could not be listed, so no idle editor is closed: {e.Message}");
+            return null;
+        }
+        return folders;
+    }
+
+    static string Norm(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+
+    /// <summary>Whether path is root or lies inside it.</summary>
+    static bool Within(string path, string root) =>
+        string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The linked worktree project lies in: the nearest folder up from it whose .git is a file, or null when the nearest
+    /// .git is a repository's own folder or there is none.</summary>
+    static string? WorktreeOf(string project)
+    {
+        for (var dir = new DirectoryInfo(project); dir is not null; dir = dir.Parent)
+        {
+            var git = Path.Combine(dir.FullName, ".git");
+            if (File.Exists(git)) return Norm(dir.FullName);
+            if (Directory.Exists(git)) return null;
+        }
+        return null;
+    }
+
+    /// <summary>Every running Unity editor nst started, with the project it opened: each whose command line logs to nst's own logs folder.</summary>
+    static List<(int Pid, string Project)> AllNstEditors()
+    {
+        var logs = $"-logFile \"{Path.Combine(StateDir(), "unity-logs")}{Path.DirectorySeparatorChar}";
+        const string opens = "-projectPath \"";
+        var found = new List<(int, string)>();
+        foreach (var process in Process.GetProcessesByName("Unity"))
+            using (process)
+            {
+                var line = CommandLine(process.Id);
+                if (!line.Contains(logs, StringComparison.OrdinalIgnoreCase)) continue;
+                var at = line.IndexOf(opens, StringComparison.OrdinalIgnoreCase);
+                if (at < 0) continue;
+                var start = at + opens.Length;
+                var end = line.IndexOf('"', start);
+                if (end <= start) continue;
+                found.Add((process.Id, Norm(line[start..end])));
+            }
+        return found;
+    }
+
+    /// <summary>Ends the editor pid nst started on project: asks its pipeline server to quit, waits UnityCloseWaitMs, and ends the
+    /// process when it has not gone; one line per step. False when it could not be ended.</summary>
+    static bool Quit(TextWriter output, string project, int pid)
+    {
+        var asked = false;
+        if (Up(project) is { } server && server.Pid == pid)
+        {
+            using var http = new HttpClient { Timeout = QuitAskTimeout };
+            var reply = Exec(http, server, "script eval", new JsonObject { ["code"] = QuitCode, ["timeout"] = 10 });
+            asked = true;
+            var said = reply is null ? "no answer, as when it ends before answering"
+                : reply["success"] is JsonValue ok && ok.TryGetValue<bool>(out var yes) && yes ? "it answered that it quits" : Said(reply);
+            output.WriteLine($"asked the pipeline server of the editor nst started on {project} (pid {pid}, port {server.Port}) to quit: {said}");
+        }
+        else output.WriteLine($"the editor nst started on {project} (pid {pid}) has no pipeline server up, so its process is ended without asking");
+        var wait = Settings.Positive("UnityCloseWaitMs");
+        try
+        {
+            using var editor = Process.GetProcessById(pid);
+            if (asked && editor.WaitForExit(wait)) { output.WriteLine($"the editor (pid {pid}) quit"); return true; }
+            editor.Kill(entireProcessTree: true);
+            if (!editor.WaitForExit(EndWaitMs)) { output.WriteLine($"the editor (pid {pid}) was told to end but still runs after {EndWaitMs / 1000} s"); return false; }
+            output.WriteLine(asked ? $"the editor (pid {pid}) had not quit within {wait / 1000} s, so its process was ended" : $"the editor (pid {pid}) was ended");
+            return true;
+        }
+        catch (ArgumentException) { output.WriteLine($"the editor (pid {pid}) is gone"); return true; }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            if (!Runs(pid)) { output.WriteLine($"the editor (pid {pid}) is gone"); return true; }
+            output.WriteLine($"the editor (pid {pid}) could not be ended: {e.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>The physical memory free now in MB, or null when Windows does not say.</summary>
+    static ulong? FreeMb()
+    {
+        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref memory) ? memory.AvailPhys / (1024 * 1024) : null;
+    }
+
+    static string FreeLine() => FreeMb() is { } free ? $"{free} MB of memory is free now" : "the free memory could not be read";
+}
