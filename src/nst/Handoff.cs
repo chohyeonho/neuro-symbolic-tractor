@@ -1578,7 +1578,7 @@ public sealed class ProducerInbox(IChatPane log, Action<string> tell) : IChatPan
 /// <summary>The one-line channel between the agents of the session, as the handoff uses it: a line typed into another agent's pane, then Enter.</summary>
 public static class Tell
 {
-    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input", 3)]
+    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input; a report under an output/reports/ folder is told only once report-check passes it, and is then put into the reading list of the .wiki it lies in, wiki/안 읽은 문서.md, at its bottom before the hidden layer as an unchecked line with its title (its # line, else its file name without the date prefix) and its gist (its first > quote line, else its first sentence), unless a link there names it already, checked or not", 3)]
     public static int Run(TextWriter output, string tab, string file)
     {
         var machine = Settings.Machine();
@@ -1593,7 +1593,8 @@ public static class Tell
             });
         if (Handoff.InOrca(session, machine) is { } tabs)
             return Send(output, tab, file, line => (tabs.Find(tab) ?? throw new InvalidOperationException($"no tab {tab} is open in Orca")).Send(line));
-        return Send(output, tab, file, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
+        // Herdr is found only when the line is sent, so a report is checked, and listed, before a missing Herdr is told.
+        return Send(output, tab, file, line => new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send(line));
     }
 
     /// <summary>Sends the full path of the result document file to the agent of tab through send; the chat tab is the owner's and takes none.</summary>
@@ -1607,7 +1608,12 @@ public static class Tell
         catch (ArgumentException) { path = file; }
         if (!File.Exists(path)) { output.WriteLine($"nst: no file {ChatWindow.Line(path)}"); return 1; }
         // A report under an output/reports/ folder counts as done only once it ends with its 문제 section.
-        if (ReportShape.IsReport(path) && ReportShape.Refusal(File.ReadAllText(path)) is { } why) { output.WriteLine($"nst: not told: {why}"); return 1; }
+        if (ReportShape.IsReport(path))
+        {
+            if (ReportShape.Refusal(File.ReadAllText(path)) is { } why) { output.WriteLine($"nst: not told: {why}"); return 1; }
+            // A report that is done goes into the owner's reading list, so none is left out though no session lists it.
+            output.WriteLine(ReadingList.Add(path));
+        }
         try { send(path); }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         output.WriteLine($"told {tab}");
