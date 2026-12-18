@@ -364,7 +364,7 @@ public static partial class UnityActions
                 {
                     var members = queued.Count(t => Text(t.Ticket["phase"]) == "batched");
                     var ahead = queued.Take(place).Count(t => Text(t.Ticket["phase"]) != "batched");
-                    output.WriteLine($"waiting in the check queue of {spot.Main}: place {members + ahead + 1} of {queued.Count}, behind the batch {Short(id)} of {members} call{(members == 1 ? "" : "s")} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
+                    output.WriteLine($"{Harness.QueueWaitLead}{spot.Main}: place {members + ahead + 1} of {queued.Count}, behind the batch {Short(id)} of {members} call{(members == 1 ? "" : "s")} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
                     if (Rouse(spot.Project) is { } said) output.WriteLine($"the check editor was not running, so it was started: {said}");
                     return 1;
                 }
@@ -372,7 +372,7 @@ public static partial class UnityActions
             else if (place > 0)
             {
                 var first = queued[0].Ticket;
-                output.WriteLine($"waiting in the check queue of {spot.Main}: place {place + 1} of {queued.Count}, behind {Text(first["what"])} of {Text(first["worker"])} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
+                output.WriteLine($"{Harness.QueueWaitLead}{spot.Main}: place {place + 1} of {queued.Count}, behind {Text(first["what"])} of {Text(first["worker"])} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
                 if (Rouse(spot.Project) is { } said) output.WriteLine($"the check editor was not running, so it was started: {said}");
                 return 1;
             }
