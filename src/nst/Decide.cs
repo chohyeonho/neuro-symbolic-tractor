@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace Nst;
 
 /// <summary>The owner's decision list in Home's wiki, changed only by nst code, so no engine writes its Markdown, keys or marks:
-/// decide keeps a decision a session made by its own recommendation, tick and untick set one option's box, settle drops a decided
+/// decide keeps a decision a session made by its own recommendation, ask puts a question that waits on his tick, tick and untick set one option's box, settle drops a decided
 /// entry, and Ticks hands the producer the boxes whose tick changed since its last turn.</summary>
 /// <remarks>The list's form: under a <c>## </c> section, an item line <c>- **&lt;title&gt;**: &lt;source&gt;</c>, then one option
 /// line per choice, indented by a tab or spaces, <c>- [ ] &lt;key&gt; &lt;text&gt;</c> or <c>- [x] &lt;key&gt; &lt;text&gt;</c>, where
@@ -65,6 +65,20 @@ public static class Decide
 
     /// <summary>Where decide, decided and the decided input of order and say put a decision, for their help.</summary>
     public const string Routing = "when the changes are all 없음 or all the same, the decision is inner to the work and stays out of his decision list: it is written under ## 속 사정 결정 in the result document of the order (for decide and decided, the order worked in the current folder), else in decisions-internal.md beside nst's machine file; else it goes into his decision list under 추천대로 하고 있는 것 with each change next to its option, so he can look back at it and tick another option";
+
+    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it: what is the question, recommended the option you recommend, others the other options, one per line, or none, why what the choice is for; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
+    public static int AskAction(TextWriter output, string what, string recommended, string others, string why, string list = "")
+    {
+        var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
+        if (Unfit(new(what, recommended, options, why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
+        list = List(list);
+        IReadOnlyList<string> entry;
+        try { entry = Ask(list, what, recommended, options, why, DateTime.Now, "nst ask"); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was written"); return 1; }
+        output.WriteLine($"nst added to {list}, under {Waiting}:");
+        foreach (var line in entry) output.WriteLine(line);
+        return 0;
+    }
 
     /// <summary>How the decided input of order and say is written, for their help.</summary>
     public const string DecidedInput = "decided, the decisions you made by your own recommendation for this work: none, or for each a block of lines what: what was decided, taken: the option you took, then change: what 현호님 sees or uses differently with it, others: an option you did not take, then change: the same for it (one others and change pair per option), why: the reason, the blocks apart by a blank line; write change: 없음 where nothing he sees or uses changes; " + Routing + "; nst writes each before anything else and prints its keys; write each in plain Korean, since he reads them";
@@ -227,7 +241,7 @@ public static class Decide
     /// <summary>What the order's task tells its consumer of the decisions it makes itself, after the line naming its result document.</summary>
     public const string ForConsumer = "A decision you make by your own recommendation: give decide, per option, what 현호님 sees or uses differently with it (changes), 없음 where nothing changes for him, as for which branch to push to or how to sort old records; one whose changes are all 없음 or all the same stays out of his list and nst writes it into this result document under ## " + InnerSection + ", so when you write the result document, keep that section.";
 
-    /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw and draft-request reads, for their help.</summary>
+    /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw, draft-request and ask reads, for their help.</summary>
     public const string OtherList = "; list, a decision list file, works on that file instead of his, such as a copy in a test home";
 
     /// <summary>The full path of the decision list a call names, or his own when list is empty, so a check works on a copy and
