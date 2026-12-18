@@ -17,6 +17,10 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The role nst agent takes for a consumer that only researches: a consumer in all but its engine, which is SonnetProgram.</summary>
     public const string ResearchRole = "research";
 
+    /// <summary>The role nst agent takes for a producer's worker opened in a tab of its own, as a producer in Orca opens each: it gets the
+    /// plain prompt an in-process worker gets, no opening turn, and answers its one task; research-worker runs it on SonnetProgram.</summary>
+    public const string WorkerRole = "worker", ResearchWorkerRole = "research-worker";
+
     /// <summary>The argument with which the producer says, as it opens a consumer or a worker, that it only researches.</summary>
     public const string ResearchFlag = "--research";
 
