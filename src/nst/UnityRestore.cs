@@ -135,7 +135,7 @@ public static partial class UnityActions
     }
 
     /// <summary>A process's command line, read with NtQueryInformationProcess, or empty when it cannot be read.</summary>
-    static string CommandLine(int pid)
+    internal static string CommandLine(int pid)
     {
         var handle = OpenProcess(QueryLimitedInformation, false, pid);
         if (handle == IntPtr.Zero) return "";
