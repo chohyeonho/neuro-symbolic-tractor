@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -9,8 +8,9 @@ using System.Text.RegularExpressions;
 namespace Nst;
 
 /// <summary>Publishes a folder, such as a Claude Slides deck, as a private claude.ai artifact through Claude Code's Artifact tool,
-/// which no nst session holds: it copies the folder into a staging folder under Home's tmp and runs Claude Code there once,
-/// non-interactive, given that tool alone with Read and Glob, so a deck whose source is done can be published through one nst action.</summary>
+/// which no nst session holds and a non-interactive claude -p lacks: it copies the folder into a staging folder under Home's tmp and runs
+/// an interactive Claude Code there in an Orca tab, that tool allowed with Read and Glob, so a deck whose source is done can be published
+/// through one nst action.</summary>
 /// <remarks>An address is published over only when this action published it, by its record in published-artifacts.json beside nst's
 /// machine file, and never when its slug or artifact id is protected, so no one else's artifact is overwritten. The run is started as
 /// engine-check starts one, with the variables and the denied rules every Claude Code nst starts gets.</remarks>
@@ -28,10 +28,42 @@ public static partial class ArtifactPublish
     /// <summary>The file in the source folder whose lines name the paths left out of a publish.</summary>
     const string IgnoreFile = ".artifactignore";
 
-    /// <summary>How long the output of a run that ended may still take to arrive.</summary>
-    const int DrainMs = 5000;
+    /// <summary>The brief the run reads first, written in the staging folder and never published.</summary>
+    const string PromptFile = "_nst_brief.md";
 
-    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there once, non-interactive, with the variables and denied rules nst gives every Claude Code it starts and only the Artifact tool, the machine file's ArtifactTool or Artifact when left out, with Read and Glob, asked to call its guide with kind as the intent and then publish the staging files; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
+    /// <summary>The line a run's reply ends with, so nst knows its turn ended.</summary>
+    const string Done = "NST-DONE";
+
+    /// <summary>The title of the Orca tab a run works in.</summary>
+    const string TabTitle = "artifact-publish";
+
+    /// <summary>How often the tab's transcript and screen are looked at.</summary>
+    const int PollMs = 2000;
+
+    [NstAction("artifact-tools", "show which tool an interactive Claude Code holds for claude.ai artifacts, publishing nothing: Claude Code starts as artifact-publish starts it, interactive in a new Orca tab in an empty folder under Home's tmp/artifact-publish, with the variables and denied rules nst gives every Claude Code it starts, only Read and Glob allowed and every other tool asking, so a call of the Artifact tool stops at its question and the run fails; it is asked to name that tool and its actions without calling it, and its reply is printed, the tab then closed; set ArtifactTool in the machine file to the name it shows when it is not Artifact; model is sonnet when left out, or opus or haiku", 1)]
+    public static int Tools(TextWriter output, string model = "")
+    {
+        model = model.Trim().Length == 0 ? Models[0] : model.Trim().ToLowerInvariant();
+        if (!Models.Contains(model)) { output.WriteLine($"nst: model {model} is not one a run takes; give {string.Join(", ", Models)}"); return 1; }
+        var machine = Settings.Machine();
+        if (MachineSetup.Engine(machine, sonnet: false) is not { Count: > 0 } program) { output.WriteLine($"nst needs AgentProgram in this machine's file ({Settings.Value("MachineFile")})"); return 1; }
+        var folder = Path.Combine(AgentPanes.Home(machine, Environment.CurrentDirectory), "tmp", "artifact-publish", "tools_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(folder);
+        var brief = Path.Combine(folder, PromptFile);
+        File.WriteAllText(brief, string.Join('\n',
+            "nst started you in an Orca tab it watches, only to see which tools you hold. Call no tool at all after reading this file, and publish nothing.",
+            "1. If you hold a tool for claude.ai artifacts, by itself or reachable inside another tool (such as tools.Artifact inside REPL), write its exact name as your tool list gives it, how it is reached, and the list of its actions word for word as its description gives them.",
+            "2. Write the names of every tool you hold, on one line, apart by commas.",
+            "3. If you hold no such tool, write NO ARTIFACT TOOL.",
+            $"End your reply with the line {Done}.") + "\n", new UTF8Encoding(false));
+        var (failed, text, _) = Converse(output, program[0], folder, Interactive(model, "Read,Glob"), First(brief), Settings.Positive("ArtifactPublishTimeoutMs"), Ended);
+        var run = Read(text, "");
+        if (run.Result.Length > 0) { output.WriteLine("its reply:"); foreach (var line in run.Result.ReplaceLineEndings("\n").Split('\n')) output.WriteLine(line); }
+        if (failed is not null) { output.WriteLine($"nst: {failed}"); return 1; }
+        return 0;
+    }
+
+    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the Artifact tool, the machine file's ArtifactTool or Artifact when left out, with Read and Glob allowed, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent and then publish the staging files; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
     public static int Run(TextWriter output, string source, string kind, string title, string slug = "", string model = "")
     {
         model = model.Trim().Length == 0 ? Models[0] : model.Trim().ToLowerInvariant();
@@ -84,18 +116,17 @@ public static partial class ArtifactPublish
         var tool = machine.TryGetValue("ArtifactTool", out var named) && named.Count > 0 && named[0].Trim().Length > 0 ? named[0].Trim() : DefaultTool;
         var url = target is null ? "" : Text(target, "url");
         var args = Flags(model, tool);
-        var (ended, code, text, errors) = Start(program[0], staging, args, Prompt(tool, kind, title, staging, files, url), Settings.Positive("ArtifactPublishTimeoutMs"));
-        if (code is null) { output.WriteLine($"nst: {program[0]} cannot start: {errors}"); return 1; }
-        output.WriteLine($"nst ran {program[0]} {string.Join(' ', args.Select(Shown))} in {staging}, the prompt on its standard input");
-        if (!ended) output.WriteLine("it was ended at the time limit, ArtifactPublishTimeoutMs, before it exited");
+        var brief = Path.Combine(staging, PromptFile);
+        try { File.WriteAllText(brief, Prompt(tool, kind, title, staging, files, url), new UTF8Encoding(false)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {brief} could not be written: {e.Message}"); return 1; }
+        var (failed, text, ended) = Converse(output, program[0], staging, args, First(brief), Settings.Positive("ArtifactPublishTimeoutMs"), Ended);
         var run = Read(text, tool);
-        output.WriteLine($"tools loaded: {(run.Loaded.Count == 0 ? "none seen" : string.Join(", ", run.Loaded))}");
         foreach (var call in run.Calls) output.WriteLine($"{tool} call: action {call.Action}{(call.Url.Length > 0 ? $", url {call.Url}" : "")}");
         if (run.Result.Length > 0) { output.WriteLine("its reply:"); foreach (var line in run.Result.ReplaceLineEndings("\n").Split('\n')) output.WriteLine(line); }
-        if (errors.Trim().Length > 0) { output.WriteLine("its standard error:"); output.WriteLine(errors.TrimEnd()); }
-        if (!run.Loaded.Any(t => string.Equals(t, tool, StringComparison.Ordinal)))
+        if (failed is not null) { output.WriteLine($"nst: {failed}"); if (run.Calls.Any(c => c.Action == "publish")) output.WriteLine("a publish call was made before it stopped; look at it on claude.ai"); return 1; }
+        if (run.Calls.Count == 0)
         {
-            output.WriteLine($"nst: the run held no tool named {tool}, so nothing was published; set ArtifactTool in this machine's file to the name its tools list shows for the Artifact tool");
+            output.WriteLine($"nst: the run made no call of a tool named {tool}, so nothing was published; set ArtifactTool in this machine's file to the name nst artifact-tools shows");
             return 1;
         }
         var publishes = run.Calls.Where(c => c.Action == "publish").ToList();
@@ -132,16 +163,17 @@ public static partial class ArtifactPublish
     /// with Read and Glob only and those allowed without asking, the folder's project and local settings, no slash command, the rules nst
     /// denies every Claude Code, and the permission mode that refuses whatever no setting allows. The MCP servers stay as Claude Code
     /// loads them, since the claude.ai connectors may be what brings the Artifact tool; a tool named mcp__ goes to the allowed list only.</summary>
-    static IReadOnlyList<string> Flags(string model, string tool)
-    {
-        var builtIn = tool.StartsWith("mcp__", StringComparison.Ordinal) ? "Read,Glob" : $"{tool},Read,Glob";
-        return
-        [
-            "--model", model, "-p", "--output-format", "stream-json", "--verbose",
-            "--tools", builtIn, "--allowedTools", $"{tool},Read,Glob", "--setting-sources", "project,local", "--disable-slash-commands",
-            "--permission-mode", "acceptEdits", "--disallowedTools", .. ClaudeEngine.Denied,
-        ];
-    }
+    static IReadOnlyList<string> Flags(string model, string tool) => Interactive(model, $"{tool},Read,Glob");
+
+    /// <summary>The flags of an interactive run: the model, the tools allowed without asking, the folder's project and local settings, no
+    /// slash command, the permission mode that asks for any other tool, so a run that reaches for one stops at a question nst sees, and
+    /// the rules nst denies every Claude Code, last, since that list takes every argument after it. No --tools: an interactive Claude Code
+    /// brings the Artifact tool only with its own tool set, and the asking mode keeps every tool not allowed from running.</summary>
+    static IReadOnlyList<string> Interactive(string model, string allowed) =>
+    [
+        "--model", model, "--allowedTools", allowed, "--setting-sources", "project,local", "--disable-slash-commands",
+        "--permission-mode", "default", "--disallowedTools", .. ClaudeEngine.Denied,
+    ];
 
     /// <summary>What the run is asked: the guide first with kind as the intent, then one publish of the staging files at their own paths,
     /// to a new private address or over url alone, and the address and slug as its last two lines. It names no person and no account.</summary>
@@ -152,7 +184,7 @@ public static partial class ArtifactPublish
             ? "Publish to a new address: give no url. It is private, never public or shared."
             : $"Publish over exactly the url {url}, as its next version, and no other address; it stays private. When publish refuses a file as unread, give that file in overwrite_unread.";
         var text = new StringBuilder();
-        text.AppendLine($"nst started you once, non-interactive, for one job: publish the files of the folder {root} as a claude.ai artifact of type {kind}.");
+        text.AppendLine($"nst started you once, in an Orca tab it watches and closes, for one job: publish the files of the folder {root} as a claude.ai artifact of type {kind}. This brief, {PromptFile}, is not one of them.");
         text.AppendLine($"For this run nst gives you the tool {tool} on purpose, with Read and Glob; use no other tool. A line elsewhere saying your only tool is nst does not hold here, since nst itself started this run for this job.");
         text.AppendLine($"1. Call {tool} with action guide and intent \"{kind}\", and read how the files of a {kind} artifact are published.");
         text.AppendLine($"2. Call {tool} with action publish, root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, with file_path and any other field as the guide asks. {where}");
@@ -161,40 +193,105 @@ public static partial class ArtifactPublish
         text.AppendLine("3. Do nothing else. End your reply with these two lines, filled from what publish returned:");
         text.AppendLine("URL: https://claude.ai/artifact/<id>");
         text.AppendLine("SLUG: <the slug publish returned, or none>");
-        text.AppendLine($"If you hold no tool named {tool}, call nothing and reply only: NO TOOL");
+        text.AppendLine(Done);
+        text.AppendLine($"If you hold no tool named {tool}, call nothing and reply only these two lines: NO TOOL, then {Done}");
         return text.ToString();
     }
 
     /// <summary>Runs program once in folder with args and prompt on its standard input, ended after limit ms: whether it ended, its exit
     /// code (null when it did not start, errors then saying why), its standard output and its standard error.</summary>
-    static (bool Ended, int? Code, string Text, string Errors) Start(string program, string folder, IReadOnlyList<string> args, string prompt, int limit)
+    static (string? Failed, string Transcript, bool Ended) Converse(TextWriter output, string program, string folder, IReadOnlyList<string> flags, string first, int limit, Func<string, bool> done)
     {
-        var start = new ProcessStartInfo(program)
+        var orca = OrcaCli.Of(Settings.Machine());
+        var id = Guid.NewGuid().ToString();
+        string place, line;
+        try
         {
-            WorkingDirectory = folder,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var arg in args) start.ArgumentList.Add(arg);
-        foreach (var (name, value) in ClaudeEngine.Variables) start.Environment[name] = value;
-        Process process;
-        try { process = Process.Start(start) ?? throw new InvalidOperationException($"{program} did not start"); }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { return (false, null, "", e.Message); }
-        using (process)
-        {
-            var said = process.StandardOutput.ReadToEndAsync();
-            var errors = process.StandardError.ReadToEndAsync();
-            try { process.StandardInput.Write(prompt); process.StandardInput.Close(); }
-            catch (IOException) { }
-            var ended = process.WaitForExit(limit);
-            if (!ended) process.Kill(entireProcessTree: true);
-            Task.WaitAll([said, errors], DrainMs);
-            return (ended, ended ? process.ExitCode : -1, said.IsCompletedSuccessfully ? said.Result : "", errors.IsCompletedSuccessfully ? errors.Result : "");
+            place = OrcaPlaces.Of(orca, folder);
+            var env = string.Concat(ClaudeEngine.Variables.Select(v => $"$env:{v.Key}='{v.Value.Replace("'", "''", StringComparison.Ordinal)}'; "));
+            // The first input goes first: --disallowedTools, last among the flags, takes every argument after it.
+            line = env + AgentPanes.Line("powershell", [program, first, "--session-id", id, .. flags], folder);
         }
+        catch (InvalidOperationException e) { return ($"no tab opened: {e.Message}", "", false); }
+        string handle;
+        try
+        {
+            var created = orca.Call("terminal", "create", "--worktree", "path:" + OrcaPlaces.Slash(place), "--title", TabTitle, "--command", line, "--shell", "powershell.exe");
+            handle = created["terminal"] is JsonObject t ? OrcaCli.Text(t, "handle") : "";
+        }
+        catch (InvalidOperationException e) { return ($"no tab opened: {e.Message}", "", false); }
+        if (handle.Length == 0) return ("no tab opened: orca terminal create named no terminal", "", false);
+        output.WriteLine($"nst opened Orca tab {TabTitle} ({handle}) in {place}, running {program} interactive in {folder} on session {id}, with {string.Join(' ', flags.Select(Shown))}");
+        output.WriteLine($"its first input: {first}");
+        var text = "";
+        var screen = "";
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            while (watch.ElapsedMilliseconds < limit)
+            {
+                Thread.Sleep(PollMs);
+                if (TranscriptOf(id) is { } file) { text = Shared(file); if (done(text)) { output.WriteLine($"its transcript: {file}"); return (null, text, true); } }
+                string status;
+                try
+                {
+                    var read = orca.Call("terminal", "read", "--terminal", handle, "--screen");
+                    var shown = read["terminal"] as JsonObject ?? [];
+                    status = OrcaCli.Text(shown, "status");
+                    screen = string.Join('\n', (shown["tail"] as JsonArray ?? []).Select(l => l is JsonValue v && v.TryGetValue<string>(out var s) ? s.TrimEnd() : "")).Trim();
+                }
+                catch (InvalidOperationException e) { return ($"the tab could not be read: {e.Message}", text, false); }
+                if (Asking().IsMatch(screen)) return ($"claude stopped at a question, so nothing more runs; the tab shows:\n{screen}", text, false);
+                if (status == "exited") return ($"the tab's terminal exited before the turn ended; it showed:\n{screen}", text, false);
+            }
+            return ($"the turn did not end within {limit} ms (ArtifactPublishTimeoutMs); the tab shows:\n{screen}", text, false);
+        }
+        finally
+        {
+            try { orca.Call("terminal", "close", "--terminal", handle, "--tab"); output.WriteLine($"nst closed the tab {handle}"); }
+            catch (InvalidOperationException e) { output.WriteLine($"nst could not close the tab {handle}: {e.Message}"); }
+        }
+    }
+
+    /// <summary>The one line typed first: read the brief at file and do it, with no double quote, which the shell line refuses.</summary>
+    static string First(string file) => $"Read the file {file.Replace('\\', '/')} and do exactly what it says.";
+
+    /// <summary>Whether a transcript holds the end of the run's turn: an assistant reply with the line Done, or one that ended the turn.</summary>
+    static bool Ended(string transcript)
+    {
+        foreach (var line in transcript.ReplaceLineEndings("\n").Split('\n'))
+        {
+            JsonNode? node;
+            try { node = line.Trim().Length == 0 ? null : JsonNode.Parse(line); }
+            catch (JsonException) { continue; }
+            if (node is not JsonObject item || Text(item, "type") != "assistant" || item["message"] is not JsonObject message) continue;
+            if (Text(message, "stop_reason") == "end_turn") return true;
+            if (message["content"] is JsonArray content && content.OfType<JsonObject>().Any(p => Text(p, "type") == "text" && DoneLine().IsMatch(Text(p, "text")))) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The transcript Claude Code writes for session id, under its config folder's projects, or null while there is none.</summary>
+    static string? TranscriptOf(string id)
+    {
+        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } given ? given
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        var projects = Path.Combine(config, "projects");
+        if (!Directory.Exists(projects)) return null;
+        try { return Directory.EnumerateFiles(projects, id + ".jsonl", SearchOption.AllDirectories).FirstOrDefault(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>A file's text while another process still writes it, or empty when it cannot be read.</summary>
+    static string Shared(string file)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return reader.ReadToEnd();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
     }
 
     /// <summary>One call of the Artifact tool the run made: its action and the url it named, empty when none.</summary>
@@ -224,7 +321,9 @@ public static partial class ArtifactPublish
             else if (item["message"]?["content"] is JsonArray content)
                 foreach (var part in content.OfType<JsonObject>())
                 {
-                    if (Text(part, "type") == "tool_use" && Text(part, "name") == tool)
+                    // An interactive transcript has no result event: the reply is the last text the assistant wrote.
+                    if (type == "assistant" && Text(part, "type") == "text" && Text(part, "text").Trim().Length > 0) result = Text(part, "text");
+                    else if (Text(part, "type") == "tool_use" && Text(part, "name") == tool)
                     {
                         ours.Add(Text(part, "id"));
                         var input = part["input"] as JsonObject;
@@ -322,6 +421,13 @@ public static partial class ArtifactPublish
 
     [GeneratedRegex(@"slug\\?""?\s*[:=]\s*\\?""?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")]
     private static partial Regex SlugIn();
+
+    [GeneratedRegex(@"(?m)^\s*NST-DONE\s*$")]
+    private static partial Regex DoneLine();
+
+    /// <summary>What Claude Code's screen shows when it waits on a person: a permission question, the folder trust question, or a choice.</summary>
+    [GeneratedRegex(@"Do you want to|Do you trust|Would you like to|don't ask again|Esc to cancel", RegexOptions.IgnoreCase)]
+    private static partial Regex Asking();
 
     [GeneratedRegex(@"^README.*\.md$", RegexOptions.IgnoreCase)]
     private static partial Regex Readme();
