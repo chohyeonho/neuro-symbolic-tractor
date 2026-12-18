@@ -423,7 +423,7 @@ public static class Decide
                 if (ticked.Any(b => b.Recommends) || waiting)
                 {
                     // A ticked draft request is carried out here, so his tick is the one path a draft opens by; one that fails stays.
-                    var opened = waiting ? PrActions.Opened(title, ticked.Select(b => b.Text)) : null;
+                    var opened = waiting ? PrActions.Opened(title, ticked.Select(b => b.Text), list) : null;
                     if (opened is { Ok: false }) { work.Insert(0, $"- {title}: he ticked {named}, but {opened.Value.Said}; the entry stays ticked, so the next settle tries again"); continue; }
                     lines.RemoveRange(entry.Key, End(lines, entry.Key) - entry.Key);
                     var done = opened is { } o ? "; " + o.Said : waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "";
@@ -566,7 +566,7 @@ public static class Decide
             throw new InvalidOperationException(siblings.Any(b => b.Ticked)
                 ? $"the entry of {key} has a ticked option that is not its recommendation ({string.Join(", ", siblings.Where(b => b.Ticked).Select(b => b.Key))}); carry it out, then settle that key"
                 : $"no option of the entry of {key} is ticked, so it is not decided; an entry leaves the list only on his tick");
-        var opened = box.Section == Waiting ? PrActions.Opened(box.Title, siblings.Where(b => b.Ticked).Select(b => b.Text)) : null;
+        var opened = box.Section == Waiting ? PrActions.Opened(box.Title, siblings.Where(b => b.Ticked).Select(b => b.Text), list) : null;
         if (opened is { Ok: false }) throw new InvalidOperationException($"the entry of {key} stays: {opened.Value.Said}");
         var from = Owner(lines, box.Line);
         var to = End(lines, from);
