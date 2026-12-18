@@ -131,8 +131,10 @@ public static partial class UnityActions
         return code != 0 ? [] : said.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Length > 3 ? l[3..].Trim() : l.Trim()).ToList();
     }
 
-    /// <summary>How long a running batch whose callers stopped calling keeps the turn: twice a call's cap and five minutes, so a call
-    /// still running it keeps it. A waiting ticket and a batch's member keep their place an hour.</summary>
+    /// <summary>How long a running batch written before batches kept their runner keeps the turn once its callers stopped calling:
+    /// twice a call's cap and five minutes, so a call still running it keeps it. A batch that keeps its runner holds the turn while
+    /// that process lives, and once no process runs it only for Unread, as a ticket whose turn came. A waiting ticket and a batch's
+    /// member keep their place an hour.</summary>
     static TimeSpan StaleTurn() => TimeSpan.FromMilliseconds(2 * Settings.Positive("EngineToolTimeoutMs")) + TimeSpan.FromMinutes(5);
 
     static readonly TimeSpan StaleWait = TimeSpan.FromHours(1);
@@ -254,9 +256,15 @@ public static partial class UnityActions
             var unread = hooks.Unread ?? Unread();
             var tickets = Tickets(queue);
             var running = ReadObject(batchFile);
-            if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || now - ran > StaleTurn()))
+            // A batch a call runs now, its process alive, is kept however long; one no process runs waits for a call of its members as
+            // a ticket whose turn came does, and one written before a batch kept its runner keeps the turn as long as it did then.
+            var driven = running is null ? null : Alive(running, "runner");
+            var held = running is not null && (driven is not null || running["idle"] is not null) ? unread : StaleTurn();
+            // This call, when it is one of the batch's own, is the call that came for it.
+            var member = running is not null && ReadObject(mine) is { } self0 && Text(self0["phase"]) == "batched" && Text(self0["batch"]) == Text(running["id"]);
+            if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || driven != true && !member && now - ran > held))
             {
-                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no call ran it since {ran:HH:mm:ss}, so its calls wait again";
+                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no process runs it and no call of its members came within {Minutes(held)}, since {ran:HH:mm:ss}, so its calls wait again";
                 output.WriteLine(line);
                 Logged(queue, now, line);
                 File.Delete(batchFile);
@@ -349,7 +357,7 @@ public static partial class UnityActions
                 return 1;
             }
             else if (action == "unity-recompile" && Text(own["phase"]) == "waiting" && own["alone"] is null)
-                batch = Gather(output, spot, queued, batchFile, now);
+                batch = Gather(output, spot, queued, batchFile, now, self());
             phase = Text(own["phase"]);
             if (batch is null)
             {
