@@ -265,7 +265,8 @@ public static class OrcaWorkerRecords
             {
                 if (!int.TryParse(Path.GetFileNameWithoutExtension(record), NumberStyles.None, CultureInfo.InvariantCulture, out var pid) || !OrcaSeat.Runs(pid)) continue;
                 if (files.Session(pid) is not { } id || files.Transcript(id) is not { } transcript || !File.Exists(transcript)) continue;
-                var first = File.ReadLines(transcript).FirstOrDefault();
+                // Shared with the running agent's appends: File.ReadLines shares for reading alone, and a main's append on it ended that main.
+                var first = TranscriptFile.First(transcript);
                 if (first is null || Settings.Json(first)?["message"]?["content"] is not JsonValue v || !v.TryGetValue<string>(out var task)) continue;
                 const string lead = "Your folder is ";
                 var end = task.IndexOf(", a worktree", StringComparison.Ordinal);

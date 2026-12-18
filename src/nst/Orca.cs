@@ -141,6 +141,19 @@ public sealed record OrcaSeat(string Producer, string Window, int Pid, DateTimeO
         System.IO.File.Move(next, Path.Combine(inbox, name + ".line"));
     }
 
+    /// <summary>Every line waiting in inbox, oldest first, left where it is.</summary>
+    public static IReadOnlyList<string> Peek(string inbox)
+    {
+        if (!Directory.Exists(inbox)) return [];
+        var lines = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(inbox, "*.line").Order(StringComparer.Ordinal))
+        {
+            try { lines.Add(System.IO.File.ReadAllText(file).ReplaceLineEndings("\n").Trim()); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return lines;
+    }
+
     /// <summary>Takes every line waiting in inbox, oldest first, removing each.</summary>
     public static IReadOnlyList<string> Take(string inbox)
     {
@@ -191,6 +204,9 @@ public sealed class OrcaAgent(string handle, string id, AgentFiles files) : ICon
         try { OrcaSeat.Drop(OrcaSeat.Inbox(files, id), text); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"the agent's inbox took no line: {e.Message}", e); }
     }
+
+    /// <summary>The lines handed to the agent that wait in its session's inbox, not taken yet, as when it stopped before it took them.</summary>
+    public IReadOnlyList<string> Waiting() => OrcaSeat.Peek(OrcaSeat.Inbox(files, id));
 
     public long End() => Current()?.End() ?? 0;
 
@@ -354,7 +370,7 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
 
     /// <summary>Opens the tab labelled label in place, an Orca workspace, running role on session id, a new one or one to resume, and
     /// waits until its agent runs; the line moves to place first.</summary>
-    public OrcaAgent Start(string place, string label, string role, string id)
+    public OrcaAgent Start(string place, string label, string role, string id, int? waitMs = null)
     {
         if (!Directory.Exists(place)) throw new InvalidOperationException($"no tab opened: {place} is not a folder");
         if (label.Length is 0 or > AgentPanes.LabelMax || label.Any(char.IsControl))
@@ -366,10 +382,32 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
         if (handle.Length == 0) throw new InvalidOperationException($"no tab opened: orca terminal create named no terminal for {label}");
         Keep(label, handle, id);
         var agent = new OrcaAgent(handle, id, files);
-        try { Wait.For(_ => agent.Running(), startMs, $"no tab opened: the agent in the {label} tab did not start and name its session"); }
+        try { Wait.For(_ => agent.Running(), waitMs ?? startMs, $"no tab opened: the agent in the {label} tab did not start and name its session"); }
         catch (InvalidOperationException) { Close(label); throw; }
         Title(handle, label);
         return agent;
+    }
+
+    /// <summary>Starts again the agent of the tab labelled label, whose process ended, within waitMs: when the tab still stands, the
+    /// line that starts role on the tab's session, resuming it with its earlier lines as consumer-reopen does, is typed at the shell
+    /// prompt the tab fell back to; when the tab is gone, a new tab opens in place on that session, or on a new one when none is kept.
+    /// Returns the running agent and whether it runs in the same tab; an agent not running within waitMs throws.</summary>
+    public (OrcaAgent Agent, bool SameTab) Revive(string place, string label, string role, int waitMs)
+    {
+        var kept = Kept().FirstOrDefault(p => p.Label == label);
+        var id = kept is { Session.Length: > 0 } ? kept.Session : Guid.NewGuid().ToString();
+        if (kept is { Handle.Length: > 0 } && Live().ContainsKey(kept.Handle))
+        {
+            var line = Prefix() + AgentPanes.Line("powershell", program(role, id), place);
+            orca.Call("terminal", "send", "--terminal", kept.Handle, "--text", line, "--enter");
+            if (id != kept.Session) Keep(label, kept.Handle, id);
+            var agent = new OrcaAgent(kept.Handle, id, files);
+            Wait.For(_ => agent.Running(), waitMs, $"nst typed the line that starts {label}'s agent again into its tab, but it did not run within {waitMs} ms");
+            Title(kept.Handle, label);
+            return (agent, true);
+        }
+        if (kept is not null) Drop(label);
+        return (Start(place, label, role, id, waitMs), false);
     }
 
     public IConsumerLink? Find(string label)
@@ -607,15 +645,53 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
                 agent = tabs.Start(main, label, AgentPanes.ConsumerMainRole, Guid.NewGuid().ToString());
                 tell($"nst: order {r.Id}: no consumer main was up for {main}, so nst opened {label} under it");
             }
+            // A main whose agent stopped, as on an error that ended its process and left its tab at a shell prompt, is started again
+            // before its next order, and the orders it held and never reported are handed to it again, so none of them fails on it.
+            else if (agent is OrcaAgent seen && !seen.Running()) agent = Revive(main, label, r);
             agent.Send($"order [{r.Id}] for {r.Folder}:\n{r.Task}");
             journal.Put(r with { State = OrderState.Handed, Tab = label, Session = agent.Session, HandedAt = DateTimeOffset.Now, Tries = r.Tries + 1, Announced = true });
         }
         catch (InvalidOperationException e)
         {
-            var spent = r.Tries + 1 >= tries;
+            // A revive that failed is not tried again on the next step, which would type its line into an agent still starting.
+            var spent = r.Tries + 1 >= tries || e is ReviveFailed;
             journal.Put(r with { Tries = r.Tries + 1, Reason = e.Message, State = spent ? OrderState.Failed : OrderState.Queued });
             if (spent) tell($"nst: order {r.Id} failed: it reached no consumer main ({ChatWindow.Line(e.Message)})");
         }
+    }
+
+    /// <summary>A consumer main's revive that did not bring its agent up within the limit.</summary>
+    sealed class ReviveFailed(string message, Exception inner) : InvalidOperationException(message, inner);
+
+    /// <summary>The key in Directory.Build.props of how long a stopped consumer main is waited for to run again.</summary>
+    public const string ReviveKey = "ConsumerMainReviveMs";
+
+    /// <summary>Starts again the consumer main label of the repository checked out at main, whose agent is not running, and hands it
+    /// again, oldest first, every order handed to it that is neither done, cancelled nor reported, under each order's own record, all
+    /// but next, the queued order about to be handed; a line of one that still waits in the main's inbox is not handed twice. One line
+    /// to the producer says so. A main not running within ConsumerMainReviveMs throws, naming the revive, so next fails on it.</summary>
+    OrcaAgent Revive(string main, string label, OrderRecord next)
+    {
+        var limit = Settings.Positive(ReviveKey);
+        OrcaAgent agent;
+        bool same;
+        try { (agent, same) = tabs.Revive(main, label, AgentPanes.ConsumerMainRole, limit); }
+        catch (InvalidOperationException e)
+        {
+            throw new ReviveFailed($"{label}'s agent was not running, and nst's revive of it, in its tab or a new one, failed within {limit} ms: {e.Message}", e);
+        }
+        var waiting = agent.Waiting();
+        var again = new List<long>();
+        foreach (var o in journal.Records().Where(o => o.Id != next.Id && o.State == OrderState.Handed && o.Tab == label && !o.Reported).OrderBy(o => o.Id))
+        {
+            var line = $"order [{o.Id}] for {o.Folder}:\n{o.Task}";
+            if (!waiting.Contains(line.ReplaceLineEndings("\n").Trim())) agent.Send(line);
+            journal.Put(o with { Session = agent.Session, HandedAt = DateTimeOffset.Now, Tries = o.Tries + 1 });
+            again.Add(o.Id);
+        }
+        again.Add(next.Id);
+        tell($"nst: {label}'s agent was not running; nst started it again {(same ? "in its tab" : "in a new tab, since its tab was gone")} and handed it orders {string.Join(", ", again)}");
+        return agent;
     }
 
     /// <summary>The line nst writes instead of handing a consumer main text, an order line as Hand sends it, when journal holds that
