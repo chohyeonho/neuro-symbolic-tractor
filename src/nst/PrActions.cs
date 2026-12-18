@@ -908,11 +908,14 @@ public static class PrActions
     }
 
     /// <summary>The tab that started the review round whose worktree is folder, as its record names it, or null.</summary>
-    public static string? ReviewParent(string folder)
+    public static string? ReviewParent(string folder) => ReviewParent(folder, null);
+
+    /// <summary>ReviewParent read from the rounds' records in the folder ledgers, as a test's scratch folder, nst's own when null.</summary>
+    internal static string? ReviewParent(string folder, string? ledgers)
     {
         try
         {
-            foreach (var f in Directory.EnumerateFiles(Ledgers(), "*.review.json"))
+            foreach (var f in Directory.EnumerateFiles(ledgers ?? Ledgers(), "*.review.json"))
                 if (Settings.Json(File.ReadAllText(f)) is JsonObject m && (m["worktrees"] as JsonArray ?? []).Select(Text).Any(w => OrcaPlaces.Same(w, folder))
                     && Text(m["parent"]) is { Length: > 0 } p) return p;
         }

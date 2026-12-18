@@ -696,20 +696,32 @@ public static class OrcaWorkerRecords
     /// <summary>Sweeps the review worktrees Orca lists under root: one made over Fresh ago, with no agent in a tab there, as the
     /// reviewer program, and that PrActions.KeepWhy lets go, has its shell tabs closed and is removed as Leave does; else kept with why,
     /// its note going to the tab that started its round, as its round's record names it, else to the producer.</summary>
-    static void SweepReviews(IOrca orca, string session, IReadOnlyList<string> listed, string root, List<string> notes)
+    static void SweepReviews(IOrca orca, string session, IReadOnlyList<string> listed, string root, List<string> notes) =>
+        SweepReviews(orca, listed, root, notes, State(session), null, DateTime.Now);
+
+    /// <summary>SweepReviews with what it reads from the machine given, so a test runs it on scratch folders: state is the state folder
+    /// the notes are kept in, ledgers the folder of the rounds' records, nst's own when null, and now the time a worktree's age is
+    /// measured at.</summary>
+    internal static void SweepReviews(IOrca orca, IReadOnlyList<string> listed, string root, List<string> notes, string state, string? ledgers, DateTime now)
     {
+        // As Say below, on the state folder given.
+        void Say(List<string> said, string _, string path, string to, string note, bool once = true)
+        {
+            if (KeptNotes.Post(state, path, to, note, once)) said.Add(note);
+        }
+        const string session = "";
         foreach (var path in listed)
         {
             if (!ReviewName.IsMatch(Path.GetFileName(Path.TrimEndingDirectorySeparator(path))) || !Under(path, root) || !Directory.Exists(path)) continue;
-            if (DateTime.Now - Directory.GetCreationTime(path) < Fresh) continue;
-            var to = PrActions.ReviewParent(path) ?? ProducerParent;
+            if (now - Directory.GetCreationTime(path) < Fresh) continue;
+            var to = PrActions.ReviewParent(path, ledgers) ?? ProducerParent;
             try
             {
                 string? why = OrcaWorktrees.Terminals(orca, path).FirstOrDefault(t => t.Agent.Length > 0) is { } agent ? $"its reviewer runs in its tab {agent.Handle}" : PrActions.KeepWhy(path);
                 why ??= OrcaWorktrees.Leave(orca, path);
                 if (why is null)
                 {
-                    KeptNotes.Forget(State(session), path);
+                    KeptNotes.Forget(state, path);
                     Say(notes, session, path, to, $"nst: removed the review worktree {path}, where no reviewer ran and nothing was changed or unpushed", once: false);
                 }
                 else Say(notes, session, path, to, $"nst: kept the review worktree {path}: {why}");
