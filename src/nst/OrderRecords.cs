@@ -39,7 +39,13 @@ public static class OrderRecords
     {
         try
         {
-            var search = Task.Run(() => Section(CorpusIndex.Shared(), home, purpose, fixes));
+            var search = Task.Run(() =>
+            {
+                var index = CorpusIndex.Shared();
+                // As search does: a missing or stale index is baked behind the call, for the orders after this one.
+                index.RefreshBehind(TimeSpan.FromMilliseconds(Settings.Positive("CorpusFreshMs")));
+                return Section(index, home, purpose, fixes);
+            });
             return search.Wait(Wait) ? search.Result : "";
         }
         // A search that fails is no record to give; the order goes out without the section.
