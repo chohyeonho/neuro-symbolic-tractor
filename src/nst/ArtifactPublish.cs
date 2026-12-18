@@ -431,8 +431,8 @@ public static partial class ArtifactPublish
         // are all on the screen still; with no such line nothing is answered.
         var use = lines.FindLastIndex(ask - 1, l => l == "Tool use");
         var head = use < 0 ? -1 : lines.FindIndex(use + 1, l => l.Length > 0);
-        if (head < 0 || head >= ask || !Header(lines[head], server))
-            head = lines.FindLastIndex(ask - 1, l => TitleLine().IsMatch(l));
+        if (use >= 0 && (head < 0 || head >= ask || !Header(lines[head], server))) return null;
+        if (use < 0) head = lines.FindLastIndex(ask - 1, l => TitleLine().IsMatch(l));
         if (head >= 0 && !lines[head].Contains("(MCP)", StringComparison.Ordinal) && !(head + 1 < ask && lines[head + 1].StartsWith("(MCP)", StringComparison.Ordinal))) head = -1;
         if (head < 0) return null;
         var header = lines[head];
