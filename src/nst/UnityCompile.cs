@@ -100,7 +100,40 @@ public static partial class UnityActions
         Func<long> LogLength,
         Func<long, List<string>> LogSince,
         Func<DateTime> Now,
-        Action<TimeSpan> Sleep);
+        Action<TimeSpan> Sleep,
+        Func<string, DateTime>? Sign = null,
+        TimeSpan? Stall = null);
+
+    /// <summary>The setting, in the machine file or else Directory.Build.props, of how long a call waits on one compile request with
+    /// no sign of progress from the editor before it asks it again once, and then ends.</summary>
+    public const string StallSetting = "CompileStallMs";
+
+    /// <summary>How long one compile request may go with no sign from the editor: the machine file's CompileStallMs when it is a
+    /// positive whole number, else the setting's own, ten minutes, the tool's cap.</summary>
+    static TimeSpan CompileStall()
+    {
+        try
+        {
+            if (Settings.Machine().TryGetValue(StallSetting, out var set) && set.Count > 0
+                && int.TryParse(set[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms > 0)
+                return TimeSpan.FromMilliseconds(ms);
+        }
+        catch (InvalidOperationException) { }
+        return TimeSpan.FromMilliseconds(Settings.Positive(StallSetting));
+    }
+
+    /// <summary>The last sign the editor gave of a request, in UTC: when the request's file, which its hooks write, or the editor's
+    /// log was last written, whichever is later.</summary>
+    static DateTime LastSign(string file, string log)
+    {
+        var last = DateTime.MinValue;
+        foreach (var path in new[] { file, log })
+        {
+            try { if (File.Exists(path) && File.GetLastWriteTimeUtc(path) is var at && at > last) last = at; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return last;
+    }
 
     /// <summary>A compile request as the first line of its file keeps it: its id, the commit, the editor log's length and the time
     /// when it was asked, the editor it was asked of, and which ask of the same compile it is, 1 or 2. A line an nst from before
@@ -157,6 +190,9 @@ public static partial class UnityActions
     /// editor, ends the wait as still going, so this call asks nothing of an editor whose turn may be another's by then.</summary>
     public static (int Code, List<string>? Errors) CompileWait(TextWriter output, string project, string head, string file, string log, DateTime deadline, CompileHooks hooks)
     {
+        var stall = hooks.Stall ?? CompileStall();
+        // Which ask of the same compile the next request is: the second after one that gave no sign within the stall time.
+        var tries = 1;
         for (var asks = 0; ;)
         {
             var (editor, none) = hooks.Editor();
@@ -181,7 +217,7 @@ public static partial class UnityActions
                     output.WriteLine($"the editor of {project} was replaced {CompileAsks} times while this call waited on its compile; call unity-recompile again with the same checkout to ask it of the editor then up");
                     return (Going, null);
                 }
-                request = new(Guid.NewGuid().ToString("N"), head, hooks.LogLength(), hooks.Now(), editor.Pid, editor.Born, 1);
+                request = new(Guid.NewGuid().ToString("N"), head, hooks.LogLength(), hooks.Now(), editor.Pid, editor.Born, tries);
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 File.WriteAllText(file, request.Line + "\n");
                 var (taken, said) = hooks.Ask(file, request.Id);
@@ -212,6 +248,7 @@ public static partial class UnityActions
                 {
                     try { File.Delete(file); } catch (IOException) { }
                     output.WriteLine($"the editor (pid {request.Pid}) that took the compile request of {project} is gone or was replaced while this call waited on it, so the request is forgotten and asked again of the editor now up");
+                    tries = 1;
                     break;
                 }
                 hooks.Sleep(TimeSpan.FromSeconds(3));
@@ -228,6 +265,22 @@ public static partial class UnityActions
                     }
                 }
                 else idle = 0;
+                // A request the editor gives no sign of, neither a line of its hooks nor of its log, within the stall time is asked again
+                // once, and a second one that goes the same way ends the call, so no turn or batch waits on it for CompileLimit.
+                var sign = hooks.Sign?.Invoke(file) ?? LastSign(file, log);
+                if (sign < request.At) sign = request.At;
+                if (hooks.Now() - sign > stall)
+                {
+                    try { File.Delete(file); } catch (IOException) { }
+                    if (request.Try >= 2)
+                    {
+                        output.WriteLine($"the compile request of {project}, asked a second time, again got no sign of progress from the editor (pid {request.Pid}) within {Minutes(stall)} ({StallSetting}), neither a line of its compile nor of its log, so this call ends with no compile read; the editor may be stopped by a dialog or hung, and the next call asks the compile anew");
+                        return (1, null);
+                    }
+                    output.WriteLine($"the compile request of {project} got no sign of progress from the editor (pid {request.Pid}) within {Minutes(stall)} ({StallSetting}), neither a line of its compile nor of its log, so it is forgotten and asked again once");
+                    tries = 2;
+                    break;
+                }
                 if (hooks.Now() > deadline)
                 {
                     output.WriteLine($"the compile of {project} is still going in the editor; call unity-recompile again with the same checkout to read it");
