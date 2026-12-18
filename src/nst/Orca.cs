@@ -285,7 +285,7 @@ public static class OrcaWorktrees
 
     /// <summary>An agentIdentity as text: empty when it is missing, null or an empty string, else its string or its JSON, so an
     /// identity Orca gives as an object still counts as an agent.</summary>
-    static string Identity(JsonNode? node) =>
+    public static string Identity(JsonNode? node) =>
         node is null ? "" : node is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : node.ToJsonString();
 
     /// <summary>Closes the empty shell tabs in folder, leaving every tab an agent runs in.</summary>
@@ -474,31 +474,40 @@ public static class OrcaWorkers
     public static string Label(string who) => $"{who}-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
 
     /// <summary>A producer main's worker: a tab in the Orca workspace folder stands in.</summary>
-    public static string Producers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver) =>
-        Run(tabs, OrcaPlaces.Of(orca, folder), Label("producer-worker"), task, research, resultMs, deliver, null);
+    public static string Producers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, string session) =>
+        Run(tabs, OrcaPlaces.Of(orca, folder), Label("producer-worker"), task, research, resultMs, deliver, null, session, OrcaWorkerRecords.ProducerParent, null);
 
     /// <summary>A consumer main's worker: a new worktree of folder's repository from the commit folder stands on, a child of the
     /// repository's own checkout, with the worker's tab in it; once the worker answered and its tab closed, the empty shell tabs in the
     /// worktree close and the worktree is removed when git status shows it clean, else kept with its uncommitted files named.</summary>
-    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver)
+    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, string session, string parent)
     {
         var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
-        var label = Label("consumer-worker");
+        var label = Label(OrcaWorkerRecords.WorkerLead[..^1]);
         var start = OrcaWorktrees.Head(folder);
         var tree = OrcaWorktrees.Make(orca, main, label, start);
         var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
             + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
-        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Leave(orca, tree)); }
+        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Leave(orca, tree), session, parent, tree); }
         catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
     }
 
     /// <summary>Opens the worker tab label in place, hands it task, and returns what the caller's worker call answers; after the answer,
-    /// or the reason none came within resultMs, the tab closes, after runs, and deliver gets the line.</summary>
-    static string Run(OrcaTabs tabs, string place, string label, string task, bool research, int resultMs, Action<string> deliver, Func<string?>? after)
+    /// or the reason none came within resultMs, the tab closes, after runs, and deliver gets the line. A record of the run, kept under
+    /// session for parent, the label of the main that hires it, is written before the tab opens and dropped once the line is delivered,
+    /// so a sweep delivers the line and clears the tab when this process ends first.</summary>
+    static string Run(OrcaTabs tabs, string place, string label, string task, bool research, int resultMs, Action<string> deliver, Func<string?>? after,
+        string session, string parent, string? tree)
     {
-        var agent = tabs.Start(place, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
+        var id = Guid.NewGuid().ToString();
+        var record = OrcaWorkerRecords.New(label, id, tree, task, parent);
+        var kept = OrcaWorkerRecords.Put(session, record);
+        OrcaAgent agent;
+        try { agent = tabs.Start(place, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, id); }
+        catch { OrcaWorkerRecords.Drop(session, label); throw; }
+        if (kept) kept = OrcaWorkerRecords.Put(session, record with { Handle = agent.Handle });
         try { agent.Send(task); }
-        catch { tabs.Close(label); throw; }
+        catch { tabs.Close(label); OrcaWorkerRecords.Drop(session, label); throw; }
         new Thread(() =>
         {
             string line;
@@ -506,14 +515,15 @@ public static class OrcaWorkers
             {
                 string? answer = null;
                 Wait.For(_ => (answer = agent.Answer(task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", 500);
-                line = answer is null
-                    ? $"nst: the worker in the {label} tab ended before it answered its task:\n{task}"
-                    : $"nst: the worker in the {label} tab answered its task:\n{task}\n\nIts answer:\n{answer}";
+                line = OrcaWorkerRecords.Line(label, task, answer);
             }
             catch (Exception e) { line = $"nst: the worker in the {label} tab gave no answer to its task ({e.Message}):\n{task}"; }
+            // A sweep that took the record first delivers the line and clears the tab itself.
+            if (kept && !OrcaWorkerRecords.Claim(session, label)) return;
             try { tabs.Close(label); } catch (Exception) { }
-            try { if (after?.Invoke() is { } kept) line += $"\n\nIts worktree {place} was kept: {kept}"; } catch (Exception) { }
+            try { if (after?.Invoke() is { } left) line += $"\n\nIts worktree {place} was kept: {left}"; } catch (Exception) { }
             deliver(line);
+            if (kept) OrcaWorkerRecords.Done(session, label);
         }) { IsBackground = true, Name = label }.Start();
         return $"nst opened the worker in the Orca tab {label} in {place} and handed it the task; it works there while your turn goes on. "
             + "Its answer comes to you as a line of nst's once its turn ends, so do not wait for it: end this turn and answer now.";
@@ -523,8 +533,11 @@ public static class OrcaWorkers
 /// <summary>The producer main's side of the sessions in Orca: each journaled order goes to the consumer main of the order's repository,
 /// opened under the repository's own checkout when none is up, and the order is done when that main tells the producer the order's
 /// result document.</summary>
-public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries)
+public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries, Func<IReadOnlyList<string>>? sweep = null)
 {
+    /// <summary>When the worker records were last swept.</summary>
+    DateTime swept = DateTime.MinValue;
+
     /// <summary>The start of every consumer main's label; the rest is its repository's folder name.</summary>
     public const string MainLead = "consumer-main-";
 
@@ -569,6 +582,12 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
                 journal.Put(r with { State = OrderState.Failed, Reason = $"its consumer main tab {r.Tab} closed before it told the result" });
                 tell($"nst: order {r.Id} failed: its consumer main tab {r.Tab} closed before it told the result; order it again with order-again {r.Id}");
             }
+        }
+        // A worker whose main's process ended while it worked has its line delivered and its tab cleared here, at most every SweepMs.
+        if (sweep is not null && DateTime.UtcNow - swept >= TimeSpan.FromMilliseconds(OrcaWorkerRecords.SweepMs))
+        {
+            swept = DateTime.UtcNow;
+            foreach (var note in sweep()) tell(note);
         }
     }
 

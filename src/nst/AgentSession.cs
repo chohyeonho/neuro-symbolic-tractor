@@ -443,8 +443,10 @@ public static partial class AgentSession
         var startMs = Settings.Positive("HerdrTimeoutMs");
         // Each order goes to its repository's consumer main; a consumer main's tell of an order's result document marks that order done
         // as the line reaches the producer.
-        var chain = new OrcaChain(orca, new OrcaTabs(orca, session, OrcaTabs.Program(machine), files, startMs), new OrderJournal(OrderJournal.Of(session)), take,
-            Settings.Positive("OrderHandTries"));
+        var mains = new OrcaTabs(orca, session, OrcaTabs.Program(machine), files, startMs);
+        // A worker whose main's process ended while it worked, and a consumer worker's tab no record names, are cleared on the chain's steps.
+        var chain = new OrcaChain(orca, mains, new OrderJournal(OrderJournal.Of(session)), take,
+            Settings.Positive("OrderHandTries"), () => OrcaWorkerRecords.FromProducer(orca, files, session, mains, take));
         new Thread(() =>
         {
             while (true)
@@ -466,7 +468,7 @@ public static partial class AgentSession
         screen.WriteLine($"It hands each order to its repository's consumer main in Orca and opens each worker in an Orca tab of its own; session {session}.");
         // The worker tabs keep a tab file of their own, so the chain's thread and a worker's never write over each other's.
         var workers = new OrcaTabs(orca, session + "-workers", OrcaTabs.Program(machine), files, startMs);
-        return (place, task, research) => OrcaWorkers.Producers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), take);
+        return (place, task, research) => OrcaWorkers.Producers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), take, session);
     }
 
     /// <summary>How a consumer main in Orca opens a worker: a worktree tab of its own under the main, its tabs kept in a file of that
@@ -476,8 +478,16 @@ public static partial class AgentSession
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.Home(machine, folder));
         var orca = OrcaCli.Of(machine);
-        var workers = new OrcaTabs(orca, $"{session}-{id}-workers", OrcaTabs.Program(machine), AgentFiles.Of(machine), Settings.Positive("HerdrTimeoutMs"));
-        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver);
+        var files = AgentFiles.Of(machine);
+        var workers = new OrcaTabs(orca, $"{session}-{id}-workers", OrcaTabs.Program(machine), files, Settings.Positive("HerdrTimeoutMs"));
+        var parent = OrcaChain.MainLabel(OrcaPlaces.Checkout(folder) ?? folder);
+        // The workers an earlier process of this main hired and left with their lines undelivered come to this one once their agents end.
+        new Thread(() =>
+        {
+            try { OrcaWorkerRecords.Sweep(orca, files, session, p => p == parent, p => p == parent ? deliver : null); }
+            catch (Exception) { }
+        }) { IsBackground = true, Name = "worker records" }.Start();
+        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent);
     }
 
     /// <summary>Whether a message the producer took is the owner's, from chat, and not a line nst or a consumer sent it: an nst line or a report path.</summary>
