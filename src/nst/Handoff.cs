@@ -387,7 +387,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes the hidden Unity editor it started in its worktree, then its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a repository's consumer main tab never closes", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes the hidden Unity editor it started in its worktree, then its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a consumer main's worker is kept with the order its worker call names, and when that order ends each worktree of its workers is removed, only the files under its Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) dropped and every other uncommitted file moved under <id>_left beside the result document, the assets and settings the editor may have rewritten by itself under its editor_rewrites/, all named under ## 남은 worktree, so no worker worktree stays without a tab; a repository's consumer main tab never closes", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -567,8 +567,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-again", "hand order id out again, as a new try of the same order: a left order, or a failed one that ended with no result, such as one whose consumer main tab closed before it told; a done or cancelled order, or one still queued or out with a consumer, is refused", 3)]
-    public static int Again(TextWriter output, string id) => Again(output, Journal(), id);
+    [NstAction("order-again", "hand order id out again, as a new try of the same order: a left order, or a failed one that ended with no result, such as one whose consumer main tab closed before it told; a done or cancelled order, or one still queued or out with a consumer, is refused; a worker an earlier try hired that still runs, one whose record names this order, ends first, as order-cancel ends it, and a worker whose record names no order, as one hired under an nst from before workers kept their order, is never ended so and is cleared only once its own agent ends", 3)]
+    public static int Again(TextWriter output, string id)
+    {
+        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        var journal = new OrderJournal(OrderJournal.Of(session));
+        // A worker an earlier try of the order hired and that still runs ends before the new try is queued, so the two never work at once.
+        if (journal.Records().FirstOrDefault(x => x.Id.ToString(CultureInfo.InvariantCulture) == id.Trim()) is { } r && Again(r)) EndWorkers(output, session, journal, id, "handed out again as a new try");
+        return Again(output, journal, id);
+    }
 
     /// <summary>Whether order r may be handed again: a left order, or a failed one that ended with no result document.</summary>
     public static bool Again(OrderRecord r) => r.State == OrderState.Left || r.State == OrderState.Failed && r.Report is null;
@@ -588,11 +595,34 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that waits behind the order it works on is cancelled in the journal and the main is sent the cancel notice too, since its line may already be in the main's session, and a line of it not handed yet is skipped; the one it works on is cancelled by the notice to stop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that waits behind the order it works on is cancelled in the journal and the main is sent the cancel notice too, since its line may already be in the main's session, and a line of it not handed yet is skipped; the one it works on is cancelled by the notice to stop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin; every worker whose record names the order, one a consumer main's worker call named the order for, ends with it, as when the order ends done or is handed again, and a worker whose record names no order, as one whose call named none, is never ended so, never guessed to be the order's, and is cleared only once its own agent ends: its nst agent, the claude in its tab and the hidden Unity editor nst started in its worktree end, its tab closes and a waiting one leaves the worker queue; then each worktree of the order's workers, a running one's and one an earlier worker left with uncommitted files, is removed even when it holds uncommitted files: only the files under the Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) are dropped, every other one is moved under <id>_left beside the order's result document, keeping its path, the assets and settings the editor may have rewritten by itself under its editor_rewrites/, with a patch of every tracked change, and all are printed and named under ## 남은 worktree there, so no worktree stays without a tab; one a tab still works in stays", 3)]
     public static int Cancel(TextWriter output, string id, string reason)
     {
         var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
-        return Cancel(output, new OrderJournal(OrderJournal.Of(session)), id, reason, label => EndConsumer(session, label), ConsumerWork.Of, (label, text) => SendMain(session, label, text));
+        var journal = new OrderJournal(OrderJournal.Of(session));
+        var code = Cancel(output, journal, id, reason, label => EndConsumer(session, label), ConsumerWork.Of, (label, text) => SendMain(session, label, text));
+        if (code == 0) EndWorkers(output, session, journal, id, "cancelled");
+        return code;
+    }
+
+    /// <summary>Ends every worker whose record names order id of journal, never one whose record names no order, now doing, such as cancelled: its nst agent, the claude
+    /// in its tab and the hidden Unity editor nst started in its worktree end and its tab closes, and its waiting ticket leaves the
+    /// worker queue; a worktree that holds work stays, named in output and in the order's result document under ## 남은 worktree.</summary>
+    static void EndWorkers(TextWriter output, string session, OrderJournal journal, string id, string doing)
+    {
+        if (!long.TryParse(id.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var order)) return;
+        var kept = new List<(string Tree, string Why)>();
+        IReadOnlyList<string> notes;
+        try { notes = OrcaWorkerRecords.EndOrder(OrcaCli.Of(Settings.Machine()), session, order, kept); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            output.WriteLine($"order [{order}]: nst could not end the workers hired for it: {ChatWindow.Line(e.Message)}");
+            return;
+        }
+        if (notes.Count == 0) output.WriteLine($"order [{order}]: no worker hired for it was still out");
+        foreach (var note in notes) output.WriteLine($"order [{order}]: it is {doing}, so nst ended {ChatWindow.Line(note)}");
+        foreach (var (tree, why) in kept) output.WriteLine($"order [{order}]: the worktree {tree} of its worker: {ChatWindow.Line(why)}; it is named under ## 남은 worktree in its result document");
+        if (journal.Records().FirstOrDefault(x => x.Id == order) is { } r) OrcaWorkerRecords.LeftWorkers(r, kept);
     }
 
     /// <summary>Marks order id of journal Cancelled for reason, with no consumer to end; refused for a done order.</summary>
