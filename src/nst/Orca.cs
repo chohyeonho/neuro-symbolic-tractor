@@ -6,6 +6,13 @@ using System.Text.Json.Nodes;
 
 namespace Nst;
 
+// The sessions of an agents' session in Orca, as he set them (2026-12-18): the producer main, its workers, a consumer main for each
+// repository and that main's consumer workers each run as a session of their own in a tab of Orca's left sidebar; a sub runs only
+// inside the session that called it. The producer main hands an order only to the consumer main of the order's repository, opening
+// that main under the repository's own checkout when it has none; the consumer main splits the order among consumer workers, each in a
+// worktree of its own whose tab stands under it, and reports the result up. No session waits on a worker: a worker's answer comes
+// later as a line. Everything here is written from Orca's own --help and those five sessions.
+
 /// <summary>Orca's command line as nst calls it: one call, its arguments, and the result object Orca answers with.</summary>
 /// <remarks>An InvalidOperationException says the call failed and why, as Orca said it.</remarks>
 public interface IOrca
@@ -43,15 +50,24 @@ public sealed class OrcaCli(string exe, int timeoutMs) : IOrca
         var why = root?["error"]?["message"] is JsonValue m && m.TryGetValue<string>(out var text) ? text : (said + error).Trim();
         throw new InvalidOperationException($"{called} failed: {ChatWindow.Line(why)}");
     }
+
+    /// <summary>The strings field holds in each object of the array field of result, such as each terminal's handle.</summary>
+    public static IEnumerable<JsonObject> Items(JsonObject result, string field) => (result[field] as JsonArray ?? []).OfType<JsonObject>();
+
+    /// <summary>The string at name in o, or empty.</summary>
+    public static string Text(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 }
 
-/// <summary>The window-bound producer that runs in an Orca tab for the agents' session: its Orca terminal, its chat window and its
-/// process, kept beside the session's order journal, so every nst action of the session, a consumer's tell among them, knows the
-/// session runs in Orca and reaches the producer there, with no Herdr.</summary>
+/// <summary>The window-bound producer main that runs in an Orca tab for the agents' session: its Orca terminal, its chat window and
+/// its process, kept beside the session's order journal, so every nst action of the session, a consumer main's tell among them, knows
+/// the session runs in Orca and reaches the producer there.</summary>
 public sealed record OrcaSeat(string Producer, string Window, int Pid, DateTimeOffset Started)
 {
     /// <summary>The variable Orca sets in each terminal it runs, naming that terminal.</summary>
     public const string HandleVariable = "ORCA_TERMINAL_HANDLE";
+
+    /// <summary>Whether this process runs in a terminal Orca opened.</summary>
+    public static bool InOrca => Environment.GetEnvironmentVariable(HandleVariable) is { Length: > 0 };
 
     /// <summary>The seat file of the agents' session.</summary>
     public static string File(string session) => Path.ChangeExtension(OrderJournal.Of(session), ".orca.json");
@@ -143,9 +159,9 @@ public sealed record OrcaSeat(string Producer, string Window, int Pid, DateTimeO
     }
 }
 
-/// <summary>One agent in an Orca terminal: an nst agent session whose id nst gave it when it opened the terminal, so its transcript
-/// and record are found by that id, never by reading its screen.</summary>
-public sealed class OrcaAgent(IOrca orca, string handle, string id, AgentFiles files) : IConsumerLink
+/// <summary>One agent in an Orca tab: an nst agent session whose id nst gave it when it opened the tab, so its transcript and record
+/// are found by that id, never by reading its screen.</summary>
+public sealed class OrcaAgent(string handle, string id, AgentFiles files) : IConsumerLink
 {
     Transcript? transcript;
 
@@ -185,90 +201,155 @@ public sealed class OrcaAgent(IOrca orca, string handle, string id, AgentFiles f
         if (transcript is null && files.Transcript(id) is { } file) transcript = new(file);
         return transcript;
     }
+
+    /// <summary>The reply that ended the agent's turn on task, or null while it has not.</summary>
+    public string? Answer(string task)
+    {
+        var entries = After(0);
+        var at = entries.ToList().FindIndex(e => e.Role == "user" && ChatWindow.Same(e.Text, task));
+        return at < 0 ? null : entries.Skip(at + 1).FirstOrDefault(e => e.Role == "assistant" && e.EndsTurn)?.Text;
+    }
 }
 
-/// <summary>The consumer tabs of an agents' session that runs in Orca: each a terminal Orca shows in its left sidebar, in the
-/// Orca workspace of the folder its consumer works in, titled by its label, as skim opened its consumers; which terminal holds which
-/// label is kept beside the order journal, so any nst process of the session finds it.</summary>
-/// <remarks>A folder Orca shows no workspace for gets its tab in the workspace of its repository's own checkout, which Orca is given
-/// with repo add when it does not know it, and the line moves to the folder first, so the tab still shows.</remarks>
-public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, string, IReadOnlyList<string>> program, AgentFiles files, int startMs,
-    Func<string, string?>? checkout = null) : IConsumerTabs
+/// <summary>Where an Orca tab goes: the Orca workspace a folder is, as orca worktree list shows it, or its repository's own checkout,
+/// which orca repo add gives Orca when it does not know it.</summary>
+public static class OrcaPlaces
 {
-    /// <summary>The variables a consumer's line sets first: the test home, when one is given, so the consumer is of the same session.</summary>
+    /// <summary>The repository's own checkout folder is in, or null when folder is in no git repository.</summary>
+    public static string? Checkout(string folder)
+    {
+        var (code, said, _) = Proc.Run("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], folder, 30000);
+        return code == 0 && said.Trim().Length > 0 ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(said.Trim()))) : null;
+    }
+
+    /// <summary>The Orca workspace a tab for folder stands in: folder when Orca lists it as a worktree, else its repository's checkout.</summary>
+    public static string Of(IOrca orca, string folder)
+    {
+        if (Listed(orca).Any(p => Same(p, folder))) return Path.GetFullPath(folder);
+        var main = Checkout(folder) ?? throw new InvalidOperationException($"Orca lists no workspace for {folder}, and it is in no git repository");
+        Repo(orca, main);
+        return main;
+    }
+
+    /// <summary>The id Orca knows the repository checked out at main by, adding it to Orca when it is not known.</summary>
+    public static string Repo(IOrca orca, string main)
+    {
+        string? Known() => OrcaCli.Items(orca.Call("repo", "list"), "repos").FirstOrDefault(r => Same(OrcaCli.Text(r, "path"), main)) is { } r ? OrcaCli.Text(r, "id") : null;
+        if (Known() is { Length: > 0 } id) return id;
+        orca.Call("repo", "add", "--path", Slash(main));
+        return Known() is { Length: > 0 } added ? added : throw new InvalidOperationException($"orca repo add ran, but Orca does not list {main}");
+    }
+
+    /// <summary>The folders of the worktrees Orca lists.</summary>
+    static IEnumerable<string> Listed(IOrca orca) => OrcaCli.Items(orca.Call("worktree", "list"), "worktrees").Select(w => OrcaCli.Text(w, "path")).Where(p => p.Length > 0);
+
+    /// <summary>path as Orca's selectors write it, with forward slashes.</summary>
+    public static string Slash(string path) => Path.GetFullPath(path).Replace('\\', '/');
+
+    public static bool Same(string a, string b) =>
+        a.Length > 0 && b.Length > 0 && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The worktrees of consumer workers: each one Orca makes under its repository, as a child of the repository's own checkout, so
+/// its tab stands under the consumer main in Orca's sidebar; Orca removes it once the worker answered and left nothing uncommitted.</summary>
+public static class OrcaWorktrees
+{
+    /// <summary>Makes worktree name of the repository checked out at main, from the commit start, and returns its folder; the terminal
+    /// Orca opens in a new worktree by itself is closed, so the worker's tab is its only one.</summary>
+    public static string Make(IOrca orca, string main, string name, string start)
+    {
+        var repo = OrcaPlaces.Repo(orca, main);
+        var made = orca.Call("worktree", "create", "--repo", "id:" + repo, "--name", name, "--parent-worktree", "path:" + OrcaPlaces.Slash(main),
+            "--base-branch", start, "--setup", "skip");
+        var path = made["worktree"] is JsonObject w ? OrcaCli.Text(w, "path") : "";
+        if (path.Length == 0) throw new InvalidOperationException($"orca worktree create named no folder for {name}");
+        foreach (var t in OrcaCli.Items(orca.Call("terminal", "list"), "terminals").Where(t => OrcaPlaces.Same(OrcaCli.Text(t, "worktreePath"), path)))
+        {
+            try { orca.Call("terminal", "close", "--terminal", OrcaCli.Text(t, "handle"), "--tab"); }
+            catch (InvalidOperationException) { }
+        }
+        return Path.GetFullPath(path);
+    }
+
+    /// <summary>Removes the worktree at folder, keeping its branch; returns null, or why Orca kept it, as when it holds uncommitted work.</summary>
+    public static string? Remove(IOrca orca, string folder)
+    {
+        try { orca.Call("worktree", "rm", "--worktree", "path:" + OrcaPlaces.Slash(folder)); return null; }
+        catch (InvalidOperationException e) { return e.Message; }
+    }
+
+    /// <summary>The commit folder stands on.</summary>
+    public static string Head(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "rev-parse", "HEAD"], folder, 30000);
+        return code == 0 ? said.Trim() : throw new InvalidOperationException($"git rev-parse HEAD failed in {folder}: {error.Trim()}");
+    }
+}
+
+/// <summary>The tabs one nst process opens in Orca: each a terminal in an Orca workspace the caller names, running nst agent in a role
+/// under a session id nst gives it, titled by its label; which terminal holds which label is kept in a file of the tabs' own key, so
+/// any nst process of the session finds a tab by its label.</summary>
+public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadOnlyList<string>> program, AgentFiles files, int startMs) : IConsumerTabs
+{
+    /// <summary>The variables a tab's line sets first: the test home, when one is given, so the tab's agent is of the same session.</summary>
     static string Prefix() => Environment.GetEnvironmentVariable(Settings.TestHomeVariable) is { Length: > 0 } test
         ? $"Set-Item env:{Settings.TestHomeVariable} '{test.Replace("'", "''", StringComparison.Ordinal)}'; "
         : "";
 
-    /// <summary>The tab file of the session: each label with its Orca terminal and its nst agent session.</summary>
-    public static string Places(string session) => Path.ChangeExtension(OrderJournal.Of(session), ".orca-tabs.json");
+    /// <summary>The tab file of key: each label with its Orca terminal and its nst agent session.</summary>
+    public static string Places(string key) => Path.ChangeExtension(OrderJournal.Of(key), ".orca-tabs.json");
 
-    /// <summary>The program a consumer of role runs, given its new session id: nst agent with that role and id.</summary>
-    /// <remarks>It runs the installed nst, as a Herdr consumer tab does, so it holds the actions of the last install.</remarks>
+    /// <summary>The program a tab of role runs, given its new session id: the installed nst agent with that role and id.</summary>
     public static Func<string, string, IReadOnlyList<string>> Program(IReadOnlyDictionary<string, IReadOnlyList<string>> machine) => (role, id) =>
     {
         if (MachineSetup.Engine(machine, sonnet: false) is null) throw new InvalidOperationException($"nst needs AgentProgram in this machine's file ({Settings.Value("MachineFile")})");
         return NstInstall.Installed() is { } installed ? [installed, "agent", role, id] : AgentPanes.NstProgram("agent", role, id);
     };
 
-    readonly Dictionary<string, OrcaAgent> links = [];
-
+    /// <summary>Opens a consumer tab labelled label for folder, in the Orca workspace folder stands in.</summary>
     public IConsumerLink Open(string folder, string label, bool research) =>
-        Start(folder, label, research ? AgentPanes.ResearchRole : AgentPanes.ConsumerTab, Guid.NewGuid().ToString());
+        Start(OrcaPlaces.Of(orca, folder), label, research ? AgentPanes.ResearchRole : AgentPanes.ConsumerTab, Guid.NewGuid().ToString());
 
-    /// <summary>Opens the tab labelled label in folder running role on session id, a new one or one to resume, and waits until it runs.</summary>
-    public OrcaAgent Start(string folder, string label, string role, string id)
+    /// <summary>Opens the tab labelled label in place, an Orca workspace, running role on session id, a new one or one to resume, and
+    /// waits until its agent runs; the line moves to place first.</summary>
+    public OrcaAgent Start(string place, string label, string role, string id)
     {
-        if (!Directory.Exists(folder)) throw new InvalidOperationException($"no consumer tab opened: {folder} is not a folder");
+        if (!Directory.Exists(place)) throw new InvalidOperationException($"no tab opened: {place} is not a folder");
         if (label.Length is 0 or > AgentPanes.LabelMax || label.Any(char.IsControl))
-            throw new InvalidOperationException($"no consumer tab opened: a tab label is 1 to {AgentPanes.LabelMax} characters with no control character");
-        if (label is AgentPanes.ProducerTab or AgentPanes.ChatTab)
-            throw new InvalidOperationException($"no consumer tab opened: {label} is not a consumer's label");
-        if (Find(label) is not null) throw new InvalidOperationException($"no consumer tab opened: the session already has a tab labeled {label}");
-        links.Remove(label);
-        var line = Prefix() + AgentPanes.Line("powershell", program(role, id), folder);
-        var created = orca.Call("terminal", "create", "--worktree", "path:" + Slash(Workspace(folder)), "--title", label, "--command", line, "--shell", "powershell.exe");
-        var handle = created["terminal"]?["handle"] is JsonValue h && h.TryGetValue<string>(out var got) && got.Length > 0
-            ? got : throw new InvalidOperationException($"no consumer tab opened: orca terminal create named no terminal for {label}");
+            throw new InvalidOperationException($"no tab opened: a tab label is 1 to {AgentPanes.LabelMax} characters with no control character");
+        if (Find(label) is not null) throw new InvalidOperationException($"no tab opened: a tab labelled {label} is open already");
+        var line = Prefix() + AgentPanes.Line("powershell", program(role, id), place);
+        var created = orca.Call("terminal", "create", "--worktree", "path:" + OrcaPlaces.Slash(place), "--title", label, "--command", line, "--shell", "powershell.exe");
+        var handle = created["terminal"] is JsonObject t ? OrcaCli.Text(t, "handle") : "";
+        if (handle.Length == 0) throw new InvalidOperationException($"no tab opened: orca terminal create named no terminal for {label}");
         Keep(label, handle, id);
-        var agent = new OrcaAgent(orca, handle, id, files);
-        try { Wait.For(_ => agent.Running(), startMs, $"no consumer tab opened: the agent in the {label} tab did not start and name its session"); }
+        var agent = new OrcaAgent(handle, id, files);
+        try { Wait.For(_ => agent.Running(), startMs, $"no tab opened: the agent in the {label} tab did not start and name its session"); }
         catch (InvalidOperationException) { Close(label); throw; }
-        // Orca titles a tab by the agent it sees running in it, over the title it was created with, so the label is set again once the
-        // agent runs; a tab that keeps Orca's title still works.
-        try { orca.Call("terminal", "rename", "--terminal", handle, "--title", label); }
-        catch (InvalidOperationException) { }
-        return links[label] = agent;
+        Title(handle, label);
+        return agent;
     }
 
     public IConsumerLink? Find(string label)
     {
-        if (Kept().FirstOrDefault(p => p.Label == label) is not { Handle.Length: > 0 } place) { links.Remove(label); return null; }
-        if (!Live().TryGetValue(place.Handle, out var title)) { links.Remove(label); Drop(label); return null; }
-        // Orca titles a tab claude once it sees the claude inside start, after the rename Start does; the label is set back here, where
-        // the handoff looks at the tab each step, so the tab shows its label as skim's did.
-        if (title != label)
-        {
-            try { orca.Call("terminal", "rename", "--terminal", place.Handle, "--title", label); }
-            catch (InvalidOperationException) { }
-        }
-        if (!links.TryGetValue(label, out var link) || link.Handle != place.Handle) links[label] = link = new(orca, place.Handle, place.Session, files);
-        return link;
+        if (Kept().FirstOrDefault(p => p.Label == label) is not { Handle.Length: > 0 } place) return null;
+        if (!Live().TryGetValue(place.Handle, out var title)) { Drop(label); return null; }
+        // Orca titles a tab claude once it sees the claude inside start; looking at a tab puts its label back.
+        if (title != label) Title(place.Handle, label);
+        return new OrcaAgent(place.Handle, place.Session, files);
     }
 
     public void Close(string label)
     {
-        links.Remove(label);
         foreach (var place in Kept().Where(p => p.Label == label))
         {
             try { orca.Call("terminal", "close", "--terminal", place.Handle, "--tab"); }
-            // A terminal Orca no longer holds is closed already.
             catch (InvalidOperationException) when (!Live().ContainsKey(place.Handle)) { }
         }
         Drop(label);
     }
 
-    /// <summary>The last lines the terminal labelled label shows, read from Orca, or null when no such tab is open.</summary>
+    /// <summary>The last lines the tab labelled label shows, read from Orca, or null when no such tab is open.</summary>
     public string? Screen(string label)
     {
         if (Find(label) is not OrcaAgent agent) return null;
@@ -276,104 +357,91 @@ public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, st
         return read["terminal"]?["tail"] is JsonArray tail ? string.Join("\n", tail.Select(t => t is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")) : "";
     }
 
+    void Title(string handle, string label)
+    {
+        try { orca.Call("terminal", "rename", "--terminal", handle, "--title", label); }
+        catch (InvalidOperationException) { }
+    }
+
     /// <summary>The terminals Orca holds now, each handle with its tab's title.</summary>
-    Dictionary<string, string> Live()
-    {
-        var live = new Dictionary<string, string>();
-        foreach (var t in orca.Call("terminal", "list")["terminals"] as JsonArray ?? [])
-            if (t?["handle"] is JsonValue v && v.TryGetValue<string>(out var handle) && handle.Length > 0)
-                live[handle] = t["title"] is JsonValue n && n.TryGetValue<string>(out var title) ? title : "";
-        return live;
-    }
-
-    /// <summary>The folder whose Orca workspace the tab of folder goes in: folder itself when Orca shows it, else its repository's own
-    /// checkout, added to Orca when Orca does not know it.</summary>
-    string Workspace(string folder)
-    {
-        bool Shown(string path) => (orca.Call("worktree", "list")["worktrees"] as JsonArray ?? []).Any(w => w?["path"] is JsonValue p && p.TryGetValue<string>(out var s) && Same(s, path));
-        if (Shown(folder)) return folder;
-        var main = (checkout ?? Checkout)(folder) ?? throw new InvalidOperationException($"no consumer tab opened: Orca shows no workspace for {folder}, and it is in no git repository");
-        if (!(orca.Call("repo", "list")["repos"] as JsonArray ?? []).Any(r => r?["path"] is JsonValue p && p.TryGetValue<string>(out var s) && Same(s, main)))
-            orca.Call("repo", "add", "--path", Slash(main));
-        return main;
-    }
-
-    /// <summary>The repository's own checkout folder is in, or null when it is in none.</summary>
-    static string? Checkout(string folder) => new GitWorkFolders().Repository(folder) is { } common ? Path.GetDirectoryName(common) : null;
+    Dictionary<string, string> Live() =>
+        OrcaCli.Items(orca.Call("terminal", "list"), "terminals").Where(t => OrcaCli.Text(t, "handle").Length > 0)
+            .ToDictionary(t => OrcaCli.Text(t, "handle"), t => OrcaCli.Text(t, "title"));
 
     /// <summary>One kept tab: its label, its Orca terminal and its nst agent session.</summary>
     public sealed record Place(string Label, string Handle, string Session);
 
+    readonly Lock gate = new();
+
     IReadOnlyList<Place> Kept()
     {
-        var file = Places(session);
-        if (!System.IO.File.Exists(file)) return [];
-        try
+        var file = Places(key);
+        lock (gate)
         {
-            return Settings.Json(System.IO.File.ReadAllText(file)) is JsonObject o
-                ? [.. o.Select(p => new Place(p.Key, p.Value?["handle"]?.GetValue<string>() ?? "", p.Value?["session"]?.GetValue<string>() ?? ""))]
-                : [];
+            if (!System.IO.File.Exists(file)) return [];
+            try
+            {
+                return Settings.Json(System.IO.File.ReadAllText(file)) is JsonObject o
+                    ? [.. o.Select(p => new Place(p.Key, p.Value?["handle"]?.GetValue<string>() ?? "", p.Value?["session"]?.GetValue<string>() ?? ""))]
+                    : [];
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return []; }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return []; }
     }
 
-    void Keep(string label, string handle, string id) => Save([.. Kept().Where(p => p.Label != label), new(label, handle, id)]);
+    void Keep(string label, string handle, string id) => Save(kept => [.. kept.Where(p => p.Label != label), new(label, handle, id)]);
 
-    void Drop(string label) { if (Kept().Any(p => p.Label == label)) Save([.. Kept().Where(p => p.Label != label)]); }
+    void Drop(string label) => Save(kept => [.. kept.Where(p => p.Label != label)]);
 
-    void Save(IReadOnlyList<Place> places)
+    void Save(Func<IReadOnlyList<Place>, IReadOnlyList<Place>> change)
     {
-        var file = Places(session);
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var o = new JsonObject();
-        foreach (var p in places) o[p.Label] = new JsonObject { ["handle"] = p.Handle, ["session"] = p.Session };
-        var next = $"{file}.{Guid.NewGuid():N}.partial";
-        System.IO.File.WriteAllText(next, o.ToJsonString(), new UTF8Encoding(false));
-        System.IO.File.Move(next, file, overwrite: true);
+        lock (gate)
+        {
+            var places = change(Kept());
+            var file = Places(key);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            var o = new JsonObject();
+            foreach (var p in places) o[p.Label] = new JsonObject { ["handle"] = p.Handle, ["session"] = p.Session };
+            var next = $"{file}.{Guid.NewGuid():N}.partial";
+            System.IO.File.WriteAllText(next, o.ToJsonString(), new UTF8Encoding(false));
+            System.IO.File.Move(next, file, overwrite: true);
+        }
     }
-
-    internal static string Slash(string path) => Path.GetFullPath(path).Replace('\\', '/');
-
-    static bool Same(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>A producer's worker in an Orca tab of its own, as skim's producer workers stood in Orca: nst opens the tab in the worker's
-/// folder, hands it the task and gives the producer its turn back at once, so the producer answers him while the worker works; the
-/// answer the worker's turn ends with comes to the producer later as a line of nst's, and the tab closes then. The worker's own
-/// workers stay inside it.</summary>
+/// <summary>Workers in Orca tabs of their own: the producer main's, in the workspace of the folder it names, and a consumer main's, each
+/// in a new worktree of the repository. A worker call opens the tab, hands it the task and returns at once, so the caller answers above
+/// it; the answer the worker's turn ends with comes to the caller later as a line headed nst:, and the tab closes then.</summary>
 public static class OrcaWorkers
 {
     static int count;
 
     /// <summary>The label of the next worker tab: whose worker it is, the time and a count, so two at once never share one.</summary>
-    public static string Label(string who = "producer-worker") => $"{who}-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
+    public static string Label(string who) => $"{who}-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
 
-    /// <summary>A consumer's worker: opens its tab in folder, hands it task, waits for the answer its turn ends with and returns it
-    /// as an in-process worker's result reads, closing the tab after; a consumer has no lines of his to answer meanwhile.</summary>
-    /// <remarks>An InvalidOperationException says the tab did not open, or no answer came within resultMs.</remarks>
-    public static string Answered(OrcaConsumerTabs tabs, string folder, string task, bool research, int resultMs, int stepMs = 500)
+    /// <summary>A producer main's worker: a tab in the Orca workspace folder stands in.</summary>
+    public static string Producers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver) =>
+        Run(tabs, OrcaPlaces.Of(orca, folder), Label("producer-worker"), task, research, resultMs, deliver, null);
+
+    /// <summary>A consumer main's worker: a new worktree of folder's repository from the commit folder stands on, a child of the
+    /// repository's own checkout, with the worker's tab in it; the worktree is removed once the worker answered, unless Orca keeps it.</summary>
+    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver)
     {
+        var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
         var label = Label("consumer-worker");
-        var agent = tabs.Start(folder, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
-        try
-        {
-            agent.Send(task);
-            string? answer = null;
-            Wait.For(_ => (answer = Answer(agent, task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", stepMs);
-            return "worker answered:\n" + (answer ?? throw new InvalidOperationException($"the worker in the {label} tab ended before it answered"));
-        }
-        finally { tabs.Close(label); }
+        var start = OrcaWorktrees.Head(folder);
+        var tree = OrcaWorktrees.Make(orca, main, label, start);
+        var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
+            + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
+        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Remove(orca, tree)); }
+        catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
     }
 
-    /// <summary>Opens a worker tab of tabs in folder, hands it task and returns at once what the producer's worker call answers: that
-    /// the worker works in its tab and its answer comes as a line. The answer, or why none came within resultMs, goes to deliver as a
-    /// line headed nst:, and the tab is closed after.</summary>
-    /// <remarks>An InvalidOperationException says the tab did not open or took no task; the tab is closed then.</remarks>
-    public static string Hire(OrcaConsumerTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, int stepMs = 500)
+    /// <summary>Opens the worker tab label in place, hands it task, and returns what the caller's worker call answers; after the answer,
+    /// or the reason none came within resultMs, the tab closes, after runs, and deliver gets the line.</summary>
+    static string Run(OrcaTabs tabs, string place, string label, string task, bool research, int resultMs, Action<string> deliver, Func<string?>? after)
     {
-        var label = Label();
-        var agent = tabs.Start(folder, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
+        var agent = tabs.Start(place, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
         try { agent.Send(task); }
         catch { tabs.Close(label); throw; }
         new Thread(() =>
@@ -382,66 +450,107 @@ public static class OrcaWorkers
             try
             {
                 string? answer = null;
-                Wait.For(_ => (answer = Answer(agent, task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", stepMs);
+                Wait.For(_ => (answer = agent.Answer(task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", 500);
                 line = answer is null
                     ? $"nst: the worker in the {label} tab ended before it answered its task:\n{task}"
                     : $"nst: the worker in the {label} tab answered its task:\n{task}\n\nIts answer:\n{answer}";
             }
             catch (Exception e) { line = $"nst: the worker in the {label} tab gave no answer to its task ({e.Message}):\n{task}"; }
             try { tabs.Close(label); } catch (Exception) { }
+            try { if (after?.Invoke() is { } kept) line += $"\n\nIts worktree {place} was kept: {kept}"; } catch (Exception) { }
             deliver(line);
         }) { IsBackground = true, Name = label }.Start();
-        return $"nst opened the worker in the Orca tab {label} in {folder} and handed it the task; it works there while your turn goes on. "
-            + "Its answer comes to you as a line of nst's once its turn ends, so do not wait for it: end this turn and answer him now.";
-    }
-
-    /// <summary>The reply that ended the worker's turn on task, or null while it has not.</summary>
-    public static string? Answer(IConsumerLink agent, string task)
-    {
-        var entries = agent.After(0);
-        var at = entries.ToList().FindIndex(e => e.Role == "user" && ChatWindow.Same(e.Text, task));
-        return at < 0 ? null : entries.Skip(at + 1).FirstOrDefault(e => e.Role == "assistant" && e.EndsTurn)?.Text;
+        return $"nst opened the worker in the Orca tab {label} in {place} and handed it the task; it works there while your turn goes on. "
+            + "Its answer comes to you as a line of nst's once its turn ends, so do not wait for it: end this turn and answer now.";
     }
 }
 
-/// <summary>The work folders of an agents' session that runs in Orca: a new worktree is one Orca makes, under its workspaces folder and
-/// in its sidebar, standing under its repository with no parent, as skim made its workers'; every other answer is git's.</summary>
-public sealed class OrcaWorkFolders(IOrca orca, GitWorkFolders git) : IWorkFolders
+/// <summary>The producer main's side of the sessions in Orca: each journaled order goes to the consumer main of the order's repository,
+/// opened under the repository's own checkout when none is up, and the order is done when that main tells the producer the order's
+/// result document.</summary>
+public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries)
 {
-    public bool Linked(string folder) => git.Linked(folder);
+    /// <summary>The start of every consumer main's label; the rest is its repository's folder name.</summary>
+    public const string MainLead = "consumer-main-";
 
-    public string? Repository(string folder) => git.Repository(folder);
-
-    public bool Clean(string folder) => git.Clean(folder);
-
-    public bool Pushed(string folder) => git.Pushed(folder);
-
-    public string Add(string folder, string label)
+    /// <summary>The label of the consumer main of the repository checked out at main.</summary>
+    public static string MainLabel(string main)
     {
-        var main = Path.GetDirectoryName(Repository(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository"))!;
-        var repos = orca.Call("repo", "list")["repos"] as JsonArray ?? [];
-        string? Id() => repos.FirstOrDefault(r => r?["path"] is JsonValue p && p.TryGetValue<string>(out var s) && SameFolder(s, main))?["id"]?.GetValue<string>();
-        if (Id() is null) { orca.Call("repo", "add", "--path", OrcaConsumerTabs.Slash(main)); repos = orca.Call("repo", "list")["repos"] as JsonArray ?? []; }
-        var id = Id() ?? throw new InvalidOperationException($"orca repo add ran, but Orca still does not list {main}");
-        var (code, head, error) = Proc.Run("git", ["-C", main, "rev-parse", "HEAD"], main, 30000);
-        if (code != 0) throw new InvalidOperationException($"git rev-parse HEAD failed in {main}: {error.Trim()}");
-        var made = orca.Call("worktree", "create", "--repo", "id:" + id, "--name", label, "--no-parent", "--setup", "skip", "--base-branch", head.Trim());
-        return made["worktree"]?["path"] is JsonValue path && path.TryGetValue<string>(out var at) && at.Length > 0
-            ? Path.GetFullPath(at)
-            : throw new InvalidOperationException($"orca worktree create named no folder for {label}");
+        var name = new string(Path.GetFileName(Path.TrimEndingDirectorySeparator(main)).Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '-').ToArray());
+        var label = MainLead + name;
+        return label.Length <= AgentPanes.LabelMax ? label : label[..AgentPanes.LabelMax];
     }
 
-    public IReadOnlyList<string> Release(string folder)
+    /// <summary>Whether label is a consumer main's.</summary>
+    public static bool IsMain(string? label) => label?.StartsWith(MainLead, StringComparison.Ordinal) == true;
+
+    readonly ManualResetEventSlim stop = new();
+
+    /// <summary>Steps on a thread of its own every second until Stop.</summary>
+    public void Start() => new Thread(() =>
     {
-        // git says what is not committed; Orca removes the worktree, so its sidebar drops it too, and keeps its branch.
-        var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
-        if (code != 0) throw new InvalidOperationException($"git status failed: {(said + error).Trim()}");
-        var files = said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(l => l.Length > 3).Select(l => l[3..]).ToList();
-        if (files.Count > 0) return files;
-        try { orca.Call("worktree", "rm", "--worktree", "path:" + OrcaConsumerTabs.Slash(folder)); return []; }
-        catch (InvalidOperationException) { return git.Release(folder); }
+        string? said = null;
+        while (!stop.Wait(1000))
+        {
+            try { Step(); said = null; }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                if (e.Message != said) tell("nst: the handing of orders to consumer mains failed: " + ChatWindow.Line(e.Message));
+                said = e.Message;
+            }
+        }
+    }) { IsBackground = true, Name = "consumer mains" }.Start();
+
+    public void Stop() => stop.Set();
+
+    /// <summary>Hands each queued order to its repository's consumer main, and fails an order whose consumer main closed before it told.</summary>
+    public void Step()
+    {
+        foreach (var r in journal.Records())
+        {
+            if (r.State == OrderState.Queued) Hand(r);
+            else if (r.State == OrderState.Handed && IsMain(r.Tab) && tabs.Find(r.Tab!) is null)
+            {
+                journal.Put(r with { State = OrderState.Failed, Reason = $"its consumer main tab {r.Tab} closed before it told the result" });
+                tell($"nst: order {r.Id} failed: its consumer main tab {r.Tab} closed before it told the result; order it again with order-again {r.Id}");
+            }
+        }
     }
 
-    static bool SameFolder(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+    void Hand(OrderRecord r)
+    {
+        try
+        {
+            var main = OrcaPlaces.Checkout(r.Folder) ?? throw new InvalidOperationException($"{r.Folder} is in no git repository, so no consumer main takes it");
+            var label = MainLabel(main);
+            var agent = tabs.Find(label);
+            if (agent is null)
+            {
+                OrcaPlaces.Repo(orca, main);
+                agent = tabs.Start(main, label, AgentPanes.ConsumerMainRole, Guid.NewGuid().ToString());
+                tell($"nst: order {r.Id}: no consumer main was up for {main}, so nst opened {label} under it");
+            }
+            agent.Send($"order [{r.Id}] for {r.Folder}:\n{r.Task}");
+            journal.Put(r with { State = OrderState.Handed, Tab = label, Session = agent.Session, HandedAt = DateTimeOffset.Now, Tries = r.Tries + 1, Announced = true });
+        }
+        catch (InvalidOperationException e)
+        {
+            var spent = r.Tries + 1 >= tries;
+            journal.Put(r with { Tries = r.Tries + 1, Reason = e.Message, State = spent ? OrderState.Failed : OrderState.Queued });
+            if (spent) tell($"nst: order {r.Id} failed: it reached no consumer main ({ChatWindow.Line(e.Message)})");
+        }
+    }
+
+    /// <summary>Marks done the handed order whose result document line names, as the consumer main's tell brings it to the producer.</summary>
+    public void Heard(string line)
+    {
+        if (!Tell.Report(line)) return;
+        foreach (var r in journal.Records().Where(r => r.State == OrderState.Handed && r.Document is { } d && OrcaPlaces.Same(d, line)))
+        {
+            string text;
+            try { text = System.IO.File.ReadAllText(line).ReplaceLineEndings("\n").Trim(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { text = "(nst could not read it: " + e.Message + ")"; }
+            journal.Put(r with { State = OrderState.Done, Report = line, Result = text.Length > 4000 ? text[..4000] + " ..." : text, Reported = true });
+        }
+    }
 }

@@ -638,7 +638,10 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             tabs.Close(label);
             try
             {
-                var agent = tabs.Start(r.Folder, label, Role(r), consumer);
+                // A consumer main opens again under its repository's checkout as the main it was; any other consumer in its folder's workspace.
+                var orca = OrcaCli.Of(machine);
+                var main = OrcaChain.IsMain(label) ? OrcaPlaces.Checkout(r.Folder) : null;
+                var agent = main is not null ? tabs.Start(main, label, AgentPanes.ConsumerMainRole, consumer) : tabs.Start(OrcaPlaces.Of(orca, r.Folder), label, Role(r), consumer);
                 Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["terminal"] = agent.Handle, ["folder"] = r.Folder, ["consumer"] = consumer, ["orderOf"] = earlier ?? session });
                 return 0;
             }
@@ -663,9 +666,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
 
     /// <summary>The consumer tabs of session in Orca while its producer runs in an Orca tab, else null, so the actions on a consumer tab
     /// reach it there and not in Herdr.</summary>
-    public static OrcaConsumerTabs? InOrca(string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
+    public static OrcaTabs? InOrca(string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
         OrcaSeat.Live(session) is null ? null
-            : new OrcaConsumerTabs(OrcaCli.Of(machine), session, OrcaConsumerTabs.Program(machine), AgentFiles.Of(machine), Settings.Positive("HerdrTimeoutMs"));
+            : new OrcaTabs(OrcaCli.Of(machine), session, OrcaTabs.Program(machine), AgentFiles.Of(machine), Settings.Positive("HerdrTimeoutMs"));
 
     /// <summary>The nst agent role order r's consumer runs: research for a research order, consumer for any other.</summary>
     public static string Role(OrderRecord r) => r.Research ? AgentPanes.ResearchRole : AgentPanes.ConsumerTab;
@@ -1374,17 +1377,6 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
         var startMs = Settings.Positive("HerdrTimeoutMs");
         return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), AgentPanes.AgentLaunch(machine, research: true), files, startMs), orders, limits, TimeProvider.System,
             new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null), NstInstall.InstalledAt), pane, StepMs);
-    }
-
-    /// <summary>The loop a producer on a window in an Orca tab runs beside itself, with no Herdr and no chat tab: a handoff over pane,
-    /// the session's consumer tabs in Orca, its order journal, and worktrees Orca makes, so each stands in Orca's sidebar.</summary>
-    public static HandoffLoop OverOrca(IChatPane pane, IOrca orca, string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, AgentFiles files)
-    {
-        var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
-        var startMs = Settings.Positive("HerdrTimeoutMs");
-        var git = new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null);
-        return new(() => new Handoff(pane, new OrcaConsumerTabs(orca, session, OrcaConsumerTabs.Program(machine), files, startMs), orders, limits, TimeProvider.System,
-            new OrcaWorkFolders(orca, git), NstInstall.InstalledAt), pane, StepMs);
     }
 
     public void Start()
