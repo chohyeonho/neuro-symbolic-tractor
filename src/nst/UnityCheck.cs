@@ -147,8 +147,10 @@ public static partial class UnityActions
                 var (file, t) = tickets[i];
                 if (string.Equals(file, mine, StringComparison.OrdinalIgnoreCase)) continue;
                 var touched = DateTimeOffset.TryParse(Text(t["touched"]), out var at) ? at : DateTimeOffset.MinValue;
-                if (now - touched <= (i == 0 ? StaleTurn() : StaleWait)) continue;
-                output.WriteLine($"the queued {Text(t["what"])} of {Text(t["worker"])} left the check queue: no call came for it since {touched:HH:mm:ss}");
+                // A ticket whose worktree is gone, as a worker's removed after its answer, has no one to call for it again.
+                var gone = !Directory.Exists(Text(t["worker"]));
+                if (!gone && now - touched <= (i == 0 ? StaleTurn() : StaleWait)) continue;
+                output.WriteLine($"the queued {Text(t["what"])} of {Text(t["worker"])} left the check queue: {(gone ? "its worktree is gone" : $"no call came for it since {touched:HH:mm:ss}")}");
                 File.Delete(file);
             }
             tickets = tickets.Where(t => File.Exists(t.File)).ToList();

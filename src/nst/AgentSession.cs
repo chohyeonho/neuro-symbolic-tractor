@@ -408,21 +408,16 @@ public static partial class AgentSession
                         else if (step.Call is { } done) { record.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
                     }, FromOwner(text) ? at : null, role == AgentPanes.ProducerTab ? Arrived : null);
                     record.Answer(answer);
-                    // The producer's answers are read in chat: the chat window prints those to the owner's messages, and one to
-                    // a line nst or a consumer sent goes there from here; its own tab keeps a short note of each.
-                    // Given a window, the answer to a line of his from it is posted there as that line's reply, unless the turn already
-                    // replied to it with say; a line typed in this terminal is answered here.
+                    // The producer's end-of-turn text goes to his window only as the reply to a line of his the turn took that no reply
+                    // has answered yet, as by a say in this turn or an earlier one: the line that opened the turn, else the newest one
+                    // he wrote while it ran. A turn opened by a line nst or a consumer sent, a sweep note, a tell's result path, a
+                    // web-ask answer path or a worker's answer, with no such line of his, posts nothing he sees: its text stays in this
+                    // tab and the transcript, since what is for him goes by say.
                     if (role == AgentPanes.ProducerTab && given is not null)
                     {
-                        if (re is not null) { Replied(given, re, answer); screen.WriteLine(Note(answer)); }
-                        else if (!FromOwner(text)) { new WindowLedger(given).Write($"{AgentPanes.ProducerTab} [nst]:\n{answer}"); screen.WriteLine(Note(answer)); }
-                        else screen.WriteLine(answer);
+                        screen.WriteLine(EndOfTurn(given, re, handed, answer) ? Note(answer) : answer);
                     }
-                    else if (role == AgentPanes.ProducerTab)
-                    {
-                        if (!FromOwner(text) && Chat(folder) is { } chat) chat.Write($"{AgentPanes.ProducerTab} [nst]:\n{answer}");
-                        screen.WriteLine(Note(answer));
-                    }
+                    // Without a window, the chat tab prints the answers to his own messages; an answer to any other line stays here.
                     else screen.WriteLine(answer);
                 }
                 catch (InvalidOperationException e)
@@ -493,6 +488,26 @@ public static partial class AgentSession
     {
         if (answer.Trim().Length == 0 || !Unanswered(window, id)) return;
         new WindowLedger(window).Post("out", HisLines.Producer, answer.ReplaceLineEndings("\n").Trim('\n'), id);
+    }
+
+    /// <summary>The id of the line of his in window a turn's end-of-turn text answers: the line that opened the turn, re, while no
+    /// reply answers it, else the newest of the lines handed to the turn while it ran that no reply answers; null when every line of
+    /// his the turn took is answered, as by say, or the turn took none, as one opened by an nst line, so the text is posted nowhere he sees.</summary>
+    public static string? ReplyTo(string window, string? re, IReadOnlyList<string> handed)
+    {
+        if (re is not null && Unanswered(window, re)) return re;
+        for (var i = handed.Count - 1; i >= 0; i--)
+            if (handed[i] != re && Unanswered(window, handed[i])) return handed[i];
+        return null;
+    }
+
+    /// <summary>Posts a producer turn's end-of-turn text answer in window as the reply to the line of his ReplyTo names, and says
+    /// whether it posted it; with no such line nothing is posted, and the text stays in the tab and the transcript.</summary>
+    public static bool EndOfTurn(string window, string? re, IReadOnlyList<string> handed, string answer)
+    {
+        if (answer.Trim().Length == 0 || ReplyTo(window, re, handed) is not { } to) return false;
+        Replied(window, to, answer);
+        return true;
     }
 
     /// <summary>Whether role is a producer's worker in a tab of its own.</summary>
