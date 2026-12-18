@@ -1593,7 +1593,8 @@ public static class Tell
             });
         if (Handoff.InOrca(session, machine) is { } tabs)
             return Send(output, tab, file, line => (tabs.Find(tab) ?? throw new InvalidOperationException($"no tab {tab} is open in Orca")).Send(line));
-        return Send(output, tab, file, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
+        // Herdr is found only when the line is sent, so a report is checked, and listed, before a missing Herdr is told.
+        return Send(output, tab, file, line => new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send(line));
     }
 
     /// <summary>Sends the full path of the result document file to the agent of tab through send; the chat tab is the owner's and takes none.</summary>
