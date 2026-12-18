@@ -244,7 +244,14 @@ public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, st
     public IConsumerLink? Find(string label)
     {
         if (Kept().FirstOrDefault(p => p.Label == label) is not { Handle.Length: > 0 } place) { links.Remove(label); return null; }
-        if (!Live().Contains(place.Handle)) { links.Remove(label); Drop(label); return null; }
+        if (!Live().TryGetValue(place.Handle, out var title)) { links.Remove(label); Drop(label); return null; }
+        // Orca titles a tab claude once it sees the claude inside start, after the rename Start does; the label is set back here, where
+        // the handoff looks at the tab each step, so the tab shows its label as skim's did.
+        if (title != label)
+        {
+            try { orca.Call("terminal", "rename", "--terminal", place.Handle, "--title", label); }
+            catch (InvalidOperationException) { }
+        }
         if (!links.TryGetValue(label, out var link) || link.Handle != place.Handle) links[label] = link = new(orca, place.Handle, place.Session, files);
         return link;
     }
@@ -256,7 +263,7 @@ public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, st
         {
             try { orca.Call("terminal", "close", "--terminal", place.Handle, "--tab"); }
             // A terminal Orca no longer holds is closed already.
-            catch (InvalidOperationException) when (!Live().Contains(place.Handle)) { }
+            catch (InvalidOperationException) when (!Live().ContainsKey(place.Handle)) { }
         }
         Drop(label);
     }
@@ -269,9 +276,15 @@ public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, st
         return read["terminal"]?["tail"] is JsonArray tail ? string.Join("\n", tail.Select(t => t is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")) : "";
     }
 
-    /// <summary>The handles of the terminals Orca holds now.</summary>
-    HashSet<string> Live() =>
-        [.. (orca.Call("terminal", "list")["terminals"] as JsonArray ?? []).Select(t => t?["handle"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Where(s => s.Length > 0)];
+    /// <summary>The terminals Orca holds now, each handle with its tab's title.</summary>
+    Dictionary<string, string> Live()
+    {
+        var live = new Dictionary<string, string>();
+        foreach (var t in orca.Call("terminal", "list")["terminals"] as JsonArray ?? [])
+            if (t?["handle"] is JsonValue v && v.TryGetValue<string>(out var handle) && handle.Length > 0)
+                live[handle] = t["title"] is JsonValue n && n.TryGetValue<string>(out var title) ? title : "";
+        return live;
+    }
 
     /// <summary>The folder whose Orca workspace the tab of folder goes in: folder itself when Orca shows it, else its repository's own
     /// checkout, added to Orca when Orca does not know it.</summary>
@@ -333,8 +346,25 @@ public static class OrcaWorkers
 {
     static int count;
 
-    /// <summary>The label of the next worker tab: producer-worker, the time and a count, so two at once never share one.</summary>
-    public static string Label() => $"producer-worker-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
+    /// <summary>The label of the next worker tab: whose worker it is, the time and a count, so two at once never share one.</summary>
+    public static string Label(string who = "producer-worker") => $"{who}-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
+
+    /// <summary>A consumer's worker: opens its tab in folder, hands it task, waits for the answer its turn ends with and returns it
+    /// as an in-process worker's result reads, closing the tab after; a consumer has no lines of his to answer meanwhile.</summary>
+    /// <remarks>An InvalidOperationException says the tab did not open, or no answer came within resultMs.</remarks>
+    public static string Answered(OrcaConsumerTabs tabs, string folder, string task, bool research, int resultMs, int stepMs = 500)
+    {
+        var label = Label("consumer-worker");
+        var agent = tabs.Start(folder, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
+        try
+        {
+            agent.Send(task);
+            string? answer = null;
+            Wait.For(_ => (answer = Answer(agent, task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", stepMs);
+            return "worker answered:\n" + (answer ?? throw new InvalidOperationException($"the worker in the {label} tab ended before it answered"));
+        }
+        finally { tabs.Close(label); }
+    }
 
     /// <summary>Opens a worker tab of tabs in folder, hands it task and returns at once what the producer's worker call answers: that
     /// the worker works in its tab and its answer comes as a line. The answer, or why none came within resultMs, goes to deliver as a
