@@ -50,6 +50,10 @@ public sealed class TextFile
     /// <summary>Writes text over this file in its own encoding and mark.</summary>
     public void Save(string text) => File.WriteAllBytes(Path, [.. mark, .. encoding.GetBytes(text)]);
 
+    /// <summary>Writes text over this file in its own encoding and mark through a temporary file beside it that then replaces it, as
+    /// ListLock.Replace does, so no reader ever sees the file half written.</summary>
+    public void Replace(string text) => ListLock.Replace(Path, [.. mark, .. encoding.GetBytes(text)]);
+
     /// <summary>The line end most of this file's lines end with: CRLF, LF or CR; null when no line ends.</summary>
     public string? Ending => EndingOf(Text);
 

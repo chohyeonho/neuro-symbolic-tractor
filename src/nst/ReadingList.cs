@@ -40,14 +40,19 @@ public static partial class ReadingList
             var path = Path.GetFullPath(report);
             if (Of(path) is not { } list) return $"nst: {ChatWindow.Line(path)} lies in no .wiki folder, so no reading list took it";
             if (!File.Exists(list)) return $"nst: no reading list at {ChatWindow.Line(list)}, so the report was not listed";
-            var file = TextFile.Load(list);
-            if (Holds(file.Text, list, path)) return $"already in the reading list {list}";
             var body = TextFile.Load(path).Text;
             var link = Path.GetRelativePath(Path.GetDirectoryName(list)!, path).Replace('\\', '/');
             var entry = $"- [ ] [{Title(body, path)}](<{link}>)";
             if (Gist(body) is { Length: > 0 } gist) entry += "\n  " + gist;
-            file.Save(Insert(file.Text, entry));
-            return $"listed in the reading list {list}: {entry.Split('\n')[0]}";
+            // Read and written while this process alone holds the list's lock, as the decision list is, so a report another tell
+            // listed meanwhile is kept; the write replaces the file whole, so he never sees it half written.
+            return ListLock.Hold(list, () =>
+            {
+                var file = TextFile.Load(list);
+                if (Holds(file.Text, list, path)) return $"already in the reading list {list}";
+                file.Replace(Insert(file.Text, entry));
+                return $"listed in the reading list {list}: {entry.Split('\n')[0]}";
+            });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
