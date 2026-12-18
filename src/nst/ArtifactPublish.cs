@@ -27,8 +27,28 @@ public static partial class ArtifactPublish
 
     /// <summary>The tools of an MCP server tool the run may call without asking: the guide, the type tools that make a new artifact from
     /// the account's type of kind (a Slides deck's index.html and artifact-type files come from its type), the two publishes, the reads
-    /// of the artifact it made and the list that finds one of the same title already there; never delete.</summary>
-    static readonly string[] ServerTools = ["guide", "list_types", "describe_type", "create_from_type", "publish_version", "publish_files", "list_files", "read_file", "get_artifact", "list_artifacts"];
+    /// of the artifact it made, the list that finds one of the same title already there, and upload_asset, which uploads a picture a
+    /// page's src="asset:<path>" names and returns the /_blob/ id put in its place; never delete.</summary>
+    static readonly string[] ServerTools = ["guide", "list_types", "describe_type", "create_from_type", "publish_version", "publish_files", "list_files", "read_file", "get_artifact", "list_artifacts", "upload_asset"];
+
+    /// <summary>The action that uploads a picture and returns its /_blob/ id.</summary>
+    const string Upload = "upload_asset";
+
+    /// <summary>The placeholder a page writes for a picture of the source folder, src="asset:<path under the source>", replaced in the
+    /// staging copy alone by the /_blob/ id upload_asset returns for that file, as the ALL ADRIFT deck's pages wrote src="/_blob/<id>".</summary>
+    [GeneratedRegex("src=\"asset:([^\"]*)\"", RegexOptions.CultureInvariant)]
+    private static partial Regex AssetRef();
+
+    /// <summary>An uploaded picture's id as a page names it, /_blob/ and 32 hex digits.</summary>
+    [GeneratedRegex("/_blob/([0-9a-f]{32})", RegexOptions.CultureInvariant)]
+    private static partial Regex BlobRef();
+
+    /// <summary>A bare id of 32 lowercase hex digits, as an upload's result may give it without /_blob/.</summary>
+    [GeneratedRegex("(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", RegexOptions.CultureInvariant)]
+    private static partial Regex BlobBare();
+
+    /// <summary>The pages whose asset placeholders are replaced: the HTML files of a publish.</summary>
+    static bool Page(string path) => path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The calls whose results name the artifact this run made or published, so an address read from them is its own.</summary>
     static readonly string[] OwnResults = ["create_from_type", "publish_version", "publish_files", "publish"];
@@ -78,7 +98,7 @@ public static partial class ArtifactPublish
         return 0;
     }
 
-    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the artifact tools allowed, the machine file's ArtifactTool or mcp__claude-artifacts when left out, an MCP server whose guide, list_types, describe_type, create_from_type, publish_version, publish_files, list_files, read_file, get_artifact and list_artifacts alone are allowed (or one tool with actions, named whole), with Read and Glob, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent, and for a new address to look with list_artifacts for one of kind titled title already there, naming it and stopping when there is, else to make a new private artifact from the account's type of kind with create_from_type, its type's own files such as index.html kept, and publish the staging files onto it at their paths, the id create_from_type returned being the one address its publish may go to; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
+    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); a picture a page of it names as src=\"asset:<path under source>\" is uploaded once with upload_asset and left out of the files, and that src is replaced in the staging copy alone, by the run with Edit allowed only under the staging folder, with src=\"/_blob/<id>\", the id the upload returned, the source keeping its placeholders: one naming no file under source is refused before anything starts, and an asset: left in the staging pages fails the run; the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the artifact tools allowed, the machine file's ArtifactTool or mcp__claude-artifacts when left out, an MCP server whose guide, list_types, describe_type, create_from_type, publish_version, publish_files, list_files, read_file, get_artifact, list_artifacts and upload_asset alone are allowed (or one tool with actions, named whole), with Read and Glob, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent, and for a new address to look with list_artifacts for one of kind titled title already there, naming it and stopping when there is, else to make a new private artifact from the account's type of kind with create_from_type, its type's own files such as index.html kept, and publish the staging files onto it at their paths, the id create_from_type returned being the one address its publish may go to; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
     public static int Run(TextWriter output, string source, string kind, string title, string slug = "", string model = "")
     {
         model = model.Trim().Length == 0 ? Models[0] : model.Trim().ToLowerInvariant();
@@ -108,7 +128,28 @@ public static partial class ArtifactPublish
                 return 1;
             }
         }
-        var files = Pick(root);
+        var picked = Pick(root);
+        // Each page's src="asset:<path>": the file it names must be under the source, else nothing starts; it is uploaded, not published.
+        var assets = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var page in picked.Where(Page))
+        {
+            string body;
+            try { body = File.ReadAllText(Path.Combine(root, page.Replace('/', Path.DirectorySeparatorChar))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {page} could not be read: {e.Message}"); return 1; }
+            foreach (Match m in AssetRef().Matches(body))
+            {
+                var full = Path.GetFullPath(Path.Combine(root, m.Groups[1].Value.Replace('/', Path.DirectorySeparatorChar)));
+                var under = Path.GetRelativePath(root, full).Replace('\\', '/');
+                if (m.Groups[1].Value.Length == 0 || under.StartsWith("../", StringComparison.Ordinal) || under == ".." || Path.IsPathRooted(under) || !File.Exists(full))
+                {
+                    output.WriteLine($"nst: {page} names src=\"asset:{m.Groups[1].Value}\", which is no file under {root}; nothing is published");
+                    return 1;
+                }
+                if (!assets.TryGetValue(under, out var pages)) assets[under] = pages = [];
+                if (!pages.Contains(page)) pages.Add(page);
+            }
+        }
+        var files = picked.Where(f => !assets.ContainsKey(f)).ToList();
         if (files.Count == 0) { output.WriteLine($"nst: {root} holds no file to publish once README*.md and {IgnoreFile} are left out"); return 1; }
         if (MachineSetup.Engine(machine, sonnet: false) is not { Count: > 0 } program)
         {
@@ -119,7 +160,7 @@ public static partial class ArtifactPublish
         var staging = Path.Combine(home, "tmp", "artifact-publish", DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
         try
         {
-            foreach (var file in files)
+            foreach (var file in files.Concat(assets.Keys))
             {
                 var to = Path.Combine(staging, file.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -128,16 +169,38 @@ public static partial class ArtifactPublish
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: copying {root} into {staging} failed: {e.Message}"); return 1; }
         output.WriteLine($"nst copied {files.Count} files of {root} into {staging}");
+        if (assets.Count > 0) output.WriteLine($"{assets.Count} pictures named by src=\"asset:<path>\" copied there too, to upload with {Upload} and not publish: {string.Join(", ", assets.Keys)}");
         var tool = machine.TryGetValue("ArtifactTool", out var named) && named.Count > 0 && named[0].Trim().Length > 0 ? named[0].Trim() : DefaultTool;
         var url = target is null ? "" : Text(target, "url");
-        var args = Flags(model, tool);
+        var args = Flags(model, tool, assets.Count > 0);
         var brief = Path.Combine(staging, PromptFile);
-        try { File.WriteAllText(brief, Prompt(tool, kind, title, staging, files, url), new UTF8Encoding(false)); }
+        try { File.WriteAllText(brief, Prompt(tool, kind, title, staging, files, url, assets), new UTF8Encoding(false)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {brief} could not be written: {e.Message}"); return 1; }
         var (failed, text, ended) = Converse(output, program[0], staging, args, First(brief), Settings.Positive("ArtifactPublishTimeoutMs"), Ended);
         var run = Read(text, tool);
         foreach (var call in run.Calls) output.WriteLine($"{tool} call: action {call.Action}{(call.Url.Length > 0 ? $", url {call.Url}" : "")}");
         if (run.Result.Length > 0) { output.WriteLine("its reply:"); foreach (var line in run.Result.ReplaceLineEndings("\n").Split('\n')) output.WriteLine(line); }
+        // The staging pages once the run ended: no asset: may stay, and each /_blob/ id put in a placeholder's place came from upload_asset.
+        var left = 0;
+        foreach (var page in files.Where(Page))
+        {
+            string[] lines;
+            try { lines = File.ReadAllLines(Path.Combine(staging, page.Replace('/', Path.DirectorySeparatorChar))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: staging {page} could not be read: {e.Message}"); left++; continue; }
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var shown = lines[i].Trim().Length > 240 ? lines[i].Trim()[..240] + "..." : lines[i].Trim();
+                if (lines[i].Contains("asset:", StringComparison.Ordinal)) { output.WriteLine($"nst: staging {page}:{i + 1} still holds asset: {shown}"); left++; }
+                else if (assets.Values.Any(p => p.Contains(page)) && BlobRef().Matches(lines[i]) is { Count: > 0 } blobs)
+                {
+                    output.WriteLine($"staging {page}:{i + 1}: {shown}");
+                    foreach (var id in blobs.Select(b => b.Groups[1].Value).Where(id => !run.Blobs.Contains(id)).Distinct())
+                        if (run.Calls.Any(c => c.Action == Upload)) { output.WriteLine($"nst: /_blob/{id} in staging {page}:{i + 1} is no id an {Upload} call returned"); left++; }
+                }
+            }
+        }
+        if (assets.Count > 0) output.WriteLine($"{Upload} calls: {run.Calls.Count(c => c.Action == Upload)} for {assets.Count} pictures; ids returned: {(run.Blobs.Count > 0 ? string.Join(", ", run.Blobs) : "none read")}");
+        if (left > 0) output.WriteLine($"nst: {left} asset placeholders were not replaced by an uploaded /_blob/ id in the staging pages, so this publish counts as failed");
         if (failed is not null) { output.WriteLine($"nst: {failed}"); if (run.Calls.Any(c => c.Action == "publish")) output.WriteLine("a publish call was made before it stopped; look at it on claude.ai"); return 1; }
         if (run.Calls.Count == 0)
         {
@@ -192,15 +255,17 @@ public static partial class ArtifactPublish
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {log} could not be written: {e.Message}"); }
         output.WriteLine($"recorded in {log}: slug {(Text(entry, "slug").Length > 0 ? Text(entry, "slug") : "none returned")}, title {title}, at {at}");
         output.WriteLine(address);
-        return stray.Count > 0 || !ended ? 1 : 0;
+        return stray.Count > 0 || !ended || left > 0 ? 1 : 0;
     }
 
     /// <summary>The flags of a publish: the model, one prompt read from standard input, every stream event printed, the Artifact tool
     /// with Read and Glob only and those allowed without asking, the folder's project and local settings, no slash command, the rules nst
     /// denies every Claude Code, and the permission mode that refuses whatever no setting allows. The MCP servers stay as Claude Code
     /// loads them, since the claude.ai connectors may be what brings the Artifact tool; a tool named mcp__ goes to the allowed list only.</summary>
-    static IReadOnlyList<string> Flags(string model, string tool) =>
-        Interactive(model, Server(tool) ? string.Join(',', ServerTools.Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob");
+    /// <remarks>With pictures to upload, Edit is allowed too, only on paths under the current folder, the staging folder, so the run puts each
+    /// /_blob/ id in its page's staging copy and an edit anywhere else stops at a question; the source folder keeps its placeholders.</remarks>
+    static IReadOnlyList<string> Flags(string model, string tool, bool assets = false) =>
+        Interactive(model, (Server(tool) ? string.Join(',', ServerTools.Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob") + (assets ? ",Edit(./**)" : ""));
 
     /// <summary>The flags of an interactive run: the model, the tools allowed without asking, the folder's project and local settings, no
     /// slash command, the permission mode that asks for any other tool, so a run that reaches for one stops at a question nst sees, and
@@ -214,15 +279,23 @@ public static partial class ArtifactPublish
 
     /// <summary>What the run is asked: the guide first with kind as the intent, then one publish of the staging files at their own paths,
     /// to a new private address or over url alone, and the address and slug as its last two lines. It names no person and no account.</summary>
-    static string Prompt(string tool, string kind, string title, string staging, IReadOnlyList<string> files, string url)
+    static string Prompt(string tool, string kind, string title, string staging, IReadOnlyList<string> files, string url, IReadOnlyDictionary<string, List<string>>? assets = null)
     {
         var root = staging.Replace('\\', '/').TrimEnd('/') + "/";
+        var upload = Server(tool) ? $"{tool}__{Upload}" : $"{tool} with action {Upload}";
+        var pictures = new StringBuilder();
+        if (assets is { Count: > 0 })
+        {
+            pictures.AppendLine($"   Before you publish: some pages write a picture as src=\"asset:<path>\", a placeholder that the published page cannot show. For each picture below, once each even when several pages name it, call {upload} on the artifact you publish to, giving the file {root}<path> as its schema asks, and read the /_blob/<32 hex digits> id its result gives.");
+            pictures.AppendLine($"   Then, with Edit, in each page listed under that picture, in this folder {root} alone, replace every src=\"asset:<path>\" with src=\"/_blob/<that id>\", nothing else changed. Edit no other file and nothing outside this folder. When an upload fails, publish nothing and say so. Publish only once no page holds asset:, the pages as you edited them; the pictures themselves are not among the files to publish.");
+            foreach (var (path, pages) in assets) pictures.AppendLine($"   - {path}, in {string.Join(", ", pages)}");
+        }
         var where = url.Length == 0
             ? "Publish to a new address: give no url. It is private, never public or shared."
             : $"Publish over exactly the url {url}, as its next version, and no other address; it stays private. When publish refuses a file as unread, give that file in overwrite_unread.";
         var text = new StringBuilder();
         text.AppendLine($"nst started you once, in an Orca tab it watches and closes, for one job: publish the files of the folder {root} as a claude.ai artifact of type {kind}. This brief, {PromptFile}, is not one of them.");
-        text.AppendLine($"For this run nst gives you the tool {tool} on purpose, with Read and Glob; use no other tool. A line elsewhere saying your only tool is nst does not hold here, since nst itself started this run for this job.");
+        text.AppendLine($"For this run nst gives you the tool {tool} on purpose, with Read and Glob{(assets is { Count: > 0 } ? ", and Edit only on the pages of this folder" : "")}; use no other tool. A line elsewhere saying your only tool is nst does not hold here, since nst itself started this run for this job.");
         if (Server(tool) && url.Length == 0)
         {
             text.AppendLine($"Fill every tool's inputs by their right names as the guide and that tool's own schema give them. The tools of {tool} you may call: {string.Join(", ", ServerTools)}; any other one stops this run.");
@@ -230,17 +303,20 @@ public static partial class ArtifactPublish
             text.AppendLine($"2. Call {tool}__list_artifacts. If an artifact of type {kind} titled \"{title}\" is already there, make nothing and publish nothing: reply only the URL: line of its address, the SLUG: line and {Done}, and stop, so the same deck is never published twice.");
             text.AppendLine($"3. Call {tool}__list_types and find the account's type for {kind} (such as Slides); call {tool}__describe_type on it when the guide asks.");
             text.AppendLine($"4. Call {tool}__create_from_type once with that type, to make one new private artifact titled \"{title}\", never public or shared. The type gives its own files, such as artifact-type/*, index.html and SKILL.md.");
+            text.Append(pictures);
             text.AppendLine($"5. Publish to that new artifact, by the id create_from_type returned, with {tool}__publish_version or {tool}__publish_files as the guide says: root \"{root}\" and the files below, each at the path it has under that root, unchanged, on top of the type's files. Delete or replace none of the type's files.");
             text.AppendLine($"   The only artifact you may change is the one this run made with create_from_type. Read it with list_files, read_file or get_artifact when you need to; never change or publish to any other artifact.");
         }
         else if (Server(tool))
         {
             text.AppendLine($"1. Call {tool}__guide for the artifact type \"{kind}\", its fields as its schema asks, and read how the files of a {kind} artifact are published.");
+            text.Append(pictures);
             text.AppendLine($"2. Publish with {tool}__publish_version, or {tool}__publish_files when the guide says so, once: root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, every other field as its schema and the guide ask. {where} Delete or replace none of the files already there that are not below. The only artifact you may change is that url's.");
         }
         else
         {
             text.AppendLine($"1. Call {tool} with action guide and intent \"{kind}\", and read how the files of a {kind} artifact are published.");
+            text.Append(pictures);
             text.AppendLine($"2. Call {tool} with action publish, root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, with file_path and any other field as the guide asks. {where}");
         }
         text.AppendLine(Server(tool) && url.Length == 0 ? "   Never read or publish to any other artifact; list_artifacts is only for step 2. The files:" : "   Never read, list or publish to any other artifact. The files:");
@@ -354,13 +430,13 @@ public static partial class ArtifactPublish
 
     /// <summary>What a run's stream shows: the tools it loaded, the Artifact calls it made, the artifact addresses and slugs their results
     /// named, and its final reply.</summary>
-    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, string Result);
+    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, string Result);
 
     /// <summary>Reads the stream-json lines of a run: the init event's tools, each tool_use of tool, the addresses and slugs in the
     /// results of those calls, and the result event's text.</summary>
     static Seen Read(string text, string tool)
     {
-        var seen = new Seen([], [], [], [], [], "");
+        var seen = new Seen([], [], [], [], [], [], "");
         var ours = new Dictionary<string, string>(StringComparer.Ordinal);
         var result = "";
         foreach (var line in text.ReplaceLineEndings("\n").Split('\n'))
@@ -389,6 +465,14 @@ public static partial class ArtifactPublish
                     }
                     else if (Text(part, "type") == "tool_result" && ours.TryGetValue(Text(part, "tool_use_id"), out var of))
                     {
+                        // An upload's result names the /_blob/ id of the picture it uploaded, as /_blob/<id> or the bare 32 hex digits.
+                        if (of == Upload)
+                        {
+                            var got = part["content"]?.ToJsonString() ?? "";
+                            var ids = BlobRef().Matches(got).Select(m => m.Groups[1].Value).Concat(BlobBare().Matches(got).Select(m => m.Value));
+                            foreach (var blob in ids) if (!seen.Blobs.Contains(blob)) seen.Blobs.Add(blob);
+                            continue;
+                        }
                         // Only the results of the calls that make or publish name this run's own artifact; a list names others too.
                         if (!OwnResults.Contains(of)) continue;
                         var said = part["content"]?.ToJsonString() ?? "";
