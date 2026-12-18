@@ -174,10 +174,15 @@ public static partial class UnityActions
             phase = Text(own["phase"]);
         }
 
-        void Mark(string to)
+        void Mark(string to, Action<JsonObject>? more = null)
         {
             using (Hold(spot.Main))
-                if (File.Exists(mine) && JsonNode.Parse(File.ReadAllText(mine)) is JsonObject t) { t["phase"] = to; t["touched"] = DateTimeOffset.Now.ToString("o"); File.WriteAllText(mine, t.ToJsonString()); }
+                if (File.Exists(mine) && JsonNode.Parse(File.ReadAllText(mine)) is JsonObject t) { t["phase"] = to; t["touched"] = DateTimeOffset.Now.ToString("o"); more?.Invoke(t); File.WriteAllText(mine, t.ToJsonString()); }
+        }
+        JsonObject? Ticket()
+        {
+            using (Hold(spot.Main))
+                return File.Exists(mine) ? JsonNode.Parse(File.ReadAllText(mine)) as JsonObject : null;
         }
         int Done(int code)
         {
@@ -200,19 +205,35 @@ public static partial class UnityActions
             var (code, said, err) = Proc.Run("git", ["-C", spot.Root, "checkout", "--detach", "--force", head], spot.Root, 600000);
             if (code != 0) { output.WriteLine($"git checkout of {head[..7]} in the check worktree {spot.Root} failed: {(err + " " + said).Trim()}"); return Done(1); }
             output.WriteLine($"checked out {head[..7]} of {spot.Worker}, detached, in the check worktree {spot.Root}");
-            phase = "checkedout";
-            Mark(phase);
+            phase = "packages";
+            Mark(phase, t => { t.Remove("packagesStarted"); t.Remove("packagesFailed"); });
         }
+        if (phase == "packages")
+        {
+            // A checkout that changed the package files is resolved by the check editor before anything compiles; the first call of
+            // the step asks for the resolve, and a call after one that kept its turn waits on it without asking again.
+            var ask = !DateTimeOffset.TryParse(Text(Ticket()?["packagesStarted"]), out var since);
+            var started = ask ? DateTime.UtcNow : since.UtcDateTime;
+            if (ask) Mark(phase, t => t["packagesStarted"] = DateTimeOffset.Now.ToString("o"));
+            var packages = Packages(output, spot.Project, PackagesState(spot.Project), ask, started, deadline, ResolveOn);
+            if (packages == Going) return Kept();
+            phase = "checkedout";
+            Mark(phase, t => { if (packages != 0) t["packagesFailed"] = true; });
+        }
+        // A failed resolve is told apart from the compile, which still runs once, and the call ends failed even when the compile passes.
+        var resolveFailed = Ticket()?["packagesFailed"]?.GetValue<bool>() == true;
         if (action == "unity-test" && phase == "checkedout")
         {
             var compiled = RecompileOn(output, spot.Project, deadline);
             if (compiled == Going) return Kept();
-            if (compiled != 0) { output.WriteLine($"the tests were not run, since the scripts of {head[..7]} did not compile"); return Done(1); }
+            if (compiled != 0) { output.WriteLine($"the tests were not run, since the scripts of {head[..7]} did not compile{(resolveFailed ? ", after the package resolve failed as said above" : "")}"); return Done(1); }
             phase = "compiled";
             Mark(phase);
         }
         var ran = run(output, spot.Project, deadline);
-        return ran == Going ? Kept() : Done(ran);
+        if (ran == Going) return Kept();
+        if (resolveFailed) output.WriteLine($"the package resolve of {head[..7]} failed, as said above, so this call ends failed whatever its {(action == "unity-test" ? "tests" : "compile")} gave");
+        return Done(resolveFailed ? 1 : ran);
     }
 
     /// <summary>A short key of a path or a call, for a file or mutex name.</summary>

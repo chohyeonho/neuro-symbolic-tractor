@@ -1,0 +1,202 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Nst;
+
+/// <summary>The packages of the commit a check worktree has out: when its Packages/manifest.json or Packages/packages-lock.json is not the
+/// one of the commit checked before, the check editor's Package Manager resolves them again before the compile and the tests, since an
+/// editor already open does not resolve a manifest a checkout changed on disk, and a git package then stays missing from the compile.</summary>
+/// <remarks>The hashes of the two files the check editor last resolved are kept under nst's state beside the check queue, one file per
+/// check project. The resolve goes through the pipeline server's script eval, which runs a C# method body in the editor:
+/// UnityEditor.PackageManager.Client.Resolve(), then, once every package the manifest names is registered and the editor is idle,
+/// UnityEditor.AssetDatabase.Refresh(), so the domain reloads with them; the compile that follows is the call's own.</remarks>
+public static partial class UnityActions
+{
+    /// <summary>How long a resolve may take before it counts as failed: a git package's first fetch measured about two and a half minutes.</summary>
+    static readonly TimeSpan PackageResolveLimit = TimeSpan.FromMinutes(15);
+
+    /// <summary>Asks the Package Manager to resolve the project's packages on the editor's next update, so the eval answers before the
+    /// resolve holds the main thread.</summary>
+    const string ResolveCode = "UnityEditor.EditorApplication.delayCall += () => UnityEditor.PackageManager.Client.Resolve(); return \"resolving\";";
+
+    /// <summary>Asks the editor to import what changed on disk on its next update, which reloads the domain with the packages resolved.</summary>
+    const string RefreshCode = "UnityEditor.EditorApplication.delayCall += () => UnityEditor.AssetDatabase.Refresh(); return \"refreshing\";";
+
+    /// <summary>Prints busy or idle on its first line, then a line per registered package: its name, version and package id, tab apart.</summary>
+    const string PackageStateCode =
+        "var said = new System.Text.StringBuilder(); " +
+        "said.Append(UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating ? \"busy\" : \"idle\").Append('\\n'); " +
+        "foreach (var p in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()) said.Append(p.name).Append('\\t').Append(p.version).Append('\\t').Append(p.packageId).Append('\\n'); " +
+        "return said.ToString();";
+
+    /// <summary>The file keeping the package hashes of the commit the check editor on project last resolved.</summary>
+    static string PackagesState(string project) => Path.Combine(StateDir(), "unity-check", Key(project) + ".packages");
+
+    /// <summary>The SHA-256 of a project's Packages/manifest.json and of its Packages/packages-lock.json, a missing file hashed as missing.</summary>
+    public static (string Manifest, string Lock) PackagesHash(string project)
+    {
+        static string Of(string file) => File.Exists(file) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))) : "missing";
+        return (Of(Path.Combine(project, "Packages", "manifest.json")), Of(Path.Combine(project, "Packages", "packages-lock.json")));
+    }
+
+    /// <summary>Why the packages of project must be resolved again against the hashes state keeps, or null when both files are the same.</summary>
+    public static string? PackagesChange(string project, string state)
+    {
+        var (manifest, lockFile) = PackagesHash(project);
+        var kept = File.Exists(state) ? File.ReadAllLines(state) : [];
+        string Kept(string name) => kept.FirstOrDefault(l => l.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..].Trim() ?? "";
+        var (before, beforeLock) = (Kept("manifest"), Kept("lock"));
+        if (before.Length == 0 && beforeLock.Length == 0) return "no checked commit's packages were kept yet";
+        if (!string.Equals(before, manifest, StringComparison.OrdinalIgnoreCase)) return "manifest changed since the last checked commit";
+        if (!string.Equals(beforeLock, lockFile, StringComparison.OrdinalIgnoreCase)) return "packages-lock.json changed since the last checked commit";
+        return null;
+    }
+
+    /// <summary>Keeps the hashes of project's package files in state, as the ones the check editor resolved.</summary>
+    static void PackagesKept(string project, string state)
+    {
+        var (manifest, lockFile) = PackagesHash(project);
+        Directory.CreateDirectory(Path.GetDirectoryName(state)!);
+        File.WriteAllLines(state, [$"manifest={manifest}", $"lock={lockFile}"]);
+    }
+
+    /// <summary>The package step of a checked-out commit: when its package files differ from the ones state keeps, resolve resolves them,
+    /// asking first when ask is true, and the hashes are kept once it succeeds; prints one packages line either way. Returns 0 when the
+    /// packages are the same or were resolved, 1 when the resolve failed, and Going when it still runs past the deadline.</summary>
+    public static int Packages(TextWriter output, string project, string state, bool ask, DateTime started, DateTime deadline,
+        Func<TextWriter, string, bool, DateTime, DateTime, int> resolve)
+    {
+        if (PackagesChange(project, state) is not { } why)
+        {
+            output.WriteLine("packages: manifest.json and packages-lock.json are the same as the last checked commit's, so they were not resolved again");
+            return 0;
+        }
+        if (ask) output.WriteLine($"packages: {why}, so the check editor's Package Manager resolves them before the compile");
+        var code = resolve(output, project, ask, started, deadline);
+        if (code == Going) return Going;
+        var took = Math.Max(0, (int)(DateTime.UtcNow - started).TotalSeconds);
+        if (code == 0)
+        {
+            PackagesKept(project, state);
+            output.WriteLine($"packages: {why}, resolved in {took}s");
+            return 0;
+        }
+        output.WriteLine($"packages: {why}; the resolve failed after {took}s, so the compile still runs once and its result is shown apart from the resolve");
+        return 1;
+    }
+
+    /// <summary>The packages the manifest of project names, each with the version, URL or path it gives.</summary>
+    public static Dictionary<string, string> ManifestDependencies(string project)
+    {
+        var file = Path.Combine(project, "Packages", "manifest.json");
+        var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            if (File.Exists(file) && JsonNode.Parse(File.ReadAllText(file))?["dependencies"] is JsonObject dependencies)
+                foreach (var (name, value) in dependencies) wanted[name] = Text(value);
+        }
+        catch (System.Text.Json.JsonException) { }
+        return wanted;
+    }
+
+    /// <summary>The packages of wanted that registered does not hold as the manifest names them: one missing by name, or one whose
+    /// manifest version is a plain version that the registered one is not; a module comes with the editor and is not looked at, and a
+    /// git URL or a path counts by its name, since the registered version is the package's own.</summary>
+    public static List<string> Unresolved(IReadOnlyDictionary<string, string> wanted, IEnumerable<(string Name, string Version, string Id)> registered)
+    {
+        var have = registered.GroupBy(r => r.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var missing = new List<string>();
+        foreach (var (name, value) in wanted)
+        {
+            if (name.StartsWith("com.unity.modules.", StringComparison.Ordinal)) continue;
+            if (!have.TryGetValue(name, out var got)) { missing.Add($"{name} {value} (not registered)"); continue; }
+            if (value.Length > 0 && char.IsDigit(value[0]) && got.Version != value && got.Id != $"{name}@{value}")
+                missing.Add($"{name} {value} (registered {got.Version})");
+        }
+        return missing;
+    }
+
+    /// <summary>Resolves project's packages on its editor through the pipeline server: asks Client.Resolve when ask is true, waits until
+    /// every package the manifest names is registered and the editor is idle twice in a row, then asks AssetDatabase.Refresh and waits
+    /// the same way. Prints 'package resolve failed: ...' and returns 1 when the editor does not take a call or the resolve outlasts
+    /// PackageResolveLimit since started; returns Going at the deadline, and the same call again goes on waiting without asking again.</summary>
+    static int ResolveOn(TextWriter output, string project, bool ask, DateTime started, DateTime deadline)
+    {
+        using var http = new HttpClient { Timeout = RequestTimeout };
+        if (Open(output, http, project, "unity-recompile", deadline) is not { } server)
+        {
+            if (Held(project) || Up(project) is not null) return Going;
+            output.WriteLine($"package resolve failed: no pipeline server of an editor on {project} is up to take UnityEditor.PackageManager.Client.Resolve()");
+            return 1;
+        }
+        if (ask)
+        {
+            var reply = Exec(http, server, "script eval", new JsonObject { ["code"] = ResolveCode, ["timeout"] = 30 });
+            if (reply is null || reply["success"]?.GetValue<bool>() != true)
+            {
+                output.WriteLine($"package resolve failed: the editor did not take UnityEditor.PackageManager.Client.Resolve(): {(reply is null ? "no answer" : Said(reply))}");
+                return 1;
+            }
+            output.WriteLine($"asked the editor on {project} to resolve its packages with UnityEditor.PackageManager.Client.Resolve()");
+        }
+        var wanted = ManifestDependencies(project);
+        var refreshed = false;
+        var quiet = 0;
+        List<string> missing = [];
+        while (true)
+        {
+            // Client.Resolve and Refresh hold the editor's main thread, and a changed package reloads the domain, so an eval meanwhile
+            // gets no answer and the port file names the server again after the reload.
+            Thread.Sleep(3000);
+            if (Up(project) is { } now && PackageState(http, now) is { } state)
+            {
+                missing = Unresolved(wanted, state.Registered);
+                quiet = !state.Busy && missing.Count == 0 ? quiet + 1 : 0;
+                if (quiet >= 2)
+                {
+                    if (refreshed) return 0;
+                    var reply = Exec(http, now, "script eval", new JsonObject { ["code"] = RefreshCode, ["timeout"] = 30 });
+                    if (reply is null || reply["success"]?.GetValue<bool>() != true)
+                    {
+                        output.WriteLine($"package resolve failed: the editor did not take UnityEditor.AssetDatabase.Refresh() after the resolve: {(reply is null ? "no answer" : Said(reply))}");
+                        return 1;
+                    }
+                    output.WriteLine("every package the manifest names is registered; asked UnityEditor.AssetDatabase.Refresh(), so the domain reloads with them before the compile");
+                    refreshed = true;
+                    quiet = 0;
+                }
+            }
+            if (DateTime.UtcNow - started > PackageResolveLimit)
+            {
+                output.WriteLine($"package resolve failed: not done within {PackageResolveLimit.TotalMinutes:0} minutes{(missing.Count > 0 ? $"; not registered as the manifest names them: {string.Join(", ", missing.Take(10))}" : "; the editor stayed busy")}");
+                return 1;
+            }
+            if (DateTime.UtcNow > deadline)
+            {
+                output.WriteLine($"the package resolve on {project} is still going in the editor; call again with the same checkout to read it");
+                return Going;
+            }
+        }
+    }
+
+    /// <summary>Whether the editor is busy and the packages it has registered, read by script eval, or null when it gives no answer.</summary>
+    static (bool Busy, List<(string Name, string Version, string Id)> Registered)? PackageState(HttpClient http, Server server)
+    {
+        var reply = Exec(http, server, "script eval", new JsonObject { ["code"] = PackageStateCode, ["timeout"] = 20 });
+        if (reply is null || reply["success"]?.GetValue<bool>() != true) return null;
+        var said = EvalText(reply).Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        if (said.Count == 0 || said[0] is not ("busy" or "idle")) return null;
+        var registered = said.Skip(1).Select(l => l.Split('\t')).Where(p => p.Length >= 3).Select(p => (p[0], p[1], p[2])).ToList();
+        return (said[0] == "busy", registered);
+    }
+
+    /// <summary>The text an eval returned: the result itself when it is a string, else its value, result or output field.</summary>
+    static string EvalText(JsonNode reply) => reply["result"] switch
+    {
+        JsonValue value when value.TryGetValue<string>(out var text) => text,
+        JsonObject result => new[] { "value", "result", "output", "returnValue" }.Select(k => result[k]).OfType<JsonValue>()
+            .Select(v => v.TryGetValue<string>(out var t) ? t : null).FirstOrDefault(t => t is not null) ?? "",
+        _ => "",
+    };
+}
