@@ -404,22 +404,34 @@ public static partial class ArtifactPublish
     /// <summary>The question Claude Code's screen shows, as one line, when it is one nst answers Yes to by itself: a call of the server
     /// tool's upload_asset, which Claude Code asks about though it is allowed, whose every path value, its wrapped lines joined, is a
     /// picture file under folder; null for any other question, so it still stops the run.</summary>
-    /// <remarks>The screen is read and not the transcript, since the transcript holds no tool_use while the question stands. The call is
-    /// the block from the last line naming upload_asset to the last Do you want to proceed line; each line is taken without the box's
-    /// edges and its spaces at either end, and the lines are joined with nothing between them, as a long path is wrapped mid-word.</remarks>
+    /// <remarks>Claude Code v2.1 asks before this tool whatever --allowedTools says, offering only Yes and No, so no allow rule ends the
+    /// question. The screen is read, as the question is drawn: the last Tool use line before the last Do you want to proceed line, then
+    /// the call's header, the tool's title (Claude Artifacts — Upload files to this artifact Tool: (MCP)) or its name upload_asset, which
+    /// must name the server and (MCP), then its inputs up to the About the line. Each input line is taken without the box's edges and its
+    /// spaces at either end, dashed rules dropped, and the lines are joined with nothing between them, as a long path is wrapped
+    /// mid-word.</remarks>
     internal static string? Approvable(string screen, string folder, string tool)
     {
         if (!Server(tool)) return null;
         var server = tool[5..];
-        var lines = screen.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim().Trim('│', '|', '╭', '╮', '╰', '╯', '─').Trim()).ToList();
+        var lines = screen.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim().Trim('│', '|', '╭', '╮', '╰', '╯').Trim()).ToList();
         var ask = lines.FindLastIndex(l => l.Contains("Do you want to proceed", StringComparison.OrdinalIgnoreCase));
-        if (ask < 1) return null;
-        var head = lines.FindLastIndex(ask - 1, l => l.Contains(Upload, StringComparison.Ordinal));
-        if (head < 0) return null;
-        var call = string.Concat(lines.Skip(head).Take(ask - head));
-        if (!call.Contains(server, StringComparison.Ordinal) || !call.Contains(Upload + "(", StringComparison.Ordinal) && !call.Contains(Upload + " (", StringComparison.Ordinal)) return null;
-        // Another tool's name in the block means the question is not upload_asset's alone.
-        if (OtherTool().IsMatch(call.Replace(Upload, "", StringComparison.Ordinal))) return null;
+        if (ask < 2) return null;
+        // Claude Code draws the question as a Tool use line, the call's header (the tool's title, such as Claude Artifacts — Upload files
+        // to this artifact Tool: (MCP), or server - upload_asset(...)), its inputs between dashed rules, then About the ... and its description.
+        var use = lines.FindLastIndex(ask - 1, l => l == "Tool use");
+        if (use < 0) return null;
+        var head = lines.FindIndex(use + 1, l => l.Length > 0);
+        if (head < 0 || head >= ask) return null;
+        var header = lines[head];
+        var named = header.Contains(server, StringComparison.OrdinalIgnoreCase) || header.Contains(server.Replace('-', ' '), StringComparison.OrdinalIgnoreCase);
+        var upload = header.Contains(Upload, StringComparison.Ordinal) || UploadTitle().IsMatch(header);
+        if (!named || !upload || !header.Contains("(MCP)", StringComparison.Ordinal)) return null;
+        var about = lines.FindIndex(head + 1, ask - head - 1, l => l.StartsWith("About the", StringComparison.Ordinal));
+        var end = about < 0 ? ask : about;
+        var call = string.Concat(lines.Skip(head + 1).Take(end - head - 1).Where(l => !DashLine().IsMatch(l)));
+        // Another tool's name among the inputs means the question is not the upload's alone.
+        if (OtherTool().IsMatch(call)) return null;
         var paths = ScreenPath().Matches(call).Select(m => m.Groups[1].Value.Replace("\\\\", "\\", StringComparison.Ordinal).Replace("\\\"", "\"", StringComparison.Ordinal)).ToList();
         if (paths.Count == 0) return null;
         var inside = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
@@ -430,8 +442,16 @@ public static partial class ArtifactPublish
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
             if (!full.StartsWith(inside, StringComparison.OrdinalIgnoreCase) || !File.Exists(full) || !Pictures.Contains(Path.GetExtension(full).ToLowerInvariant())) return null;
         }
-        return call;
+        return header + " " + call;
     }
+
+    /// <summary>The title Claude Code shows for the claude-artifacts upload tool in its question, Upload files to this artifact.</summary>
+    [GeneratedRegex(@"\bUpload files to this artifact\b", RegexOptions.CultureInvariant)]
+    private static partial Regex UploadTitle();
+
+    /// <summary>A line of a question that is only a rule, dashes of any kind.</summary>
+    [GeneratedRegex(@"^[\s─━╌╍┄┅┈┉\-]*$", RegexOptions.CultureInvariant)]
+    private static partial Regex DashLine();
 
     /// <summary>A path value in the call a question shows, path: "..." or "path": "...", file_path and local_path too.</summary>
     [GeneratedRegex(@"(?<![A-Za-z0-9])(?:file_path|local_path|path)""?\s*[:=]\s*""((?:[^""\\]|\\.)*)""", RegexOptions.CultureInvariant)]
