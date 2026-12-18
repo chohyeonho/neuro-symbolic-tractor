@@ -170,9 +170,42 @@ public static partial class UnityActions
                 return 1;
             }
             // Another member may have ended the batch while this call waited for it.
-            if (ReadObject(batchFile) is { } now && Text(now["id"]) == id && RunBatch(output, spot, hooks, now) is { } code) return code;
+            if (ReadObject(batchFile) is { } now && Text(now["id"]) == id)
+            {
+                Retake(output, spot, hooks, now);
+                if (RunBatch(output, spot, hooks, now) is { } code) return code;
+            }
         }
         return TurnOn(output, spot, action, args, hooks, run, again: true);
+    }
+
+    /// <summary>Takes over a batch a call was cut in, for the member's call that holds its lease now: one no live process runs, its
+    /// runner ended or none kept, that no call left to wait for its members (no idle mark) and that was last written longer ago than
+    /// Unread is run again from the start, the merge, with the members still in the queue, those that left dropped from it, since the
+    /// throwaway commit a cut call left may hold their commits and the editor's compile of it has no one to read it. A batch a call
+    /// left in order, or one written a moment ago, goes on where it stopped.</summary>
+    static void Retake(TextWriter output, CheckSpot spot, CheckHooks hooks, JsonObject batch)
+    {
+        var id = Text(batch["id"]);
+        var at = (hooks.Now ?? (() => DateTimeOffset.Now))();
+        var runs = hooks.Runs ?? ((_, _) => true);
+        var driven = Int(batch["runner"]) is > 0 and var pid && DateTimeOffset.TryParse(Text(batch["runnerStarted"]), out var born) && runs(pid, born);
+        var fresh = DateTimeOffset.TryParse(Text(batch["touched"]), out var ran) && at - ran <= (hooks.Unread ?? Unread());
+        if (driven || batch["idle"] is not null || fresh) return;
+        using (Hold(spot.Main))
+        {
+            var all = (batch["members"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            var here = all.Where(m => ReadObject(Text(m["ticket"])) is { } t && Text(t["phase"]) == "batched" && Text(t["batch"]) == id).ToList();
+            var was = Text(batch["phase"]);
+            batch["members"] = new JsonArray(here.Select(m => m.DeepClone()).ToArray());
+            batch["phase"] = "merge";
+            foreach (var key in new[] { "commit", "merged", "conflicts", "packagesStarted", "packagesFailed", "runner", "runnerStarted" }) batch.Remove(key);
+            batch["touched"] = at.ToString("o");
+            File.WriteAllText(BatchFile(hooks.Queue), batch.ToJsonString());
+            var line = $"the batch {Short(id)} on the check editor was cut in phase {was}: no process runs it and it was last written {(ran == default ? "at a time not kept" : $"at {ran:HH:mm:ss}")}, so the call of {spot.Worker} takes it over and runs it again from the merge with the {here.Count} of its {all.Count} calls still in the queue";
+            output.WriteLine(line);
+            Logged(hooks.Queue, at, line);
+        }
     }
 
     /// <summary>One go at the batch: returns the code to end the call with while the batch keeps its turn, or null once it ended, when the
@@ -340,6 +373,13 @@ public static partial class UnityActions
             if (owned) return new(mutex);
             mutex.Dispose();
             return null;
+        }
+
+        /// <summary>Whether a process holds the lease of main's batch now, so runs it: the lease is tried and let go at once.</summary>
+        public static bool Held(string main)
+        {
+            using var lease = Take(main);
+            return lease is null;
         }
 
         public void Dispose() { mutex.ReleaseMutex(); mutex.Dispose(); }
