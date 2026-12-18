@@ -25,19 +25,15 @@ public static class PrActions
     static int Rounds => Settings.Positive("PrReviewRounds");
     static string Reviewer => Settings.Value("PrReviewer");
 
-    /// <summary>The sections a PR body holds, each with the one line, in an HTML comment, that says what to write under it.</summary>
-    static readonly (string Heading, string Hint)[] Sections =
-    [
-        ("## 무엇을", "<!-- 이 브랜치가 바꾸는 것을 파일이나 동작별로 적습니다 -->"),
-        ("## 왜", "<!-- 왜 바꾸는지, 이 PR의 목적을 적습니다 -->"),
-        ("## 확인", "<!-- 읽는 사람이 확인하는 방법, 돌릴 시험이나 따라 할 단계를 적습니다 -->"),
-    ];
+    /// <summary>The sections a PR body holds, as the explanation template lays them, each with its hint in an HTML comment.</summary>
+    static readonly string[] Sections = ["## 무엇을", "## 왜", "## 확인"];
 
-    /// <summary>The body template draft-request writes when the body file is missing: the three sections, each with its hint.</summary>
-    public static string Template => string.Join("\n", Sections.Select(s => $"{s.Heading}\n{s.Hint}\n"));
+    /// <summary>The body template draft-request writes when the body file is missing: the explanation template, its top line of
+    /// what he opens now and what he then sees, then the three sections, each with its hint.</summary>
+    public static string Template => DocumentForm.Explanation;
 
-    /// <summary>An HTML comment, which GitHub does not show, so a hint left in a section fills nothing.</summary>
-    static readonly Regex Comment = new(@"<!--[\s\S]*?-->", RegexOptions.CultureInvariant);
+    /// <summary>An HTML comment, which GitHub does not show, or a %% hidden line, so a hint left in a section fills nothing.</summary>
+    static readonly Regex Comment = new(@"<!--[\s\S]*?-->|%%[^\n]*?%%", RegexOptions.CultureInvariant);
 
     /// <summary>The longest PR title draft-request takes, in characters.</summary>
     const int TitleMost = 50;
@@ -59,7 +55,10 @@ public static class PrActions
     public static string? BodyRefusal(string text)
     {
         var lines = Comment.Replace(text.Replace("\r\n", "\n"), "").Split('\n');
-        foreach (var (heading, _) in Sections)
+        // The top is what he reads first: what he opens now and what he then sees, above the first section, a # title not counted.
+        var top = lines.TakeWhile(l => l.Trim() != Sections[0]);
+        if (!top.Any(l => l.Trim().TrimStart('>').Trim().Length > 0 && !l.TrimStart().StartsWith('#'))) return $"the body's top, above {Sections[0]}, has no line saying what he opens now and what he then sees";
+        foreach (var heading in Sections)
         {
             var at = Array.FindIndex(lines, l => l.Trim() == heading);
             if (at < 0) return $"the body has no {heading} section";
@@ -189,13 +188,25 @@ public static class PrActions
         {
             Directory.CreateDirectory(Path.GetDirectoryName(bodyFile)!);
             File.WriteAllText(bodyFile, Template, new UTF8Encoding(false));
-            return $"nst: there was no body file, so nst wrote the template to {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, under its comment, then call draft-request again; nothing was written to the list";
+            return $"nst: there was no body file, so nst wrote the template to {bodyFile}: fill its top line, what he opens now and what he then sees, and each section, ## 무엇을, ## 왜 and ## 확인, under its comment, then call draft-request again; nothing was written to the list";
         }
-        if (BodyRefusal(File.ReadAllText(bodyFile)) is { } badBody) return $"nst: {badBody} in {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written";
+        if (BodyRefusal(File.ReadAllText(bodyFile)) is { } badBody) return $"nst: {badBody} in {bodyFile}: fill its top line and each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written";
         return null;
     }
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him, and that from a repository whose wiki folder's _index.md, the one whose front matter names it by a repo: line, holds a line pr: open-now in that front matter too, the PR opens at once, ready, with no tick of his and no entry for him, recorded inner with the PR's link and the body's, and the last line printed names the PR's number and address: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space, else of the one folder there whose _index.md front matter has a line repo: and its name, more than one such folder refused by name; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
+    /// <summary>The stranger's read of a body that stands to go out: a body under an output/explanations folder is rewritten in
+    /// place once per version of its text by read, the lines of what it did written to output, and the body is then checked again;
+    /// null when it still stands, else the one line it is refused with. Any other body gets no read.</summary>
+    public static string? BodyRead(TextWriter output, string bodyFile, StrangerRead.Reader read, string marks)
+    {
+        if (!DocumentForm.IsExplanation(bodyFile)) return null;
+        foreach (var line in StrangerRead.Before(bodyFile, report: false, read, marks)) output.WriteLine(line);
+        return BodyRefusal(File.ReadAllText(bodyFile)) is { } broke
+            ? $"nst: after the stranger's read, {broke} in {bodyFile}: fill its top line and each section, ## 무엇을, ## 왜 and ## 확인, then call again; nothing was written"
+            : null;
+    }
+
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him, and that from a repository whose wiki folder's _index.md, the one whose front matter names it by a repo: line, holds a line pr: open-now in that front matter too, the PR opens at once, ready, with no tick of his and no entry for him, recorded inner with the PR's link and the body's, and the last line printed names the PR's number and address: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space, else of the one folder there whose _index.md front matter has a line repo: and its name, more than one such folder refused by name; when it is missing, nst writes it as the explanation template, a top line of what he opens now and what he then sees, then three sections, ## 무엇을 (what changed, as he sees or uses it), ## 왜 (why, the purpose) and ## 확인 (what he opens now and what he sees, work not done yet as one last line), each with a comment saying what to write, code names, commits and branches only in its %% hidden line, and refuses, so fill it and call again; a body with no top line, with a section empty or left as the comment, or with a bare #number, is refused; a body under an output/explanations folder is then rewritten in place once per version of its text by the stranger's read, as tell's report is, and checked again; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
     public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
@@ -206,7 +217,8 @@ public static class PrActions
         var machine = Settings.Machine();
         var home = AgentPanes.Home(machine, Environment.CurrentDirectory);
         // The body is his to read, so it is refused in a tmp folder before any template is written there.
-        if (BodyGate(bodyFile, home, Living.Slug(Environment.CurrentDirectory, (dir, args) => Nst.PrCheck.Tool("git", dir, args)), machine) is { } refused)
+        if ((BodyGate(bodyFile, home, Living.Slug(Environment.CurrentDirectory, (dir, args) => Nst.PrCheck.Tool("git", dir, args)), machine)
+            ?? BodyRead(output, bodyFile, StrangerRead.Engine(machine, home), StrangerRead.MarksFile())) is { } refused)
         {
             output.WriteLine(refused);
             return 1;

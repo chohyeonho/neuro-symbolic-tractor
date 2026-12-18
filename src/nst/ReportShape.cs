@@ -42,6 +42,29 @@ public static partial class ReportShape
         return null;
     }
 
+    /// <summary>The fewest and the most lines a report's top holds, its title and blank lines not counted: the template's gist line
+    /// and a line per branch, down to two branches and up to a dozen lines.</summary>
+    const int TopLeast = 3;
+    const int TopMost = 12;
+
+    /// <summary>What a report's top holds, as nst says it when it refuses one.</summary>
+    const string Top = "put there what he must know or choose, about three lines, each branch by its key, its name and one line of meaning, as the report template has it (nst document-form lays one)";
+
+    /// <summary>Where a work name goes, as nst says it when it refuses one in the body.</summary>
+    const string WorkNames = "a commit id or an order number goes in the hidden layer, a %% ... %% line, or in a code span, and the body says what he sees instead";
+
+    /// <summary>A link, a wiki link, a code span or an address: places a commit id or an order number may stand.</summary>
+    [GeneratedRegex(@"!?\[[^\]]*\]\([^)]*\)|\[\[[^\]]*\]\]|`[^`]*`|<https?://[^>]*>|https?://\S+")]
+    private static partial Regex Aside();
+
+    /// <summary>A bare commit id, seven to forty lower-case hex digits holding both a digit and a letter, or an order by its number,
+    /// order 273 or 주문 273, a count such as 주문 12건 left alone.</summary>
+    [GeneratedRegex(@"(?<![0-9A-Za-z_#/.\-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}(?![0-9A-Za-z_])|(?<![A-Za-z])[Oo]rder\s+\d+(?![0-9A-Za-z])|주문\s?\d{2,}(?![\d.,]*\s?(?:개|건|번|가지|차례|회|종|명|곳|분|시간|일|주|달|년|쪽|줄|장|%))")]
+    private static partial Regex Work();
+
+    /// <summary>The first commit id or order number text shows outside a link, a code span and an address; null when none.</summary>
+    static string? WorkName(string text) => Work().Match(Aside().Replace(text, " ")) is { Success: true } m ? m.Value : null;
+
     /// <summary>Whether path is a report: a file inside a folder reports directly under a folder output, at any depth.</summary>
     public static bool IsReport(string path)
     {
@@ -69,7 +92,15 @@ public static partial class ReportShape
         if (Lettering(shown) is { } lettered) return lettered;
         if (shown.Select(l => (l.Number, Found: HashNumbers.First(l.Text))).FirstOrDefault(l => l.Found is not null) is { Found: { } bare } at)
             return $"line {at.Number} writes {bare} bare, which Obsidian shows as a tag; {HashNumbers.Rule}";
+        if (text.Contains(DocumentForm.Hint, StringComparison.Ordinal) || text.Contains(DocumentForm.HiddenHint, StringComparison.Ordinal))
+            return "a 틀 hint of the report template is left in it: fill each place and take its hint out, the hidden %% 틀: line too";
+        if (shown.Select(l => (l.Number, Found: WorkName(l.Text))).FirstOrDefault(l => l.Found is not null) is { Found: { } name } named)
+            return $"line {named.Number} writes {name} in the body, a name of the work he does not know; {WorkNames}";
         var lines = shown.Select(l => l.Text).ToList();
+        var first = lines.FindIndex(l => l.StartsWith("## ", StringComparison.Ordinal));
+        var top = lines.Take(first < 0 ? lines.Count : first).Count(l => l.Trim().Length > 0 && !l.StartsWith("# ", StringComparison.Ordinal));
+        if (top is < TopLeast or > TopMost)
+            return $"the report's top, under its title and before its first ## section, holds {top} lines: {Top}";
         var last = lines.FindLastIndex(l => l.StartsWith("## ", StringComparison.Ordinal));
         if (last < 0 || lines[last] != Section)
             return $"the report does not end with a {Section} section: its last ## section is {(last < 0 ? "none" : lines[last])}; {Required}";
@@ -81,7 +112,7 @@ public static partial class ReportShape
         return null;
     }
 
-    [NstAction("report-check", "check that the report file labels no option with a letter and a period at the start of a table cell or an option line, writes no bare #number outside a link, a code span or the hidden layer, and ends with its ## 문제 section of numbered questions and a folded > [!question]- 답 callout, as tell checks a report under an output/reports/ folder before it counts as done; prints ok, or the one-line reason it is refused and exits 1; skim checks its reports with this", 2)]
+    [NstAction("report-check", "check that the report file labels no option with a letter and a period at the start of a table cell or an option line, writes no bare #number outside a link, a code span or the hidden layer, leaves no 틀 hint of the report template, writes no bare commit id and no order by its number (order 273, 주문 273) outside the hidden layer and code spans, holds under its title and before its first ## section three to twelve lines of what he must know or choose, and ends with its ## 문제 section of numbered questions and a folded > [!question]- 답 callout, as tell checks a report under an output/reports/ folder before it counts as done; prints ok, or the one-line reason it is refused and exits 1; skim checks its reports with this", 2)]
     public static int Check(TextWriter output, string file)
     {
         string path;

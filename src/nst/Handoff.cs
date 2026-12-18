@@ -387,13 +387,14 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the task then ends with a 예전 기록 section, at most five earlier records of the same kind of work as file:line: the line, one a file, the places under Home's .wiki and tmp, such as earlier orders' result documents and decision files, that name the purpose's and fixes' words best, clones, scratch folders and test homes left out, the consumer told to read them first and to write in its result document why when it does otherwise, and no section when none is found or the search fails or takes over five seconds; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes the hidden Unity editor it started in its worktree, then its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a consumer main's worker is kept with the order its worker call names, its nst agent and the claude in its tab ended and its tab closed once its answer is delivered, even when they still run; a worker whose call named no order ends with an order that ends, done, cancelled or handed again, when that order's consumer main tab hired it after the order was handed and before it ended, yet only once its answer was delivered when another open order of that main had been handed before it was hired; and when that order ends each worktree of its workers is removed, only the files under its Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) dropped and every other uncommitted file moved under <id>_left beside the result document, the assets and settings the editor may have rewritten by itself under its editor_rewrites/, all named under ## 남은 worktree, so no worker worktree stays without a tab; a repository's consumer main tab never closes", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the task then ends with a 예전 기록 section, at most five earlier records of the same kind of work as file:line: the line, one a file, the places under Home's .wiki and tmp, such as earlier orders' result documents and decision files, that name the purpose's and fixes' words best, clones, scratch folders and test homes left out, the consumer told to read them first and to write in its result document why when it does otherwise, and no section when none is found or the search fails or takes over five seconds; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; an order that names a report (output/reports or 보고서) or an explanation document (output/explanations or 설명 문서) gets that document's template written beside the result document, <id>_report_form.md or <id>_explanation_form.md, and named in the task for its consumer to copy and fill; print its id, its result document, the decision list entries it wrote and the templates it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes the hidden Unity editor it started in its worktree, then its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a consumer main's worker is kept with the order its worker call names, its nst agent and the claude in its tab ended and its tab closed once its answer is delivered, even when they still run; a worker whose call named no order ends with an order that ends, done, cancelled or handed again, when that order's consumer main tab hired it after the order was handed and before it ended, yet only once its answer was delivered when another open order of that main had been handed before it was hired; and when that order ends each worktree of its workers is removed, only the files under its Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) dropped and every other uncommitted file moved under <id>_left beside the result document, the assets and settings the editor may have rewritten by itself under its editor_rewrites/, all named under ## 남은 worktree, so no worker worktree stays without a tab; a repository's consumer main tab never closes", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         string document;
         IReadOnlyList<Decide.Kept> kept;
+        IReadOnlyList<string> forms;
         try
         {
             // The decisions are read and the order checked whole before anything is written, so a refused order leaves no entry,
@@ -425,15 +426,19 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             var shown = tool ? [] : Decide.Keep([.. decisions.Where(d => !Decide.Inner(d))], at);
             var record = new OrderJournal(OrderJournal.Of(session)).Add(order, n => OrderShape.Document(home, session, n));
             (id, document) = (record.Id, record.Document!);
+            // The template of a report or an explanation document the order names lies beside its result document before it is handed.
+            forms = DocumentForm.Lay(record.Task, document);
             kept = [.. shown, .. Decide.Keep([.. decisions.Where(d => tool || Decide.Inner(d))], at, document, tool: tool)];
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
-        Reply.Write(output, new JsonObject
+        var reply = new JsonObject
         {
             ["id"] = id,
             ["document"] = document,
             ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)e.Said())]),
-        });
+        };
+        if (forms.Count > 0) reply["templates"] = new JsonArray([.. forms.Select(f => (JsonNode)f)]);
+        Reply.Write(output, reply);
         return 0;
     }
 
@@ -1578,11 +1583,13 @@ public sealed class ProducerInbox(IChatPane log, Action<string> tell) : IChatPan
 /// <summary>The one-line channel between the agents of the session, as the handoff uses it: a line typed into another agent's pane, then Enter.</summary>
 public static class Tell
 {
-    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input; a report under an output/reports/ folder is told only once report-check passes it, and is then put into the reading list of the .wiki it lies in, wiki/안 읽은 문서.md, at its bottom before the hidden layer as an unchecked line with its title (its # line, else its file name without the date prefix) and its gist (its first > quote line, else its first sentence), unless a link there names it already, checked or not", 3)]
+    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input; a report under an output/reports/ folder is told only once report-check passes it, then rewritten in place once per version of its text by the stranger's read, a Sonnet reader given the document alone that takes out unknown words, code names and the telling of the process and brings each conclusion to the top, losing no fact (a read that fails or outlasts StrangerReadTimeoutMs says so in one line and tell goes on), then checked again, and is then put into the reading list of the .wiki it lies in, wiki/안 읽은 문서.md, at its bottom before the hidden layer as an unchecked line with its title (its # line, else its file name without the date prefix) and its gist (its first > quote line, else its first sentence), unless a link there names it already, checked or not", 3)]
     public static int Run(TextWriter output, string tab, string file)
     {
         var machine = Settings.Machine();
-        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        var home = AgentPanes.Home(machine, Environment.CurrentDirectory);
+        var session = AgentPanes.SessionName(home);
+        var read = StrangerRead.Engine(machine, home);
         // A session whose producer runs in an Orca tab hears a consumer's tell through its inbox, which a producer that started again
         // takes too; a consumer tab there is typed into through Orca.
         if (tab == AgentPanes.ProducerTab && File.Exists(OrcaSeat.File(session)))
@@ -1590,17 +1597,19 @@ public static class Tell
             {
                 try { OrcaSeat.Post(session, line); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"the producer's inbox took no line: {e.Message}", e); }
-            });
+            }, read);
         if (Handoff.InOrca(session, machine) is { } tabs)
-            return Send(output, tab, file, line => (tabs.Find(tab) ?? throw new InvalidOperationException($"no tab {tab} is open in Orca")).Send(line));
+            return Send(output, tab, file, line => (tabs.Find(tab) ?? throw new InvalidOperationException($"no tab {tab} is open in Orca")).Send(line), read);
         // Herdr is found only when the line is sent, so a report is checked, and listed, before a missing Herdr is told.
-        return Send(output, tab, file, line => new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send(line));
+        return Send(output, tab, file, line => new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send(line), read);
     }
 
     /// <summary>Sends the full path of the result document file to the agent of tab through send; the chat tab is the owner's and takes none.</summary>
     /// <remarks>Sessions do not talk to each other, so neither context grows without end: the one input tell has is the result file, so what
     /// goes between them is only its path.</remarks>
-    public static int Send(TextWriter output, string tab, string file, Action<string> send)
+    /// <param name="read">The stranger's read a report gets before it is told; null runs none, as a caller with no engine has it.</param>
+    /// <param name="marks">The file that keeps what the read left, nst's own when null.</param>
+    public static int Send(TextWriter output, string tab, string file, Action<string> send, StrangerRead.Reader? read = null, string? marks = null)
     {
         if (tab == AgentPanes.ChatTab) { output.WriteLine($"nst: the {AgentPanes.ChatTab} tab is the owner's; tell takes the producer or a consumer tab"); return 1; }
         string path;
@@ -1611,6 +1620,12 @@ public static class Tell
         if (ReportShape.IsReport(path))
         {
             if (ReportShape.Refusal(File.ReadAllText(path)) is { } why) { output.WriteLine($"nst: not told: {why}"); return 1; }
+            // The stranger's read rewrites a report once per version of its text, and the check then runs on what it left.
+            if (read is not null)
+            {
+                foreach (var line in StrangerRead.Before(path, report: true, read, marks ?? StrangerRead.MarksFile())) output.WriteLine(line);
+                if (ReportShape.Refusal(File.ReadAllText(path)) is { } broke) { output.WriteLine($"nst: not told: after the stranger's read, {broke}"); return 1; }
+            }
             // A report that is done goes into the owner's reading list, so none is left out though no session lists it.
             output.WriteLine(ReadingList.Add(path));
         }
