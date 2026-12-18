@@ -53,6 +53,10 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>What the producer, the consumer main, a consumer and a worker are told of work in a tool repository.</summary>
     public const string ToolWork = "Work in a tool repository, one machine.json's " + MachineSetup.ToolRepositoriesKey + " names by its own checkout, such as nst's, any worktree of it too, is carried out by recommendation without asking 현호님, and nst keeps its decisions inner, out of his decision list, whatever their changes say; so ask him only about a game repository's forks.";
 
+    /// <summary>What the consumer main, a consumer and a worker are told of the order a decision belongs to, since several orders can
+    /// stand in one folder and the newest would take a decision of another.</summary>
+    public const string OrderDeciding = "When you decide while working on an order, give that order's id, the number its result document's name starts with, as the last argument of decide or decided, order, with list and folder given as empty strings when you need neither, so an inner decision lands in that order's own result document and not in another order's of the same folder.";
+
     /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers;
     /// a producer or a consumer session gets its role first, the producer with what nst is and its first principle lines.</summary>
     public static string SystemPrompt(string role = "", string? owner = null)
@@ -86,6 +90,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("You are the consumer main of this repository in the agents' session, standing in its own Orca tab under the repository's own checkout: you hold this repository's context while workers come and go, and you talk only with the producer main above you and your own consumer workers below you.");
             text.AppendLine("The producer main hands you orders, each a message headed order [id] with its folder, its task and its result document. For each, split the work into tasks and hand each to a consumer worker with worker <folder> <task>: nst opens that worker in a worktree of its own made from the commit the folder you name stands on, in its own Orca tab under yours, and returns at once, so you never wait on a worker. After its answer the worker's tab closes, together with the empty shell tabs in its worktree, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line, so commit and push what a worker changes through it, and your own tab never closes. Each worker's answer comes to you later as a line headed nst:; read it, hand the next task, and when the order's work is done, write its result to the order's result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory. Do the reading and judging yourself; leave the changing of files to your workers.");
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
+            text.AppendLine(OrderDeciding + " Name that id in the task of each worker you hand an order's work to.");
             text.AppendLine(ToolWork);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(DraftAsking);
@@ -96,6 +101,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         {
             text.AppendLine("You are a consumer agent of this agents' session: you do the one task the producer handed you, in your folder.");
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
+            text.AppendLine(OrderDeciding);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(ToolWork);
             text.AppendLine(DraftAsking);
@@ -107,6 +113,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         {
             // A worker, in-process or in a tab of its own, has no role text but this, so it too keeps a tool repository's forks from him.
             text.AppendLine(ToolWork);
+            text.AppendLine(OrderDeciding);
             text.AppendLine();
         }
         text.AppendLine("You are an agent inside nst, a harness.");
