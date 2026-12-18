@@ -367,8 +367,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (call.Args.Count != 2 && !research) return (1, $"worker takes two args, the folder and the task, and a third, {AgentPanes.ResearchFlag}, only when the worker only researches");
             var place = Path.GetFullPath(call.Args[0]);
             if (!Directory.Exists(place)) return (1, $"{place} is not a folder");
-            // A session that opens its workers in tabs of their own, as a producer in Orca does, hands the task to one there.
-            if (Hire is { } hire) return (0, "worker answered:\n" + hire(place, call.Args[1], research));
+            // A session that opens its workers in tabs of their own, as a producer in Orca does, hands the task to one there and
+            // goes on at once; the worker's answer comes to it later as a line.
+            if (Hire is { } hire) return (0, hire(place, call.Args[1], research));
             using var engine = (research ? Researching ?? start : start)(place);
             var inner = new Harness(start, runAction, maxRounds, workerDepth - 1);
             return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));

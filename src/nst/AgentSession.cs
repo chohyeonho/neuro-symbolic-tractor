@@ -445,7 +445,7 @@ public static partial class AgentSession
         HandoffLoop.OverOrca(pane, orca, session, machine, files).Start();
         screen.WriteLine($"It hands its orders to consumer tabs in Orca and opens each worker in an Orca tab of its own; session {session}.");
         var workers = new OrcaConsumerTabs(orca, session, OrcaConsumerTabs.Program(machine), files, Settings.Positive("HerdrTimeoutMs"));
-        return (place, task, research) => OrcaWorkers.Hire(workers, place, task, research, Settings.Positive("OrderResultMs"));
+        return (place, task, research) => OrcaWorkers.Hire(workers, place, task, research, Settings.Positive("OrderResultMs"), take);
     }
 
     /// <summary>Whether a message the producer took is the owner's, from chat, and not a line nst or a consumer sent it: an nst line or a report path.</summary>

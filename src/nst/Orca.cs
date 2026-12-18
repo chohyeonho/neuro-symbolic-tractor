@@ -326,7 +326,9 @@ public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, st
 }
 
 /// <summary>A producer's worker in an Orca tab of its own, as skim's producer workers stood in Orca: nst opens the tab in the worker's
-/// folder, hands it the task, takes the answer its turn ends with, and closes the tab; the worker's own workers stay inside it.</summary>
+/// folder, hands it the task and gives the producer its turn back at once, so the producer answers him while the worker works; the
+/// answer the worker's turn ends with comes to the producer later as a line of nst's, and the tab closes then. The worker's own
+/// workers stay inside it.</summary>
 public static class OrcaWorkers
 {
     static int count;
@@ -334,20 +336,33 @@ public static class OrcaWorkers
     /// <summary>The label of the next worker tab: producer-worker, the time and a count, so two at once never share one.</summary>
     public static string Label() => $"producer-worker-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
 
-    /// <summary>Runs task in a worker tab of tabs in folder and returns what the worker answered, as an in-process worker's result reads.</summary>
-    /// <remarks>An InvalidOperationException says the tab did not open, or no answer came within resultMs; the tab is closed either way.</remarks>
-    public static string Hire(OrcaConsumerTabs tabs, string folder, string task, bool research, int resultMs, int stepMs = 500)
+    /// <summary>Opens a worker tab of tabs in folder, hands it task and returns at once what the producer's worker call answers: that
+    /// the worker works in its tab and its answer comes as a line. The answer, or why none came within resultMs, goes to deliver as a
+    /// line headed nst:, and the tab is closed after.</summary>
+    /// <remarks>An InvalidOperationException says the tab did not open or took no task; the tab is closed then.</remarks>
+    public static string Hire(OrcaConsumerTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, int stepMs = 500)
     {
         var label = Label();
         var agent = tabs.Start(folder, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
-        try
+        try { agent.Send(task); }
+        catch { tabs.Close(label); throw; }
+        new Thread(() =>
         {
-            agent.Send(task);
-            string? answer = null;
-            Wait.For(_ => (answer = Answer(agent, task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", stepMs);
-            return answer ?? throw new InvalidOperationException($"the worker in the {label} tab ended before it answered");
-        }
-        finally { tabs.Close(label); }
+            string line;
+            try
+            {
+                string? answer = null;
+                Wait.For(_ => (answer = Answer(agent, task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", stepMs);
+                line = answer is null
+                    ? $"nst: the worker in the {label} tab ended before it answered its task:\n{task}"
+                    : $"nst: the worker in the {label} tab answered its task:\n{task}\n\nIts answer:\n{answer}";
+            }
+            catch (Exception e) { line = $"nst: the worker in the {label} tab gave no answer to its task ({e.Message}):\n{task}"; }
+            try { tabs.Close(label); } catch (Exception) { }
+            deliver(line);
+        }) { IsBackground = true, Name = label }.Start();
+        return $"nst opened the worker in the Orca tab {label} in {folder} and handed it the task; it works there while your turn goes on. "
+            + "Its answer comes to you as a line of nst's once its turn ends, so do not wait for it: end this turn and answer him now.";
     }
 
     /// <summary>The reply that ended the worker's turn on task, or null while it has not.</summary>
