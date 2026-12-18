@@ -143,7 +143,7 @@ public static partial class AgentSession
         var record = main is null ? new SessionRecord(files, Environment.ProcessId, resume.Length > 0 ? resume : null) : Main(main, files, Environment.ProcessId);
         // Every nst action the session runs is its own nst process, which reads and posts to the window it was given.
         if (window is not null) Environment.SetEnvironmentVariable(HisLines.WindowVariable, window);
-        return Converse(agent, folder, record, role, window);
+        return Converse(agent, folder, record, role, window, OrcaSeat.Inbox(files, record.Id));
     }
 
     [NstAction("producer-line", "print, as its only line, the command line that starts nst agent producer on a chat window kept in nst's shape, such as skim's reply_window, so a program that opens a terminal for the producer, such as skim's switch in Orca, runs it by asking nst instead of keeping a copy: window is the chat window folder, a full path; folder, a full path, is the folder the line moves to first and the producer works in, the current folder when left out; shell is the shell that runs the line, powershell when left out, or pwsh, cmd, bash and the like", 3)]
@@ -192,7 +192,7 @@ public static partial class AgentSession
     }
 
     /// <summary>Runs the session in this terminal: each message typed, with the lines pasted with it, is one turn of the harness.</summary>
-    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role, string? given = null)
+    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role, string? given = null, string? inbox = null)
     {
         var harness = Configured();
         // The producer's engine gets, with each line of the owner's, the wiki's theory sections the line touches first, then the
@@ -265,6 +265,17 @@ public static partial class AgentSession
                 return his;
             }
             reader.Start();
+            // Text handed to this session whole, as an Orca tab's agent is handed its task, comes in as one message, line ends kept.
+            if (inbox is not null)
+                new Thread(() =>
+                {
+                    while (true)
+                    {
+                        try { foreach (var text in OrcaSeat.Take(inbox)) lines.Add((DateTime.Now, text, null)); }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                        Thread.Sleep(WindowPollMs);
+                    }
+                }) { IsBackground = true, Name = "session inbox" }.Start();
             // A producer on a window in an Orca tab is the whole session there, as skim's producer was: it hands its orders to consumer
             // tabs in Orca, opens each worker in a tab of its own, and hears a consumer's tell through the session's inbox.
             if (role == AgentPanes.ProducerTab && given is not null && Environment.GetEnvironmentVariable(OrcaSeat.HandleVariable) is { Length: > 0 } handle

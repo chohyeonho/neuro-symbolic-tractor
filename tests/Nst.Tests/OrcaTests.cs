@@ -113,16 +113,30 @@ public sealed class OrcaTests : IDisposable
             record.Answer("done");
         };
         var journal = new OrderJournal(Path.Combine(home, "orders.json"));
-        journal.Add(WorkOrder.Parse(folder, "fix the thing", 14000), _ => document);
+        journal.Add(WorkOrder.Parse(folder, "fix the thing\n- in src/x.cs", 14000), _ => document);
         var pane = new Pane();
         var handoff = new Handoff(pane, Tabs(), journal, new(14000, 4, 3, 600000, 2000), TimeProvider.System);
 
-        for (var i = 0; i < 5 && journal.Records()[0].State != OrderState.Done; i++) handoff.Step();
+        for (var i = 0; i < 5 && journal.Records()[0].State != OrderState.Done; i++) { handoff.Step(); Drain(); }
 
         var order = journal.Records()[0];
         Assert.Equal(OrderState.Done, order.State);
         Assert.Equal(document, order.Report);
-        Assert.Contains(orca.Calls, c => c[0] == "terminal" && c[1] == "send" && FakeOrca.Opt(c, "--text") == order.Task && c.Contains("--enter"));
+        // The task reached the consumer whole, its line ends kept, and through its inbox, never typed into the terminal.
+        Assert.Equal(order.Task, orca.Taken.Single());
+        Assert.DoesNotContain(orca.Calls, c => c[0] == "terminal" && c[1] == "send");
+        Assert.Contains(orca.Calls, c => c[0] == "terminal" && c[1] == "rename" && FakeOrca.Opt(c, "--title") == "consumer-1");
+    }
+
+    /// <summary>Hands each fake agent the text waiting in its session's inbox, as nst agent takes it.</summary>
+    void Drain()
+    {
+        foreach (var (handle, record) in orca.Records.ToList())
+            foreach (var text in OrcaSeat.Take(OrcaSeat.Inbox(files, record.Id)))
+            {
+                orca.Taken.Add(text);
+                orca.Sent?.Invoke(handle, text);
+            }
     }
 
     [Fact]
@@ -148,7 +162,11 @@ public sealed class OrcaTests : IDisposable
         orca.Worktrees.Add(folder);
         orca.Sent = (handle, text) => { orca.Records[handle].Owner(text); orca.Records[handle].Answer("found it"); };
 
+        using var stop = new CancellationTokenSource();
+        var agent = Task.Run(() => { while (!stop.IsCancellationRequested) { Drain(); Thread.Sleep(20); } });
         var answer = OrcaWorkers.Hire(Tabs(), folder, "look for it", research: false, 5000, 50);
+        stop.Cancel();
+        agent.Wait();
 
         Assert.Equal("found it", answer);
         var create = orca.Calls.Single(c => c[0] == "terminal" && c[1] == "create");
@@ -209,7 +227,10 @@ public sealed class OrcaTests : IDisposable
         public readonly List<(string Handle, string Title)> Terminals = [];
         public readonly List<string> Worktrees = [];
         public readonly List<(string Id, string Path)> Repos = [];
-        public readonly Dictionary<string, SessionRecord> Records = [];
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, SessionRecord> Records = [];
+
+        /// <summary>Every text an agent took from its inbox.</summary>
+        public readonly System.Collections.Concurrent.ConcurrentBag<string> Taken = [];
 
         /// <summary>What the started terminal's agent does, given its handle and the session id its line names.</summary>
         public Action<string, string>? Started;
@@ -236,6 +257,8 @@ public sealed class OrcaTests : IDisposable
                 case ("terminal", "send"):
                     if (!Terminals.Any(t => t.Handle == Opt(args, "--terminal"))) throw new InvalidOperationException("orca terminal send failed: terminal_handle_stale");
                     Sent?.Invoke(Opt(args, "--terminal")!, Opt(args, "--text")!);
+                    return [];
+                case ("terminal", "rename"):
                     return [];
                 case ("terminal", "close"):
                     Terminals.RemoveAll(t => t.Handle == Opt(args, "--terminal"));

@@ -105,10 +105,19 @@ public sealed record OrcaSeat(string Producer, string Window, int Pid, DateTimeO
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
-    /// <summary>Puts line in the session's inbox for its producer, as one file, written beside it and moved in whole.</summary>
-    public static void Post(string session, string line)
+    /// <summary>Puts line in the session's inbox for its producer.</summary>
+    public static void Post(string session, string line) => Drop(Inbox(session), line);
+
+    /// <summary>Takes every line waiting in the session's inbox for its producer, oldest first.</summary>
+    public static IReadOnlyList<string> Taken(string session) => Take(Inbox(session));
+
+    /// <summary>The inbox of one nst agent session, beside its record: the text an Orca tab's agent is handed, whole with its line ends,
+    /// which typing into its terminal would lose.</summary>
+    public static string Inbox(AgentFiles files, string id) => Path.Combine(files.Sessions, id + ".inbox");
+
+    /// <summary>Puts line in inbox as one file, written beside it and moved in whole.</summary>
+    public static void Drop(string inbox, string line)
     {
-        var inbox = Inbox(session);
         Directory.CreateDirectory(inbox);
         var name = $"{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}";
         var next = Path.Combine(inbox, name + ".partial");
@@ -116,17 +125,16 @@ public sealed record OrcaSeat(string Producer, string Window, int Pid, DateTimeO
         System.IO.File.Move(next, Path.Combine(inbox, name + ".line"));
     }
 
-    /// <summary>Takes every line waiting in the session's inbox, oldest first, removing each.</summary>
-    public static IReadOnlyList<string> Taken(string session)
+    /// <summary>Takes every line waiting in inbox, oldest first, removing each.</summary>
+    public static IReadOnlyList<string> Take(string inbox)
     {
-        var inbox = Inbox(session);
         if (!Directory.Exists(inbox)) return [];
         var lines = new List<string>();
         foreach (var file in Directory.EnumerateFiles(inbox, "*.line").Order(StringComparer.Ordinal))
         {
             try
             {
-                lines.Add(System.IO.File.ReadAllText(file).Trim());
+                lines.Add(System.IO.File.ReadAllText(file).ReplaceLineEndings("\n").Trim());
                 System.IO.File.Delete(file);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -160,7 +168,13 @@ public sealed class OrcaAgent(IOrca orca, string handle, string id, AgentFiles f
         return false;
     }
 
-    public void Send(string text) => orca.Call("terminal", "send", "--terminal", handle, "--text", text, "--enter");
+    /// <summary>Hands text to the agent through its session's inbox, whole: Orca typing it into the terminal drops its line ends.</summary>
+    public void Send(string text)
+    {
+        if (!Running()) throw new InvalidOperationException($"the agent in Orca terminal {handle} is not running");
+        try { OrcaSeat.Drop(OrcaSeat.Inbox(files, id), text); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"the agent's inbox took no line: {e.Message}", e); }
+    }
 
     public long End() => Current()?.End() ?? 0;
 
@@ -220,6 +234,10 @@ public sealed class OrcaConsumerTabs(IOrca orca, string session, Func<string, st
         var agent = new OrcaAgent(orca, handle, id, files);
         try { Wait.For(_ => agent.Running(), startMs, $"no consumer tab opened: the agent in the {label} tab did not start and name its session"); }
         catch (InvalidOperationException) { Close(label); throw; }
+        // Orca titles a tab by the agent it sees running in it, over the title it was created with, so the label is set again once the
+        // agent runs; a tab that keeps Orca's title still works.
+        try { orca.Call("terminal", "rename", "--terminal", handle, "--title", label); }
+        catch (InvalidOperationException) { }
         return links[label] = agent;
     }
 
