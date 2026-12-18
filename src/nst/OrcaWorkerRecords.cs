@@ -267,7 +267,10 @@ public static class OrcaWorkerRecords
     {
         var notes = new List<string>();
         var pointed = Pointed(session);
-        foreach (var path in OrcaCli.Items(orca.Call("worktree", "list"), "worktrees").Select(w => OrcaCli.Text(w, "path")).Where(p => p.Length > 0).ToList())
+        var listed = OrcaCli.Items(orca.Call("worktree", "list"), "worktrees").Select(w => OrcaCli.Text(w, "path")).Where(p => p.Length > 0).ToList();
+        // A worktree git knows that Orca does not list, as one Orca lost track of, is swept too, by its main checkout's git.
+        var places = listed.Select(p => (Path: p, Main: (string?)null)).Concat(GitOnly(listed)).ToList();
+        foreach (var (path, main) in places)
         {
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (!name.StartsWith(WorkerLead, StringComparison.Ordinal) || !Under(path, Workspaces)) continue;
@@ -293,7 +296,8 @@ public static class OrcaWorkerRecords
             {
                 if (Kept() is { } why) { Say(notes, path, $"nst: kept the finished-worktree candidate {path}: {why}"); continue; }
                 string? left;
-                if (Directory.Exists(path) && (File.Exists(Path.Combine(path, ".git")) || Directory.Exists(Path.Combine(path, ".git")))) left = OrcaWorktrees.Leave(orca, path);
+                if (main is not null) left = GitRemove(path, main);
+                else if (Directory.Exists(path) && (File.Exists(Path.Combine(path, ".git")) || Directory.Exists(Path.Combine(path, ".git")))) left = OrcaWorktrees.Leave(orca, path);
                 else
                 {
                     try { OrcaWorktrees.CloseShells(orca, path); }
@@ -301,12 +305,56 @@ public static class OrcaWorkerRecords
                     left = OrcaWorktrees.Remove(orca, path);
                 }
                 notes.Add(left is null
-                    ? $"nst: removed the finished worktree {path}, which no open order or agent used and which held nothing uncommitted or unpushed, leaving its branch"
+                    ? $"nst: removed the finished worktree {path}{(main is null ? "" : ", which Orca did not list, by git worktree remove in " + main + ",")} which no open order or agent used and which held nothing uncommitted or unpushed, leaving its branch"
                     : $"nst: kept the finished worktree {path}, as its removal was refused: {left}");
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { Say(notes, path, $"nst: kept the finished-worktree candidate {path}: {ChatWindow.Line(e.Message)}"); }
         }
         return notes;
+    }
+
+    /// <summary>The worktrees named consumer-worker- in a repository's folder under Orca's workspaces folder that Orca does not list
+    /// and git does: each folder with a .git file whose common git folder is a main checkout's .git, and whose path that checkout's
+    /// git worktree list names, with that checkout; a folder git does not name, or a bare repository's, is left out.</summary>
+    static List<(string Path, string? Main)> GitOnly(IReadOnlyList<string> listed)
+    {
+        var found = new List<(string, string?)>();
+        if (!Directory.Exists(Workspaces)) return found;
+        foreach (var repo in Directory.EnumerateDirectories(Workspaces))
+        {
+            try
+            {
+                foreach (var path in Directory.EnumerateDirectories(repo, WorkerLead + "*"))
+                {
+                    if (listed.Any(l => OrcaPlaces.Same(l, path)) || !File.Exists(Path.Combine(path, ".git"))) continue;
+                    var (code, said, _) = Proc.Run("git", ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"], path, 30000);
+                    if (code != 0 || said.Trim().Length == 0) continue;
+                    var common = Path.TrimEndingDirectorySeparator(Path.GetFullPath(said.Trim()));
+                    if (!Path.GetFileName(common).Equals(".git", StringComparison.OrdinalIgnoreCase) || Path.GetDirectoryName(common) is not { } main) continue;
+                    var (known, list, _) = Proc.Run("git", ["-C", main, "worktree", "list", "--porcelain"], main, 30000);
+                    if (known != 0 || !list.Split('\n').Select(l => l.Trim()).Any(l => l.StartsWith("worktree ", StringComparison.Ordinal) && OrcaPlaces.Same(l["worktree ".Length..], path))) continue;
+                    found.Add((Path.GetFullPath(path), main));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+        return found;
+    }
+
+    /// <summary>Removes a worktree Orca does not list with git worktree remove in its main checkout, without --force, so git itself
+    /// refuses one with an uncommitted or untracked file, its branch kept; nst's hidden Unity editor there and its helpers end first,
+    /// as Leave does. Returns null once removed, else why it stays.</summary>
+    static string? GitRemove(string path, string main)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            try { UnityActions.CloseIn(TextWriter.Null, path); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+            try { UnityActions.EndLeftovers(TextWriter.Null, path); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+        }
+        var (code, said, error) = Proc.Run("git", ["-C", main, "worktree", "remove", path], main, 600000);
+        return code == 0 ? null : $"git worktree remove failed: {ChatWindow.Line((said + error).Trim())}";
     }
 
     /// <summary>The note last said this process for each worktree the sweep kept, so the producer, which hears every note of every
@@ -395,7 +443,7 @@ public static class OrcaWorkerRecords
         return notes;
     }
 
-    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; worktrees under any other name, made by hand or by another tool, are never touched; prints a line per worktree removed and per one kept, with why", 3)]
+    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; worktrees under any other name, made by hand or by another tool, are never touched; prints a line per worktree removed and per one kept, with why", 3)]
     public static int SweepOnce(TextWriter output)
     {
         var machine = Settings.Machine();
