@@ -31,6 +31,22 @@ public static partial class ArtifactPublish
     /// page's src="asset:<path>" names and returns the /_blob/ id put in its place; never delete.</summary>
     static readonly string[] ServerTools = ["guide", "list_types", "describe_type", "create_from_type", "publish_version", "publish_files", "list_files", "read_file", "get_artifact", "list_artifacts", "upload_asset"];
 
+    /// <summary>The kind of an HTML page with no artifact type, such as a store page: index.html and its pictures.</summary>
+    const string Pages = "pages";
+
+    /// <summary>Whether kind is published with no artifact type, so no type tool is allowed or named for it.</summary>
+    static bool Untyped(string kind) => kind == Pages;
+
+    /// <summary>The tools of an MCP server tool a run of kind pages may call without asking: no type tool at all, since the account holds
+    /// no type for an HTML page and an artifact made from a type takes no index.html, so create_from_type would only leave an empty artifact
+    /// of a wrong type; the publishes, which make the untyped artifact when given no url; and the capability tools, since upload_asset works
+    /// only once the artifact's picture feature is declared: describe_capabilities and read_declaration read, declare_capabilities turns it on.
+    /// Never a delete, a pin, a copy, a comment, a database or a sharing tool.</summary>
+    static readonly string[] PageTools = ["guide", "publish_version", "publish_files", "list_files", "read_file", "get_artifact", "list_artifacts", "upload_asset", "describe_capabilities", "declare_capabilities", "read_declaration"];
+
+    /// <summary>The server tools a run of kind may call: a page's own list, else the typed one.</summary>
+    static string[] ToolsOf(string kind) => Untyped(kind) ? PageTools : ServerTools;
+
     /// <summary>The action that uploads a picture and returns its /_blob/ id.</summary>
     const string Upload = "upload_asset";
 
@@ -98,7 +114,7 @@ public static partial class ArtifactPublish
         return 0;
     }
 
-    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); a picture a page of it names as src=\"asset:<path under source>\" is uploaded once with upload_asset and left out of the files, and that src is replaced in the staging copy alone, by the run with Edit allowed only under the staging folder, with src=\"/_blob/<id>\", the id the upload returned, the source keeping its placeholders: one naming no file under source is refused before anything starts, and an asset: left in the staging pages fails the run; the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the artifact tools allowed, the machine file's ArtifactTool or mcp__claude-artifacts when left out, an MCP server whose guide, list_types, describe_type, create_from_type, publish_version, publish_files, list_files, read_file, get_artifact, list_artifacts and upload_asset alone are allowed (or one tool with actions, named whole), with Read and Glob, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent, and for a new address to look with list_artifacts for one of kind titled title already there, naming it and stopping when there is, else to make a new private artifact from the account's type of kind with create_from_type, its type's own files such as index.html kept, and publish the staging files onto it at their paths, the id create_from_type returned being the one address its publish may go to; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
+    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); a picture a page of it names as src=\"asset:<path under source>\" is uploaded once with upload_asset and left out of the files, and that src is replaced in the staging copy alone, by the run with Edit allowed only under the staging folder, with src=\"/_blob/<id>\", the id the upload returned, the source keeping its placeholders: one naming no file under source is refused before anything starts, and an asset: left in the staging pages fails the run; the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the artifact tools allowed, the machine file's ArtifactTool or mcp__claude-artifacts when left out, an MCP server whose guide, list_types, describe_type, create_from_type, publish_version, publish_files, list_files, read_file, get_artifact, list_artifacts and upload_asset alone are allowed (or one tool with actions, named whole), with Read and Glob, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent, and for a new address to look with list_artifacts for one of kind titled title already there, naming it and stopping when there is, else to make a new private artifact from the account's type of kind with create_from_type, its type's own files such as index.html kept, and publish the staging files onto it at their paths, the id create_from_type returned being the one address its publish may go to; kind pages is an HTML page with no artifact type, such as a store page's index.html and its pictures: its run holds no create_from_type, list_types or describe_type, reads the guide with the intent pages, makes the new private artifact by its first publish with no url, turns the artifact's picture feature on with declare_capabilities (describe_capabilities and read_declaration allowed with it) when upload_asset needs it, uploads the pictures and publishes once more over that artifact alone; kind is the artifact type, such as slides, or pages; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
     public static int Run(TextWriter output, string source, string kind, string title, string slug = "", string model = "")
     {
         model = model.Trim().Length == 0 ? Models[0] : model.Trim().ToLowerInvariant();
@@ -172,7 +188,7 @@ public static partial class ArtifactPublish
         if (assets.Count > 0) output.WriteLine($"{assets.Count} pictures named by src=\"asset:<path>\" copied there too, to upload with {Upload} and not publish: {string.Join(", ", assets.Keys)}");
         var tool = machine.TryGetValue("ArtifactTool", out var named) && named.Count > 0 && named[0].Trim().Length > 0 ? named[0].Trim() : DefaultTool;
         var url = target is null ? "" : Text(target, "url");
-        var args = Flags(model, tool, assets.Count > 0);
+        var args = FlagsOf(model, tool, assets.Count > 0, kind);
         var brief = Path.Combine(staging, PromptFile);
         try { File.WriteAllText(brief, Prompt(tool, kind, title, staging, files, url, assets), new UTF8Encoding(false)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {brief} could not be written: {e.Message}"); return 1; }
@@ -226,8 +242,14 @@ public static partial class ArtifactPublish
         // The address a publish is told to go to: over url its id; to a new address, the id create_from_type returned for this run.
         var made = run.Created.Where(id => !guarded.Contains(id)).ToList();
         if (url.Length == 0 && run.Calls.Any(c => c.Action == "create_from_type")) output.WriteLine($"create_from_type made: {(made.Count > 0 ? string.Join(", ", made) : "no id read from its result")}");
+        // A page has no create_from_type: its first publish, with no url, makes the artifact, and each later one must name what that result gave.
+        var untyped = url.Length == 0 && Server(tool) && Untyped(kind);
+        var own = (run.Own ?? []).Where(id => !guarded.Contains(id)).ToList();
+        var opening = publishes.FirstOrDefault(c => c.Url.Length == 0);
+        if (untyped) output.WriteLine($"the first publish made: {(own.Count > 0 ? string.Join(", ", own) : "no id read from its result")}");
         bool Aimed(Call c) => url.Length > 0
             ? c.Url == url || c.Input.Contains(IdOf(url), StringComparison.Ordinal)
+            : untyped ? !guarded.Any(g => c.Input.Contains(g, StringComparison.OrdinalIgnoreCase)) && (ReferenceEquals(c, opening) || own.Any(id => c.Input.Contains(id, StringComparison.Ordinal)))
             : made.Count > 0 ? made.Any(id => c.Input.Contains(id, StringComparison.Ordinal)) && !guarded.Any(g => c.Input.Contains(g, StringComparison.OrdinalIgnoreCase)) : c.Url.Length == 0;
         var stray = publishes.Where(c => !Aimed(c)).Select(c => c.Url.Length == 0 ? "an address not the one asked for" : c.Url).Distinct().ToList();
         var sent = files.Where(f => publishes.Any(c => c.Input.Contains(f, StringComparison.Ordinal) || c.Input.Contains(JsonValue.Create(f).ToJsonString().Trim('"'), StringComparison.Ordinal))).ToList();
@@ -272,8 +294,11 @@ public static partial class ArtifactPublish
     /// loads them, since the claude.ai connectors may be what brings the Artifact tool; a tool named mcp__ goes to the allowed list only.</summary>
     /// <remarks>With pictures to upload, Edit is allowed too, only on paths under the current folder, the staging folder, so the run puts each
     /// /_blob/ id in its page's staging copy and an edit anywhere else stops at a question; the source folder keeps its placeholders.</remarks>
-    static IReadOnlyList<string> Flags(string model, string tool, bool assets = false) =>
-        Interactive(model, (Server(tool) ? string.Join(',', ServerTools.Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob") + (assets ? ",Edit(./**)" : ""));
+    internal static IReadOnlyList<string> Flags(string model, string tool, bool assets = false) => FlagsOf(model, tool, assets, "");
+
+    /// <summary>The flags of a publish of kind: as Flags, with the server tools that kind may call, a page's holding no type tool.</summary>
+    internal static IReadOnlyList<string> FlagsOf(string model, string tool, bool assets, string kind) =>
+        Interactive(model, (Server(tool) ? string.Join(',', ToolsOf(kind).Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob") + (assets ? ",Edit(./**)" : ""));
 
     /// <summary>The flags of an interactive run: the model, the tools allowed without asking, the folder's project and local settings, no
     /// slash command, the permission mode that asks for any other tool, so a run that reaches for one stops at a question nst sees, and
@@ -287,7 +312,7 @@ public static partial class ArtifactPublish
 
     /// <summary>What the run is asked: the guide first with kind as the intent, then one publish of the staging files at their own paths,
     /// to a new private address or over url alone, and the address and slug as its last two lines. It names no person and no account.</summary>
-    static string Prompt(string tool, string kind, string title, string staging, IReadOnlyList<string> files, string url, IReadOnlyDictionary<string, List<string>>? assets = null)
+    internal static string Prompt(string tool, string kind, string title, string staging, IReadOnlyList<string> files, string url, IReadOnlyDictionary<string, List<string>>? assets = null)
     {
         var root = staging.Replace('\\', '/').TrimEnd('/') + "/";
         var upload = Server(tool) ? $"{tool}__{Upload}" : $"{tool} with action {Upload}";
@@ -304,7 +329,23 @@ public static partial class ArtifactPublish
         var text = new StringBuilder();
         text.AppendLine($"nst started you once, in an Orca tab it watches and closes, for one job: publish the files of the folder {root} as a claude.ai artifact of type {kind}. This brief, {PromptFile}, is not one of them.");
         text.AppendLine($"For this run nst gives you the tool {tool} on purpose, with Read and Glob{(assets is { Count: > 0 } ? ", and Edit only on the pages of this folder" : "")}; use no other tool. A line elsewhere saying your only tool is nst does not hold here, since nst itself started this run for this job.");
-        if (Server(tool) && url.Length == 0)
+        var page = Server(tool) && url.Length == 0 && Untyped(kind);
+        var drawn = assets is { Count: > 0 };
+        if (page)
+        {
+            text.AppendLine($"Fill every tool's inputs by their right names as the guide and that tool's own schema give them. The tools of {tool} you may call: {string.Join(", ", PageTools)}; any other one stops this run. A page has no artifact type: never call create_from_type, list_types or describe_type, which would only make an empty artifact of a wrong type.");
+            text.AppendLine($"1. Call {tool}__guide with the intent \"{kind}\" and read how an HTML page with no artifact type is published to a new address and how its pictures are uploaded.");
+            text.AppendLine($"2. Call {tool}__list_artifacts. If an artifact titled \"{title}\" is already there, make nothing and publish nothing: reply only the URL: line of its address, the SLUG: line and {Done}, and stop, so the same page is never published twice.");
+            text.AppendLine($"3. Make one new private artifact with no type, the way that guide gives for a page: call {tool}__publish_files, or {tool}__publish_version when the guide says so, once, with no url and no artifact id: root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, every other field as its schema and the guide ask. It is private, never public or shared. Read the address and the id its result gives: that artifact alone is the one this run may change.");
+            if (drawn)
+            {
+                text.AppendLine($"4. The pictures, on that artifact alone. When the guide, or {upload}'s own schema or error, says an artifact takes pictures only once its picture (asset) feature is turned on, turn it on first the way the guide gives, with {tool}__declare_capabilities, reading {tool}__describe_capabilities and {tool}__read_declaration for what it takes; declare only what the pictures need, and nothing about sharing, visibility or data. When the guide gives another order, such as turning the feature on with the first publish, follow the guide's order, still making one artifact only.");
+                text.Append(pictures);
+                text.AppendLine($"5. Publish once more, over that same artifact alone, by the address or id step 3's result gave, as its next version: the same root and the files below as they now are. Where the lines above say publish nothing, they mean do not publish this second time.");
+            }
+            text.AppendLine($"   The only artifact you may change is the one step 3 made. Read it with list_files, read_file or get_artifact when you need to; never change or publish to any other artifact.");
+        }
+        else if (Server(tool) && url.Length == 0)
         {
             text.AppendLine($"Fill every tool's inputs by their right names as the guide and that tool's own schema give them. The tools of {tool} you may call: {string.Join(", ", ServerTools)}; any other one stops this run.");
             text.AppendLine($"1. Call {tool}__guide with the intent \"{kind}\" and read how a {kind} artifact is made and its files published.");
@@ -329,7 +370,7 @@ public static partial class ArtifactPublish
         }
         text.AppendLine(Server(tool) && url.Length == 0 ? "   Never read or publish to any other artifact; list_artifacts is only for step 2. The files:" : "   Never read, list or publish to any other artifact. The files:");
         foreach (var file in files) text.AppendLine($"   - {file}");
-        text.AppendLine($"{(Server(tool) && url.Length == 0 ? 6 : 3)}. Do nothing else. In your reply list every path you published, one a line, then end it with these two lines, filled from what create_from_type and publish returned:");
+        text.AppendLine($"{(page ? drawn ? 6 : 4 : Server(tool) && url.Length == 0 ? 6 : 3)}. Do nothing else. In your reply list every path you published, one a line, then end it with these two lines, filled from what {(page ? "" : "create_from_type and ")}publish returned:");
         text.AppendLine("URL: https://claude.ai/artifact/<id>");
         text.AppendLine("SLUG: <the slug publish returned, or none>");
         text.AppendLine(Done);
@@ -558,7 +599,7 @@ public static partial class ArtifactPublish
 
     /// <summary>What a run's stream shows: the tools it loaded, the Artifact calls it made, the artifact addresses and slugs their results
     /// named, and its final reply.</summary>
-    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, List<(string Input, string Error)> Refused, string Result, string Made = "");
+    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, List<(string Input, string Error)> Refused, string Result, string Made = "", List<string>? Own = null);
 
     /// <summary>Reads the stream-json lines of a run: the init event's tools, each tool_use of tool, the addresses and slugs in the
     /// results of those calls, and the result event's text.</summary>
@@ -567,6 +608,7 @@ public static partial class ArtifactPublish
         var seen = new Seen([], [], [], [], [], [], [], "");
         var ours = new Dictionary<string, string>(StringComparer.Ordinal);
         var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
+        var own = new List<string>();
         var result = "";
         foreach (var line in text.ReplaceLineEndings("\n").Split('\n'))
         {
@@ -612,6 +654,9 @@ public static partial class ArtifactPublish
                         var said = part["content"]?.ToJsonString() ?? "";
                         seen.Urls.AddRange(ArtifactUrl().Matches(said).Select(m => m.Value));
                         seen.Slugs.AddRange(SlugIn().Matches(said).Select(m => m.Groups[1].Value));
+                        // What a publish's result names its artifact by: its address's id and its slug, which a page's next publish goes to.
+                        if (of.StartsWith("publish", StringComparison.Ordinal))
+                            own.AddRange(ArtifactUrl().Matches(said).Select(m => m.Groups[1].Value).Concat(Uuid().Matches(said).Select(m => m.Value)).Where(id => !own.Contains(id)).Distinct().ToList());
                         if (of == "create_from_type")
                             seen.Created.AddRange(ArtifactUrl().Matches(said).Select(m => m.Groups[1].Value)
                                 .Concat(IdIn().Matches(said).Select(m => m.Groups[1].Value))
@@ -622,7 +667,7 @@ public static partial class ArtifactPublish
                     }
                 }
         }
-        return seen with { Result = result.Trim() };
+        return seen with { Result = result.Trim(), Own = own };
     }
 
     /// <summary>The files of root to publish, as paths under it with / between folders: every file but the .git folder's, the ignore
