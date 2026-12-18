@@ -321,6 +321,13 @@ public static partial class AgentSession
                 // A line of the window's ends here when its reply was posted while it waited, as by a say in an earlier turn.
                 if (re is not null && given is not null && !Unanswered(given, re)) { pending.TryRemove(re, out _); continue; }
                 if (text.Length == 0) continue;
+                // A consumer main is never handed the line of an order the journal holds cancelled or done, read just before it is
+                // handed: the skip shows in its tab and goes into the session's order log, and the next line comes.
+                if (role == AgentPanes.ConsumerMainRole && re is null && Skip(folder, text) is { } skip)
+                {
+                    screen.WriteLine(skip);
+                    continue;
+                }
                 Report(screen, "working");
                 // The window's lines this turn took go back to its reading when the turn ends, so one left without its reply comes again.
                 using var release = new Finally(() =>
@@ -391,6 +398,21 @@ public static partial class AgentSession
             screen.WriteLine("nst: " + e.Message);
             return "nst: " + e.Message;
         }
+    }
+
+    /// <summary>The line written instead of handing a consumer main in folder text, when text is the line of an order the agents'
+    /// session's journal holds cancelled or done, after writing it into that session's order log; null for any other text.</summary>
+    static string? Skip(string folder, string text)
+    {
+        try
+        {
+            var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), folder));
+            if (OrcaChain.Skipped(text, new OrderJournal(OrderJournal.Of(session))) is not { } skip) return null;
+            try { new OrderLog(OrderLog.Of(session)).Write(skip + "\n"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return skip;
+        }
+        catch (InvalidOperationException) { return null; }
     }
 
     /// <summary>How often a producer given a window looks in it for lines of his.</summary>
