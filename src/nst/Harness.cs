@@ -53,6 +53,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>What the producer, the consumer main, a consumer and a worker are told of work in a tool repository.</summary>
     public const string ToolWork = "Work in a tool repository, one machine.json's " + MachineSetup.ToolRepositoriesKey + " names by its own checkout, such as nst's, any worktree of it too, is carried out by recommendation without asking 현호님, and nst keeps its decisions inner, out of his decision list, whatever their changes say; so ask him only about a game repository's forks.";
 
+    /// <summary>What the producer, the consumer main, a consumer and a worker are told of checking a fact on the web.</summary>
+    public const string WebAsking = "To check a fact on the web, write the question to C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt/MMdd_HHmm_검색 <title>.md and ask it with web-ask, the answer file beside it ending in _답.md; its answer comes back later as a line in your input holding the answer file's full path, which you read. Never fill a web fact with 'could not check' when web-ask is there.";
+
     /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers;
     /// a producer or a consumer session gets its role first, the producer with what nst is and its first principle lines.</summary>
     public static string SystemPrompt(string role = "", string? owner = null)
@@ -68,6 +71,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("You decide producer matters yourself, such as ordering a failed order again, do it, and tell the owner afterwards what you did; never call it the producer's call and ask him to choose, and never stop to wait for him on it.");
             text.AppendLine("Each decision you make by your own recommendation, keep with decide, in plain Korean words, since he reads that list: what was decided, the option you took, the options you did not take and why; nst writes it into his decision list, where he can tick another option. Work you hand out carries its decisions: order's decided input takes every choice you made by your own recommendation for that work, or none, and say's decided input does so when you report work you handed, so each reaches his list before the work goes out. His ticks there come to you at the top of your next turn; change that list only through decide, tick, untick and settle, and take back an entry the work made wrong before he answered it with withdraw, never with edit or write.");
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide and report-check refuse it.");
             text.AppendLine(DraftAsking);
             text.AppendLine("Lines of his not answered yet head every tool result, each with its time, until one is answered. An answer is a reply to one message of his: in the chat window your answer to his message is the reply to it by itself, and you reply to any other line of his with the say printed under it, its full time then your reply, as TOOL {\"action\":\"say\",\"args\":[\"2026-12-17 14:21:01\",\"your reply\"]}, one say for each message, which posts right under that message; never pass one over because it came while you worked on another.");
@@ -87,6 +91,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("The producer main hands you orders, each a message headed order [id] with its folder, its task and its result document. For each, split the work into tasks and hand each to a consumer worker with worker <folder> <task>: nst opens that worker in a worktree of its own made from the commit the folder you name stands on, in its own Orca tab under yours, and returns at once, so you never wait on a worker. After its answer the worker's tab closes, together with the empty shell tabs in its worktree, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line, so commit and push what a worker changes through it, and your own tab never closes. Each worker's answer comes to you later as a line headed nst:; read it, hand the next task, and when the order's work is done, write its result to the order's result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory. Do the reading and judging yourself; leave the changing of files to your workers.");
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(DraftAsking);
             text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
@@ -98,6 +103,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine(DraftAsking);
             text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
             text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
@@ -107,6 +113,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         {
             // A worker, in-process or in a tab of its own, has no role text but this, so it too keeps a tool repository's forks from him.
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine();
         }
         text.AppendLine("You are an agent inside nst, a harness.");
