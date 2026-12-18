@@ -177,7 +177,7 @@ public static partial class ArtifactPublish
         try { File.WriteAllText(brief, Prompt(tool, kind, title, staging, files, url, assets), new UTF8Encoding(false)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {brief} could not be written: {e.Message}"); return 1; }
         var (failed, text, ended) = Converse(output, program[0], staging, args, First(brief), Settings.Positive("ArtifactPublishTimeoutMs"), Ended,
-            assets.Count > 0 ? t => Allowed(t, staging, tool) : null);
+            assets.Count > 0 ? s => Approvable(s, staging, tool) : null);
         var run = Read(text, tool);
         foreach (var call in run.Calls) output.WriteLine($"{tool} call: action {call.Action}{(call.Url.Length > 0 ? $", url {call.Url}" : "")}");
         if (run.Result.Length > 0) { output.WriteLine("its reply:"); foreach (var line in run.Result.ReplaceLineEndings("\n").Split('\n')) output.WriteLine(line); }
@@ -374,14 +374,14 @@ public static partial class ArtifactPublish
                     screen = string.Join('\n', (shown["tail"] as JsonArray ?? []).Select(l => l is JsonValue v && v.TryGetValue<string>(out var s) ? s.TrimEnd() : "")).Trim();
                 }
                 catch (InvalidOperationException e) { return ($"the tab could not be read: {e.Message}", text, false); }
-                if (Asking().IsMatch(screen) && approve?.Invoke(text) is { Length: > 0 } pending)
+                if (Asking().IsMatch(screen) && approve?.Invoke(screen) is { Length: > 0 } pending)
                 {
-                    // A question nst itself may answer: every call waiting on it is one it allows, read from the transcript.
+                    // A question nst itself may answer, read from the screen: the transcript holds no tool_use while the question stands.
                     if (pending != answered)
                     {
                         try { orca.Call("terminal", "send", "--terminal", handle, "--text", "1"); }
                         catch (InvalidOperationException e) { return ($"the question of {pending} could not be answered: {e.Message}", text, false); }
-                        output.WriteLine($"nst answered Yes to the question of {pending}, a call it allows on files of {folder} alone");
+                        output.WriteLine($"nst answered Yes to the question on the screen, {pending}, an upload of a picture of {folder} alone");
                         answered = pending;
                     }
                     continue;
@@ -398,44 +398,70 @@ public static partial class ArtifactPublish
         }
     }
 
-    /// <summary>The one line typed first: read the brief at file and do it, with no double quote, which the shell line refuses.</summary>
-    /// <summary>The ids of the calls a transcript shows waiting on their result, when each is one nst answers Yes to by itself: an
-    /// upload_asset whose every path is a file under folder, which Claude Code asks about though it is allowed, or an Edit of a page under
-    /// folder; null when none waits or any other does, so a question of anything else still stops the run.</summary>
-    static string? Allowed(string transcript, string folder, string tool)
+    /// <summary>The extensions of the pictures an upload nst answers Yes to may name.</summary>
+    static readonly string[] Pictures = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
+
+    /// <summary>The question Claude Code's screen shows, as one line, when it is one nst answers Yes to by itself: a call of the server
+    /// tool's upload_asset, which Claude Code asks about though it is allowed, whose every path value, its wrapped lines joined, is a
+    /// picture file under folder; null for any other question, so it still stops the run.</summary>
+    /// <remarks>Claude Code v2.1 asks before this tool whatever --allowedTools says, offering only Yes and No, so no allow rule ends the
+    /// question. The screen is read, as the question is drawn: the last Tool use line before the last Do you want to proceed line, then
+    /// the call's header, the tool's title (Claude Artifacts — Upload files to this artifact Tool: (MCP)) or its name upload_asset, which
+    /// must name the server and (MCP), then its inputs up to the About the line. Each input line is taken without the box's edges and its
+    /// spaces at either end, dashed rules dropped, and the lines are joined with nothing between them, as a long path is wrapped
+    /// mid-word.</remarks>
+    internal static string? Approvable(string screen, string folder, string tool)
     {
+        if (!Server(tool)) return null;
+        var server = tool[5..];
+        var lines = screen.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim().Trim('│', '|', '╭', '╮', '╰', '╯').Trim()).ToList();
+        var ask = lines.FindLastIndex(l => l.Contains("Do you want to proceed", StringComparison.OrdinalIgnoreCase));
+        if (ask < 2) return null;
+        // Claude Code draws the question as a Tool use line, the call's header (the tool's title, such as Claude Artifacts — Upload files
+        // to this artifact Tool: (MCP), or server - upload_asset(...)), its inputs between dashed rules, then About the ... and its description.
+        var use = lines.FindLastIndex(ask - 1, l => l == "Tool use");
+        if (use < 0) return null;
+        var head = lines.FindIndex(use + 1, l => l.Length > 0);
+        if (head < 0 || head >= ask) return null;
+        var header = lines[head];
+        var named = header.Contains(server, StringComparison.OrdinalIgnoreCase) || header.Contains(server.Replace('-', ' '), StringComparison.OrdinalIgnoreCase);
+        var upload = header.Contains(Upload, StringComparison.Ordinal) || UploadTitle().IsMatch(header);
+        if (!named || !upload || !header.Contains("(MCP)", StringComparison.Ordinal)) return null;
+        var about = lines.FindIndex(head + 1, ask - head - 1, l => l.StartsWith("About the", StringComparison.Ordinal));
+        var end = about < 0 ? ask : about;
+        var call = string.Concat(lines.Skip(head + 1).Take(end - head - 1).Where(l => !DashLine().IsMatch(l)));
+        // Another tool's name among the inputs means the question is not the upload's alone.
+        if (OtherTool().IsMatch(call)) return null;
+        var paths = ScreenPath().Matches(call).Select(m => m.Groups[1].Value.Replace("\\\\", "\\", StringComparison.Ordinal).Replace("\\\"", "\"", StringComparison.Ordinal)).ToList();
+        if (paths.Count == 0) return null;
         var inside = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
-        bool Under(string p) { try { return Path.IsPathFullyQualified(p) && Path.GetFullPath(p).StartsWith(inside, StringComparison.OrdinalIgnoreCase); } catch (ArgumentException) { return false; } }
-        static IEnumerable<string> Paths(JsonNode? node) => node switch
+        foreach (var path in paths)
         {
-            JsonObject o => o.SelectMany(p => (p.Key is "path" or "file_path") && p.Value is JsonValue v && v.TryGetValue<string>(out var s) ? [s] : Paths(p.Value)),
-            JsonArray a => a.SelectMany(Paths),
-            _ => [],
-        };
-        var uses = new Dictionary<string, (string Name, JsonObject? Input)>(StringComparer.Ordinal);
-        var done = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var line in transcript.ReplaceLineEndings("\n").Split('\n'))
-        {
-            JsonNode? node;
-            try { node = line.Trim().Length == 0 ? null : JsonNode.Parse(line); }
-            catch (JsonException) { continue; }
-            if (node is not JsonObject item || item["message"]?["content"] is not JsonArray content) continue;
-            foreach (var part in content.OfType<JsonObject>())
-                if (Text(part, "type") == "tool_use") uses[Text(part, "id")] = (Text(part, "name"), part["input"] as JsonObject);
-                else if (Text(part, "type") == "tool_result") done.Add(Text(part, "tool_use_id"));
+            string full;
+            try { full = Path.GetFullPath(Path.IsPathFullyQualified(path) ? path : Path.Combine(folder, path)); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+            if (!full.StartsWith(inside, StringComparison.OrdinalIgnoreCase) || !File.Exists(full) || !Pictures.Contains(Path.GetExtension(full).ToLowerInvariant())) return null;
         }
-        var pending = uses.Where(u => !done.Contains(u.Key)).ToList();
-        if (pending.Count == 0) return null;
-        foreach (var (_, (name, input)) in pending)
-        {
-            var paths = Paths(input).ToList();
-            var ok = Of(name, tool) == Upload ? paths.Count > 0 && paths.All(Under)
-                : name == "Edit" && paths.Count == 1 && Under(paths[0]) && Page(paths[0]);
-            if (!ok) return null;
-        }
-        return string.Join(",", pending.Select(p => $"{p.Value.Name} {p.Key}"));
+        return header + " " + call;
     }
 
+    /// <summary>The title Claude Code shows for the claude-artifacts upload tool in its question, Upload files to this artifact.</summary>
+    [GeneratedRegex(@"\bUpload files to this artifact\b", RegexOptions.CultureInvariant)]
+    private static partial Regex UploadTitle();
+
+    /// <summary>A line of a question that is only a rule, dashes of any kind.</summary>
+    [GeneratedRegex(@"^[\s─━╌╍┄┅┈┉\-]*$", RegexOptions.CultureInvariant)]
+    private static partial Regex DashLine();
+
+    /// <summary>A path value in the call a question shows, path: "..." or "path": "...", file_path and local_path too.</summary>
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(?:file_path|local_path|path)""?\s*[:=]\s*""((?:[^""\\]|\\.)*)""", RegexOptions.CultureInvariant)]
+    private static partial Regex ScreenPath();
+
+    /// <summary>The name of a tool other than an upload, as a question's block would show one: Bash, Edit, Write, Read or another call.</summary>
+    [GeneratedRegex(@"\b(?:Bash|Edit|Write|Read|WebFetch|NotebookEdit|delete_\w+|publish_\w+|db_\w+)\s*\(", RegexOptions.CultureInvariant)]
+    private static partial Regex OtherTool();
+
+    /// <summary>The one line typed first: read the brief at file and do it, with no double quote, which the shell line refuses.</summary>
     static string First(string file) => $"Read the file {file.Replace('\\', '/')} and do exactly what it says.";
 
     /// <summary>Whether a transcript holds the end of the run's turn: an assistant reply with the line Done, or one that ended the turn.</summary>
