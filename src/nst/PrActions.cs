@@ -279,7 +279,12 @@ public static class PrActions
             var decision = new Decide.Decision(Merging + linked, $"{MergeWords} {links}", [$"{CloseWords} {links}"],
                 $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 PR을, 위키 {IndexFile}의 {PrKey}: {OpenNowValue}에 따라 체크를 기다리지 않고 바로 열었습니다. 컴파일이 통과하면 합칩니다");
             var opened = $"nst opened PR {number ?? "?"} {url}";
-            try { output.WriteLine(Decide.Keep([decision], at, document, list, tool: true)[0].Said()); }
+            try
+            {
+                var kept = Decide.Keep([decision], at, document, list, tool: true)[0];
+                output.WriteLine($"nst kept this out of his decision list, since {PrKey}: {OpenNowValue} opens the PR with no tick of his, and wrote it in {kept.Where} under ## {Decide.InnerSection}:");
+                foreach (var line in kept.Lines) output.WriteLine(line);
+            }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
                 output.WriteLine($"nst: the PR opened, but it could not be recorded inner: {ChatWindow.Line(e.Message)}");
