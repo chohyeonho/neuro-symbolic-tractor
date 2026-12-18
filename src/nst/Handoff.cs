@@ -380,7 +380,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a repository's consumer main tab never closes", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes the hidden Unity editor it started in its worktree, then its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a repository's consumer main tab never closes", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -1082,8 +1082,22 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (orders.Any(x => x.Id != o.Id && Same(x.Folder, o.Folder) && x.State is OrderState.Queued or OrderState.Handing or OrderState.Handed)) return;
         try { if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return; }
         catch (InvalidOperationException) { return; }
+        CloseEditors(o);
         tabs.Close(Label(o));
         Remove(o);
+    }
+
+    /// <summary>Closes the hidden Unity editors nst started on o's worktree or a Unity project inside it, as unity-close does, before
+    /// its tabs close and it is removed, since a worktree an editor runs in cannot be removed and the editor holds memory; one line
+    /// per step. None is no line.</summary>
+    void CloseEditors(OrderRecord o)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var said = new StringWriter();
+        try { UnityActions.CloseIn(said, o.Folder); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { said.WriteLine($"its hidden editor could not be closed: {e.Message}"); }
+        foreach (var line in said.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            Show($"nst: order {o.Id}: {ChatWindow.Line(line)}\n");
     }
 
     /// <summary>Removes o's worktree, whose worker's tab closed, and keeps its branch, when it is a linked worktree no other order's
@@ -1099,6 +1113,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         try
         {
             if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return;
+            CloseEditors(o);
             // An empty shell tab left in the worktree, such as the one Orca opens in a new worktree, holds no work and closes; a tab an
             // agent runs in stays, and so does its worktree.
             foreach (var t in tabs.Terminals(o.Folder).Where(t => t.Agent.Length == 0)) tabs.CloseTerminal(t.Handle);

@@ -302,6 +302,12 @@ public static class OrcaWorktrees
     /// git status --porcelain shows it clean; returns null once removed, else why it was kept, naming each uncommitted file.</summary>
     public static string? Leave(IOrca orca, string folder)
     {
+        // A hidden editor nst started in the worktree holds memory and keeps the worktree from being removed, so it closes first.
+        if (OperatingSystem.IsWindows())
+        {
+            try { UnityActions.CloseIn(TextWriter.Null, folder); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+        }
         try { CloseShells(orca, folder); }
         catch (InvalidOperationException) { }
         var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
