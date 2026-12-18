@@ -1012,8 +1012,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     /// <summary>Ends r as Done by told, the result document its consumer sent the producer, when the turn of that tell is not read to
-    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its tab is left as it is, so a
-    /// consumer still working goes on and stays as the idle worker.</summary>
+    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its worker is then cleared away
+    /// by Release, as any done order's is.</summary>
     void Told(OrderRecord r, string told, string why)
     {
         r = Put(r with { State = OrderState.Done, Report = told, Result = $"{Label(r)} told {told} and then {why}, so that tell ended the order" });
