@@ -111,7 +111,12 @@ after the task that ends the consumer's turn having sent the producer, with `tel
 document, which the record keeps beside the result. A turn ending before the task was taken, such as a fresh session's opening,
 is none of the order's. A turn that ends without that path is not the result: nst sends the consumer back to write its
 result document and prints an `nst: order K:` line saying so, which reaches the producer's input; after OrderHandTries
-such returns the order is Failed and its tab closed. The owner is asked nothing; the producer reads the consumer's tab
+such returns the order is Failed and its tab closed. The tell itself is what ends the order: the record keeps the path as
+soon as a look sees it, so a mark moved past the tell, as by a guard line after it, or a restart of the handoff never loses
+it, and an order whose consumer told its path is Done, never Failed. It is Done at the end of the turn that told it, with
+that turn's last words as the result; or, when the consumer keeps working instead, at its next message, its exit or the end
+of `OrderResultMs`, with a result line saying so, and its tab is left as it is, so the work goes on and the worker stays as
+the idle one. The owner is asked nothing; the producer reads the consumer's tab
 itself with `nst consumer-tab <id>`, the last lines Herdr shows there, at most TabReadLines and within the output caps. A tool call the guard denied is an entry with role `denied`, whose text is
 the guard's reason.
 
@@ -199,12 +204,16 @@ line, its waits line and its end line were printed.
   - After `OrderHandTries` spent tries, the order is Failed. One failure line names the tries and the last reason. No
     consumer tab of the order stays open, and no consumer ever got its task.
 - **C13** The consumer exits mid-work, which shows as `Running()` false or as its tab no longer found. The handoff reads
-  the transcript once more. If the result is there, the order is Done and the result prints. Otherwise the order is
-  Failed, one failure line says the consumer exited before its result, and its tab is closed. The order is not handed
+  the transcript once more. If the result is there, or the consumer had told its result document before it exited, the
+  order is Done and the result prints. Otherwise the order is Failed, one failure line says the consumer exited before its result, and its tab is closed. The order is not handed
   again, since the consumer may have changed the folder. The other orders go on.
 - **C14** The result never comes. When `OrderResultMs` has passed since the order was handed, the handoff closes the
-  consumer's tab, and the order is Failed. One failure line names the order and the limit in milliseconds. A result
-  written after that never prints.
+  consumer's tab, and the order is Failed; a consumer that told its result document and is still working is Done instead,
+  and its tab stays. A failure line names the order and the limit in milliseconds. A result written after that never prints.
+- **C14a** The consumer's tab is followed through the record its agent wrote under its own process id. A record is taken only
+  when that process runs and started no later than the record was written, so the record a closed tab's agent left behind
+  never names the next tab whose shell or agent Windows gave the same id: the handoff reads the transcript of the agent it
+  sent the task to.
 - **C15** The guard refuses a command. For each `denied` entry in the consumer's transcript, the handoff prints one guard
   line with the guard's reason. The refusal does not end the order: the consumer goes on, and the order ends by its
   result, its exit or its time. A refusal prints once, even across restarts.

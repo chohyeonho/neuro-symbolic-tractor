@@ -91,6 +91,8 @@ public sealed class ClaudeEngine : IEngine
         // The system prompt goes in a file, since one argument holding it outgrows the 32767 characters of a Windows command line.
         prompt = PromptFile(Session, system);
         var args = Command(program, prompt, Session, holds);
+        // In an Orca terminal claude loads Orca's status hook plugin, so Orca shows the tab working while a turn runs and done after it.
+        if (OrcaSeat.InOrca && OrcaStatusPlugin() is { } plugin) args = [.. args, "--plugin-dir", plugin];
         var start = new ProcessStartInfo(program[0], args)
         {
             WorkingDirectory = folder,
@@ -107,6 +109,12 @@ public sealed class ClaudeEngine : IEngine
         process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) lock (errors) errors.AppendLine(line); };
         process.BeginErrorReadLine();
     }
+
+    /// <summary>The folder of Orca's status hook plugin, which Orca names to every terminal in ORCA_CLAUDE_HOOK_PLUGIN_DIR; null when it
+    /// names none or the folder is gone. claude starts with none of this machine's settings or plugins, so without it Orca sees no turn
+    /// begin or end and shows the tab idle while its agent works.</summary>
+    public static string? OrcaStatusPlugin() =>
+        Environment.GetEnvironmentVariable("ORCA_CLAUDE_HOOK_PLUGIN_DIR") is { Length: > 0 } dir && Directory.Exists(dir) ? dir : null;
 
     /// <summary>The file this engine's claude reads nst's system prompt from, under SystemPromptDir; removed once claude ended.</summary>
     readonly string prompt;

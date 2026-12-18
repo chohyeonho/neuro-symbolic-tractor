@@ -21,13 +21,16 @@ public static class FileActions
     /// <summary>The places the actions may touch: the work roots and the current folder.</summary>
     public static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
 
-    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; a file is never printed whole, so find the place with search first", 6)]
+    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; a file is never printed whole, so find the place with search first; a picture file (PNG, JPEG, GIF or WebP) comes to you as a picture, as look does", 6)]
     public static int Read(TextWriter output, string file, string lines = "") => Part(output, Places(), file, lines, MaxLines, MaxChars);
 
     /// <summary>Prints the lines of file that lines names, as ReadIn does; with no lines it refuses, naming how many lines the file has.</summary>
     /// <remarks>Nothing is read whole: a session finds the place with search, then reads only the lines it needs.</remarks>
     public static int Part(TextWriter output, IReadOnlyList<string> places, string file, string lines, int maxLines, int maxChars)
     {
+        // A picture has no lines; a session nst runs gets it as a picture from read itself, so only a caller outside nst lands here.
+        if (Picture(Place(places, file)) is { } type)
+            throw new InvalidOperationException($"{Shown(file)} is a {type} picture, not text: in a session nst runs, read or look hands it to the engine as a picture; Claude Code's own Read opens it as one too");
         if (lines.Trim().Length > 0) return ReadIn(output, places, file, lines, maxLines, maxChars);
         var count = TextFile.Lines(TextFile.Load(Place(places, file)).Text).Count;
         output.WriteLine($"nst read never prints a whole file ({Shown(file)} has {count} lines): find the place with nst search first, then pass N-M, or a hit line N");
@@ -251,7 +254,18 @@ public static class FileActions
         return full;
     }
 
-    static bool Within(IReadOnlyList<string> places, string full) => places.Any(place =>
+    /// <summary>The media type of the picture at full, a PNG, JPEG, GIF or WebP by its first bytes; null when it is no file or no picture.</summary>
+    public static string? Picture(string full)
+    {
+        if (!File.Exists(full)) return null;
+        Span<byte> head = stackalloc byte[12];
+        using var stream = File.OpenRead(full);
+        var read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        return Image.MediaType(head[..read]);
+    }
+
+    /// <summary>Whether full is one of places or under one.</summary>
+    internal static bool Within(IReadOnlyList<string> places, string full) => places.Any(place =>
     {
         var root = System.IO.Path.GetFullPath(place);
         var trimmed = System.IO.Path.TrimEndingDirectorySeparator(root);

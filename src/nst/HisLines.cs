@@ -48,10 +48,14 @@ public static partial class HisLines
             try { m = JsonNode.Parse(File.ReadAllText(Path.Combine(msgs, name + ".json"))) as JsonObject; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; }
             if (m is null || !DateTime.TryParseExact((string?)m["at"], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)) continue;
-            found.Add(new(name, at, (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["to"], (string?)m["text"] ?? "", (string?)m["re"]));
+            found.Add(Taken(new(name, at, (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["to"], (string?)m["text"] ?? "", (string?)m["re"])));
         }
         return found;
     }
+
+    /// <summary>A message as nst takes it from the window: a line of his with each file it names outside the places nst may read
+    /// copied under Home's tmp/attachments and named by its copy, as Attachments brings it; any other message as it is.</summary>
+    internal static Message Taken(Message m) => m.His ? m with { Text = Attachments.Brought(m.Text, m.At) } : m;
 
     /// <summary>The lines of his posted from from on that no answer of the producer's has named, oldest first, as of now: an answer
     /// posted after now is not counted, so the list can be taken as it stood at any time.</summary>
@@ -255,7 +259,7 @@ public static partial class HisLines
             output.Write(open.Length > 0 ? open : "(every line of his has its answer)\n");
             return 1;
         }
-        IReadOnlyList<IReadOnlyList<string>> kept;
+        IReadOnlyList<Decide.Kept> kept;
         try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         // His ticks are settled first, so no session has to remember to.
@@ -265,7 +269,7 @@ public static partial class HisLines
         var id = new WindowLedger(folder).Post("out", Producer, Head(line) + text, line.Id);
         output.WriteLine($"said {id} in {folder}, the reply to his line [{line.At:yyyy-MM-dd HH:mm:ss}] {ChatWindow.Line(line.Text)}");
         output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200, given: given));
-        foreach (var entry in kept) output.WriteLine("kept in his decision list:\n" + string.Join("\n", entry));
+        foreach (var entry in kept) output.WriteLine(entry.Said());
         return 0;
     }
 

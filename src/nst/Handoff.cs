@@ -369,7 +369,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         string document;
-        IReadOnlyList<IReadOnlyList<string>> kept;
+        IReadOnlyList<Decide.Kept> kept;
         try
         {
             // The decisions are read and the order checked whole before anything is written, so a refused order leaves no entry,
@@ -384,16 +384,20 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             WorkOrder.Parse(folder, OrderShape.WithDocument(task, OrderShape.Document(home, session, long.MaxValue)), max);
             var order = WorkOrder.Parse(folder, task, max, AgentPanes.Researches(research));
             Directory.CreateDirectory(OrderShape.Documents(home, session));
-            kept = Decide.Keep(decisions, DateTime.Now);
+            // The decisions he sees are in his list before the order goes out; the inner ones go into its own result document,
+            // which is named only once the journal gives the order its id.
+            var at = DateTime.Now;
+            var shown = Decide.Keep([.. decisions.Where(d => !Decide.Inner(d))], at);
             var record = new OrderJournal(OrderJournal.Of(session)).Add(order, n => OrderShape.Document(home, session, n));
             (id, document) = (record.Id, record.Document!);
+            kept = [.. shown, .. Decide.Keep([.. decisions.Where(Decide.Inner)], at, document)];
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         Reply.Write(output, new JsonObject
         {
             ["id"] = id,
             ["document"] = document,
-            ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)string.Join("\n", e))]),
+            ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)e.Said())]),
         });
         return 0;
     }
@@ -469,6 +473,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Prints the last lines of the tab labelled label in session, or of order id's consumer tab when none is given.</summary>
     static int TabIn(TextWriter output, string id, string session, string? label)
     {
+        var lines = Math.Min(Settings.Positive("TabReadLines"), Actions.MaxOutputLines - Actions.ReasonLines - 1);
+        if (InOrca(session, Settings.Machine()) is { } tabs)
+            return Tab(output, id, tabs.Screen, lines, Actions.MaxOutputChars - Actions.ReasonChars, label);
         var herdr = Herdr.Pinned();
         string? Read(string label) =>
             herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } tab && herdr.Agents(session).FirstOrDefault(a => a.Tab == tab).Pane is { Length: > 0 } pane
@@ -596,6 +603,11 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     {
         try
         {
+            if (InOrca(session, Settings.Machine()) is { } tabs)
+            {
+                tabs.Close(label);
+                return tabs.Find(label) is null ? null : "it is still open in Orca after it was closed";
+            }
             var herdr = Herdr.Pinned();
             List<string> Open() => herdr.Tabs(session).Where(t => t.Label == label).Select(t => t.Tab).ToList();
             foreach (var tab in Open()) herdr.CloseTab(new(session, ""), tab);
@@ -622,10 +634,25 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             return 1;
         }
         if (r.Session is null) journal.Put(r with { Session = consumer });
-        var herdr = Herdr.Pinned();
-        var panes = new AgentPanes(herdr);
         // An earlier session's order whose id this session holds too takes a label of its own, so it never takes that order's tab.
         var label = Label(r.Id, earlier, own);
+        if (InOrca(session, machine) is { } tabs)
+        {
+            if (tabs.Find(label) is { } running && running.Running()) { output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
+            tabs.Close(label);
+            try
+            {
+                // A consumer main opens again under its repository's checkout as the main it was; any other consumer in its folder's workspace.
+                var orca = OrcaCli.Of(machine);
+                var main = OrcaChain.IsMain(label) ? OrcaPlaces.Checkout(r.Folder) : null;
+                var agent = main is not null ? tabs.Start(main, label, AgentPanes.ConsumerMainRole, consumer) : tabs.Start(OrcaPlaces.Of(orca, r.Folder), label, Role(r), consumer);
+                Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["terminal"] = agent.Handle, ["folder"] = r.Folder, ["consumer"] = consumer, ["orderOf"] = earlier ?? session });
+                return 0;
+            }
+            catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        }
+        var herdr = Herdr.Pinned();
+        var panes = new AgentPanes(herdr);
         if (herdr.Tabs(session).FirstOrDefault(t => t.Label == label).Tab is { Length: > 0 } open)
         {
             if (panes.RunsAgent(session, open, files.Session)) { output.WriteLine($"nst: {label} is open and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
@@ -640,6 +667,12 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
     }
+
+    /// <summary>The consumer tabs of session in Orca while its producer runs in an Orca tab, else null, so the actions on a consumer tab
+    /// reach it there and not in Herdr.</summary>
+    public static OrcaTabs? InOrca(string session, IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
+        OrcaSeat.Live(session) is null ? null
+            : new OrcaTabs(OrcaCli.Of(machine), session, OrcaTabs.Program(machine), AgentFiles.Of(machine), Settings.Positive("HerdrTimeoutMs"));
 
     /// <summary>The nst agent role order r's consumer runs: research for a research order, consumer for any other.</summary>
     public static string Role(OrderRecord r) => r.Research ? AgentPanes.ResearchRole : AgentPanes.ConsumerTab;
@@ -917,6 +950,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         if (clock.GetUtcNow() - r.HandedAt >= TimeSpan.FromMilliseconds(limits.ResultMs))
         {
+            // A consumer that told its result and is still working was done by that tell, and its work goes on.
+            if (r.Report is { } told) { Told(r, told, $"was still working after {limits.ResultMs} ms"); return; }
             tabs.Close(Label(r));
             Fail(r, $"no result within {limits.ResultMs} ms of handing it to {Label(r)}, so its tab was closed");
         }
@@ -935,7 +970,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (task >= 0) r = Put(r with { Mark = entries[task].Position + 1 });
         // Read on from a task taken before the mark; one not taken yet, or taken only since entries were read, is read next step.
         else if (!link.After(0).Any(e => e.Role == "user" && e.Position < mark && ChatWindow.Same(e.Text, text))) return false;
-        string? told = null;
+        // A tell an earlier look saw is kept in the journal, so a mark moved past it, as by a guard line after it, or a handoff
+        // started again, never loses it.
+        var told = r.Report;
         foreach (var e in entries.Skip(task + 1))
         {
             if (e.Role == "denied")
@@ -943,9 +980,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 Show($"guard [{r.Id}]: {ChatWindow.Escaped(e.Text)}\n");
                 r = Put(r with { Mark = e.Position + 1 });
             }
+            // A consumer that told its result and went on to its next message keeps working on something else: that tell ended the order.
+            else if (e.Role == "user" && told is not null)
+            {
+                Told(r, told, "went on to its next message");
+                return true;
+            }
             else if (e.Role == "assistant")
             {
-                if (e.Told is { } line && Tell.Report(line) && Own(r, line)) told = line;
+                if (e.Told is { } line && Tell.Report(line) && Own(r, line) && line != r.Report) r = Put(r with { Report = told = line });
                 if (!e.EndsTurn) continue;
                 if (told is not null)
                 {
@@ -970,6 +1013,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return false;
     }
 
+    /// <summary>Ends r as Done by told, the result document its consumer sent the producer, when the turn of that tell is not read to
+    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its tab is left as it is, so a
+    /// consumer still working goes on and stays as the idle worker.</summary>
+    void Told(OrderRecord r, string told, string why)
+    {
+        r = Put(r with { State = OrderState.Done, Report = told, Result = $"{Label(r)} told {told} and then {why}, so that tell ended the order" });
+        End(r);
+    }
+
     /// <summary>Whether told, a path a consumer sent the producer, is order r's result document: the one nst named for it, or,
     /// for an order journaled before nst named one, any.</summary>
     static bool Own(OrderRecord r, string told) =>
@@ -983,9 +1035,11 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>What a consumer that ended without a result document is sent back.</summary>
     public const string SendBack = "nst: your order is not done: no result document reached the producer. Write your result to a result document, send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
 
-    /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.</summary>
+    /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.
+    /// A consumer that told its result before it exited ended its order by that tell.</summary>
     void Exited(OrderRecord r)
     {
+        if (r.Report is { } told) { Told(r, told, "exited"); return; }
         tabs.Close(Label(r));
         Fail(r, $"{Label(r)} exited before its result; the order is not handed again, since the consumer may have changed the folder");
     }
@@ -1261,6 +1315,16 @@ public static class Tell
     {
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
+        // A session whose producer runs in an Orca tab hears a consumer's tell through its inbox, which a producer that started again
+        // takes too; a consumer tab there is typed into through Orca.
+        if (tab == AgentPanes.ProducerTab && File.Exists(OrcaSeat.File(session)))
+            return Send(output, tab, file, line =>
+            {
+                try { OrcaSeat.Post(session, line); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"the producer's inbox took no line: {e.Message}", e); }
+            });
+        if (Handoff.InOrca(session, machine) is { } tabs)
+            return Send(output, tab, file, line => (tabs.Find(tab) ?? throw new InvalidOperationException($"no tab {tab} is open in Orca")).Send(line));
         return Send(output, tab, file, new HerdrAgent(Herdr.Pinned(), session, tab, AgentFiles.Of(machine)).Send);
     }
 
