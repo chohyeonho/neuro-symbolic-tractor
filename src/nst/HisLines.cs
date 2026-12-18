@@ -153,7 +153,11 @@ public static partial class HisLines
     /// <summary>The block a session's tool results start with, as of now; a window that cannot be read says so, so the turn goes on.</summary>
     public static string Heard(string window)
     {
-        try { return Block(window, DateTime.Now, HeardChars) + Corrections.Block(window); }
+        try
+        {
+            var now = DateTime.Now;
+            return GameWork.Stale(window, now) + Block(window, now, HeardChars) + Corrections.Block(window) + GameWork.Block(window, now);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             return $"nst could not read the lines of his in {window}: {e.Message}\n";
@@ -231,15 +235,17 @@ public static partial class HisLines
     /// <summary>The lines of his in window no answer has named, as of now, from as far back as they are kept in front of the producer.</summary>
     public static List<Message> Open(string window, DateTime now) => Unanswered(window, From(now), now);
 
-    [NstAction("lines", "print every line of his not answered yet, verbatim with its time, oldest first and the newest last, each with the say that replies to it under it, ready to fill; a line counts as answered only once a reply to it is posted, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under each line, the lines of nst's own rule notes its words name; under them all, the corrections of his still open, as nst corrections prints them, until correction-close closes each; and under those, the entries of his decision list where he ticked an option that is not the recommendation, as work to carry out, until nst settle names that ticked key")]
+    [NstAction("lines", "print every line of his not answered yet, verbatim with its time, oldest first and the newest last, each with the say that replies to it under it, ready to fill; a line counts as answered only once a reply to it is posted, never when a wait or this list printed it; window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; at, as yyyy-MM-dd HH:mm:ss, lists them as they stood at that time; under each line, the lines of nst's own rule notes its words name; under them all, the corrections of his still open, as nst corrections prints them, until correction-close closes each; under those, the game fixes of his still open, as nst game-work prints them, until game-work-close closes each, and first of all, above his lines, each of them open past GameWorkStaleMinutes; and under those, the entries of his decision list where he ticked an option that is not the recommendation, as work to carry out, until nst settle names that ticked key")]
     public static int Lines(TextWriter output, string window = "", string at = "")
     {
         var folder = Window(window);
         var now = DateTime.Now;
         if (at.Length > 0 && !DateTime.TryParseExact(at, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out now)) { output.WriteLine($"at {at} is not yyyy-MM-dd HH:mm:ss"); return 1; }
+        output.Write(GameWork.Stale(folder, now));
         var block = Block(folder, now, FileActions.MaxChars - 200, rules: true, given: window.Length > 0 ? folder : "");
         output.Write(block.Length > 0 ? block : $"every line of his in {folder} from the last {Settings.Positive("UnansweredHours")} hours has its answer\n");
         output.Write(Corrections.Block(folder));
+        output.Write(GameWork.Block(folder, now));
         output.Write(Decide.CarryBlock(Recall.DecisionList()));
         return 0;
     }
@@ -283,7 +289,7 @@ public static partial class HisLines
     /// <summary>What a reply to line h starts with: its time, HH:mm:ss, then a space.</summary>
     internal static string Head(Message h) => h.At.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " ";
 
-    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds; a say posted meanwhile, by this session or another, never ends it; then print each new line of his with its full time and what nst recall prints for it, then every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first, except from a consumer, consumer main or worker session, whose wait leaves them to the producer's and says so in one line; under his lines it prints the corrections of his still open, as nst corrections does, and then the work his ticks of an option that is not the recommendation still ask for, until nst settle names that ticked key")]
+    [NstAction("wait", "wait until a line of his comes that came after this call started, at most seconds; a say posted meanwhile, by this session or another, never ends it; then print each new line of his with its full time and what nst recall prints for it, then every line of his still unanswered, as lines does; printing them answers none, so a wait whose output is lost loses no line; window, a folder, waits on a chat window kept in nst's shape, such as skim's, instead of nst's own; once the wait ends it settles the entries his ticks decided in his decision list, as settle-ticked does, and prints them first, except from a consumer, consumer main or worker session, whose wait leaves them to the producer's and says so in one line; before all else it prints the game fixes of his open past GameWorkStaleMinutes; under his lines it prints the corrections of his still open, as nst corrections does, then the game fixes of his still open, as nst game-work does, and then the work his ticks of an option that is not the recommendation still ask for, until nst settle names that ticked key")]
     public static int Wait(TextWriter output, string seconds = "3600", string window = "")
     {
         var folder = Window(window);
@@ -292,6 +298,7 @@ public static partial class HisLines
         // Only a line of his ends the wait: the producer's own answers, posted at once by say, are not looked at.
         List<Message> New() => [.. Since(folder, started, hisOnly: true).Where(m => m.His && m.At >= started)];
         var came = Nst.Wait.Until(() => New().Count > 0, limit * 1000, 500);
+        output.Write(GameWork.Stale(folder, DateTime.Now));
         output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now, carry: false));
         if (!came) output.WriteLine($"no new line of his came within {limit} s");
         foreach (var h in came ? New() : [])
@@ -301,6 +308,7 @@ public static partial class HisLines
         }
         output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200, given: window.Length > 0 ? folder : ""));
         output.Write(Corrections.Block(folder));
+        output.Write(GameWork.Block(folder, DateTime.Now));
         output.Write(Decide.CarryBlock(Recall.DecisionList()));
         return 0;
     }
