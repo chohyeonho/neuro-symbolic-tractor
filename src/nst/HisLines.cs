@@ -244,31 +244,38 @@ public static partial class HisLines
         return 0;
     }
 
-    [NstAction("say", "reply to one message of his in the chat window: at is that message's full time, yyyy-MM-dd HH:mm:ss, or HH:mm:ss for the latest day it fits, as the unanswered list prints it; text is posted as the producer's reply to that message, headed by that message's HH:mm:ss and a space, which nst writes so a window that shows only the text still names the line, kept as answering it and drawn right under it in the chat view, and its words are never read for times; an at that names no line of his posts nothing and prints the unanswered list; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them")]
-    public static int Say(TextWriter output, string at, string text, string window = "", string decided = "")
+    [NstAction("say", "reply to one message of his in the chat window: at is that message's full time, yyyy-MM-dd HH:mm:ss, or HH:mm:ss for the latest day it fits, as the unanswered list prints it; text is posted as the producer's reply to that message, headed by that message's HH:mm:ss and a space, which nst writes so a window that shows only the text still names the line, kept as answering it and drawn right under it in the chat view, and its words are never read for times; an at that names no line of his posts nothing and prints the unanswered list; it posts at once, whether or not a wait is running, and prints the id it posted under; prints every line of his still unanswered after it; window, a folder, posts to a chat window kept in nst's shape, such as skim's, instead of nst's own; when the say reports work you handed, " + Decide.DecidedInput + "; empty is none; it settles first the entries his ticks decided in his decision list, as settle-ticked does, and prints them" + Decide.FolderInput)]
+    public static int Say(TextWriter output, string at, string text, string window = "", string decided = "", string folder = "")
     {
-        var folder = Window(window);
-        var given = window.Length > 0 ? folder : "";
+        // The chat window it posts to; folder is the folder its decisions come from.
+        var chat = Window(window);
+        var given = window.Length > 0 ? chat : "";
         if (text.Trim().Length == 0) { output.WriteLine("say needs text"); return 1; }
-        if (!Directory.Exists(Path.Combine(folder, "msgs"))) { output.WriteLine($"{folder} holds no chat window (no msgs folder)"); return 1; }
+        if (!Directory.Exists(Path.Combine(chat, "msgs"))) { output.WriteLine($"{chat} holds no chat window (no msgs folder)"); return 1; }
         // The reply goes to the one message at names; with none there, the lines that wait for a reply are what to reply to.
-        if (Line(folder, at, DateTime.Now) is not { } line)
+        if (Line(chat, at, DateTime.Now) is not { } line)
         {
-            var open = Block(folder, DateTime.Now, FileActions.MaxChars - 200, given: given);
-            output.WriteLine($"no line of his in {folder} was posted at {at}, so nothing was said; reply to one of these:");
+            var open = Block(chat, DateTime.Now, FileActions.MaxChars - 200, given: given);
+            output.WriteLine($"no line of his in {chat} was posted at {at}, so nothing was said; reply to one of these:");
             output.Write(open.Length > 0 ? open : "(every line of his has its answer)\n");
             return 1;
         }
         IReadOnlyList<Decide.Kept> kept;
-        try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
+        try
+        {
+            // A say from a tool repository's folder keeps its decisions inner, in the inner log and its order's result document.
+            var from = Decide.From(folder);
+            var tool = decided.Trim().Length > 0 && Decide.ToolRepository(from);
+            kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now, tool ? Decide.WorkingDocument(from) : null, tool: tool);
+        }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         // His ticks are settled first, so no session has to remember to.
         output.Write(Decide.Swept(Recall.DecisionList(), DateTime.Now));
         // His line's time heads the reply, so a window that shows only a message's text, as skim's reply_window does, still names the
         // line it answers; nst writes it, and the producer's text follows as given.
-        var id = new WindowLedger(folder).Post("out", Producer, Head(line) + text, line.Id);
-        output.WriteLine($"said {id} in {folder}, the reply to his line [{line.At:yyyy-MM-dd HH:mm:ss}] {ChatWindow.Line(line.Text)}");
-        output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200, given: given));
+        var id = new WindowLedger(chat).Post("out", Producer, Head(line) + text, line.Id);
+        output.WriteLine($"said {id} in {chat}, the reply to his line [{line.At:yyyy-MM-dd HH:mm:ss}] {ChatWindow.Line(line.Text)}");
+        output.Write(Block(chat, DateTime.Now, FileActions.MaxChars - 200, given: given));
         foreach (var entry in kept) output.WriteLine(entry.Said());
         return 0;
     }

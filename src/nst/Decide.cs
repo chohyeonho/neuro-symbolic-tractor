@@ -30,9 +30,10 @@ public static class Decide
     /// <summary>One option of an entry as the list holds it.</summary>
     public sealed record Box(string Key, bool Ticked, bool Recommends, string Text, string Title, string Section, int Line);
 
-    [NstAction("decide", "keep a decision you made yourself by your recommendation: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason, changes what 현호님 sees or uses differently with each option, one line per option, taken first then each other in order, 없음 where nothing changes for him; " + Routing + "; give plain Korean words only, since he reads them, and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys" + OtherList)]
-    public static int Run(TextWriter output, string what, string taken, string others, string why, string changes, string list = "")
+    [NstAction("decide", "keep a decision you made yourself by your recommendation: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason, changes what 현호님 sees or uses differently with each option, one line per option, taken first then each other in order, 없음 where nothing changes for him; " + Routing + "; give plain Korean words only, since he reads them, and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys" + OtherList + FolderInput)]
+    public static int Run(TextWriter output, string what, string taken, string others, string why, string changes, string list = "", string folder = "")
     {
+        var from = From(folder);
         var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
         var told = changes.ReplaceLineEndings("\n").Split('\n').Select(c => c.Trim()).ToList();
         while (told.Count > options.Count + 1 && told[^1].Length == 0) told.RemoveAt(told.Count - 1);
@@ -44,7 +45,11 @@ public static class Decide
         var decision = new Decision(what, taken, options, why, told);
         if (Unfit(decision) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
         Kept kept;
-        try { kept = Keep([decision], DateTime.Now, Inner(decision) ? WorkingDocument() : null, List(list))[0]; }
+        try
+        {
+            var tool = ToolRepository(from);
+            kept = Keep([decision], DateTime.Now, tool || Inner(decision) ? WorkingDocument(from) : null, List(list), tool)[0];
+        }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         output.WriteLine(kept.Said());
         return 0;
@@ -54,24 +59,44 @@ public static class Decide
     /// each of Others, what 현호님 sees or uses differently with it.</summary>
     public sealed record Decision(string What, string Taken, IReadOnlyList<string> Others, string Why, IReadOnlyList<string>? Changes = null);
 
-    /// <summary>Where a decision went: his decision list, or, for an inner one, the result document or the inner log; and its lines.</summary>
-    public sealed record Kept(string Where, bool Inner, IReadOnlyList<string> Lines)
+    /// <summary>Where a decision went: his decision list, or, for an inner one, the result document or the inner log; and its lines.
+    /// Tool is set when it went inner because it came from a tool repository's folder, whatever its changes say.</summary>
+    public sealed record Kept(string Where, bool Inner, IReadOnlyList<string> Lines, bool Tool = false)
     {
         /// <summary>What a call prints for it.</summary>
-        public string Said() => (Inner
+        public string Said() => (Tool
+            ? $"nst kept this out of his decision list, since it comes from a tool repository's folder, one machine.json's {MachineSetup.ToolRepositoriesKey} names, whose work is carried out by recommendation without asking him, and wrote it in {Where} under ## {InnerSection}:"
+            : Inner
             ? $"nst kept this out of his decision list, since nothing he sees or uses differs between its options, and wrote it in {Where} under ## {InnerSection}:"
             : $"nst added to {Where}:") + "\n" + string.Join("\n", Lines);
     }
 
     /// <summary>Where decide, decided and the decided input of order and say put a decision, for their help.</summary>
-    public const string Routing = "when the changes are all 없음 or all the same, the decision is inner to the work and stays out of his decision list: it is written under ## 속 사정 결정 in the result document of the order (for decide and decided, the order worked in the current folder), else in decisions-internal.md beside nst's machine file; else it goes into his decision list under 추천대로 하고 있는 것 with each change next to its option, so he can look back at it and tick another option";
+    public const string Routing = "when the changes are all 없음 or all the same, the decision is inner to the work and stays out of his decision list: it is written under ## 속 사정 결정 in the result document of the order (for decide and decided, the order worked in their folder), else in decisions-internal.md beside nst's machine file; else it goes into his decision list under 추천대로 하고 있는 것 with each change next to its option, so he can look back at it and tick another option; " + ToolRule;
 
-    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it, each input a slot of its own: what, the question he answers; recommended, the option you recommend, which nst marks (추천); other, the option he may tick instead of it, and when there are more, each on a line of its own; why, what the choice is for, so he sees what each option leads to; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
-    public static int AskAction(TextWriter output, string what, string recommended, string other, string why, string list = "")
+    /// <summary>The rule for a decision from a tool repository's folder, for the help of every action that keeps one.</summary>
+    public const string ToolRule = "a decision from a tool repository's folder, one whose main checkout machine.json's ToolRepositories lists, so any worktree of it too, goes inner whatever its changes say, into decisions-internal.md and under ## 속 사정 결정 of its order's result document when there is one, since that work is carried out by recommendation without asking him";
+
+    /// <summary>How the optional folder input of decide, decided, ask and say reads, for their help.</summary>
+    public const string FolderInput = "; folder, a full path, is the folder the decision comes from, the current folder when left out";
+
+    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it, each input a slot of its own: what, the question he answers; recommended, the option you recommend, which nst marks (추천); other, the option he may tick instead of it, and when there are more, each on a line of its own; why, what the choice is for, so he sees what each option leads to; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice; a question from a tool repository's folder is not asked: it goes inner as decide's does, its recommended option taken, which is to be carried out now" + OtherList + FolderInput)]
+    public static int AskAction(TextWriter output, string what, string recommended, string other, string why, string list = "", string folder = "")
     {
         var options = other.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
         if (Unfit(new(what, recommended, options, why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
         list = List(list);
+        var from = From(folder);
+        if (ToolRepository(from))
+        {
+            // Work in a tool repository is carried out by recommendation, so the question never waits on his tick.
+            Kept inner;
+            try { inner = Keep([new Decision(what, recommended, options, why)], DateTime.Now, WorkingDocument(from), list, tool: true)[0]; }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was written"); return 1; }
+            output.WriteLine(inner.Said());
+            output.WriteLine($"nst did not ask him: the recommendation, {ChatWindow.Line(recommended)}, is taken, so carry it out now");
+            return 0;
+        }
         IReadOnlyList<string> entry;
         try { entry = Ask(list, what, recommended, options, why, DateTime.Now, "nst ask"); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was written"); return 1; }
@@ -172,10 +197,13 @@ public static class Decide
     /// <summary>Keeps each decision where it belongs: an inner one under ## 속 사정 결정 in document, the result document of its order,
     /// else in decisions-internal.md beside the machine file; any other into list, his decision list when list is null, under Doing
     /// with each change next to its option. Returns where each went with its lines.</summary>
-    public static IReadOnlyList<Kept> Keep(IReadOnlyList<Decision> decisions, DateTime at, string? document = null, string? list = null)
+    /// <param name="tool">true when the decisions come from a tool repository's folder: each goes inner whatever its changes say, into
+    /// the inner log and, when document is given, under ## 속 사정 결정 there too.</param>
+    public static IReadOnlyList<Kept> Keep(IReadOnlyList<Decision> decisions, DateTime at, string? document = null, string? list = null, bool tool = false)
     {
         list ??= Recall.DecisionList();
-        return [.. decisions.Select(d => Inner(d)
+        return [.. decisions.Select(d => tool ? WriteTool(document, d, at)
+            : Inner(d)
             ? WriteInner(document ?? InnerLog(), d, at)
             : new Kept(list, false, Put(list, Doing, d.What, d.Taken, d.Others, d.Why, at, "nst decide", d.Changes)))];
     }
@@ -183,6 +211,35 @@ public static class Decide
     /// <summary>The file inner decisions go to when no order's result document takes them: beside the machine file, with nst's
     /// other state, so a test home keeps its own.</summary>
     static string InnerLog() => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "decisions-internal.md");
+
+    /// <summary>Keeps a decision from a tool repository's folder: in the inner log, and under ## 속 사정 결정 of document as well when
+    /// one is given, so both the log of every inner decision and the order's own result hold it.</summary>
+    static Kept WriteTool(string? document, Decision d, DateTime at)
+    {
+        var log = InnerLog();
+        var kept = WriteInner(log, d, at);
+        var both = document is not null && !string.Equals(Path.GetFullPath(document), Path.GetFullPath(log), StringComparison.OrdinalIgnoreCase);
+        if (both) WriteInner(document!, d, at);
+        return new Kept(both ? $"{log} and {document}" : log, true, kept.Lines, Tool: true);
+    }
+
+    /// <summary>The folder a decision comes from: folder as a full path when given, else the current folder.</summary>
+    public static string From(string folder) => folder.Trim().Length > 0 ? Path.GetFullPath(Settings.Full(folder.Trim())) : Environment.CurrentDirectory;
+
+    /// <summary>Whether folder is in a tool repository: its repository's main checkout, the git common dir's parent, as
+    /// OrcaPlaces.Checkout finds it, is one machine.json's ToolRepositories lists, so every worktree of that repository counts.
+    /// False when the key is missing or empty, the folder is in no repository, or either cannot be read, so nothing changes then.</summary>
+    public static bool ToolRepository(string folder)
+    {
+        try
+        {
+            if (!Settings.Machine().TryGetValue(MachineSetup.ToolRepositoriesKey, out var tools) || tools.Count == 0 || !Directory.Exists(folder)) return false;
+            if (OrcaPlaces.Checkout(folder) is not { } main) return false;
+            static string Norm(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Settings.Full(path.Trim())));
+            return tools.Any(t => t.Trim().Length > 0 && string.Equals(Norm(t), Norm(main), StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception) { return false; }
+    }
 
     /// <summary>Appends an inner decision to file under ## 속 사정 결정, adding that heading at the end when the file lacks it.</summary>
     static Kept WriteInner(string file, Decision d, DateTime at)
@@ -199,12 +256,12 @@ public static class Decide
     }
 
     /// <summary>The result document of the order a consumer works in the current folder, newest first, from this session's journal
-    /// or else an earlier one's; null when no order out is worked here.</summary>
-    public static string? WorkingDocument()
+    /// or else an earlier one's; null when no order out is worked here. folder, when given, is looked up in place of the current folder.</summary>
+    public static string? WorkingDocument(string? folder = null)
     {
         try
         {
-            var here = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.CurrentDirectory));
+            var here = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder ?? Environment.CurrentDirectory));
             var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
             foreach (var journal in OrderJournal.Earlier(session).Select(e => e.Journal).Prepend(new OrderJournal(OrderJournal.Of(session))))
             {
@@ -217,11 +274,12 @@ public static class Decide
         return null;
     }
 
-    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, as order's decided input does: " + DecidedInput)]
-    public static int Decided(TextWriter output, string decided)
+    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, as order's decided input does: " + DecidedInput + FolderInput)]
+    public static int Decided(TextWriter output, string decided, string folder = "")
     {
         IReadOnlyList<Kept> kept;
-        try { kept = Keep(Parse(decided), DateTime.Now, WorkingDocument()); }
+        var from = From(folder);
+        try { kept = Keep(Parse(decided), DateTime.Now, WorkingDocument(from), tool: ToolRepository(from)); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         if (kept.Count == 0) output.WriteLine("none decided");
         foreach (var entry in kept) output.WriteLine(entry.Said());
@@ -229,9 +287,10 @@ public static class Decide
     }
 
     /// <summary>What the order's task tells its consumer of its decisions, or empty for none.</summary>
-    public static string Told(IReadOnlyList<Decision> decisions)
+    /// <param name="tool">true for an order in a tool repository's folder, whose decisions are all inner.</param>
+    public static string Told(IReadOnlyList<Decision> decisions, bool tool = false)
     {
-        var (shown, inner) = (decisions.Where(d => !Inner(d)).ToList(), decisions.Where(Inner).ToList());
+        var (shown, inner) = tool ? (new List<Decision>(), decisions.ToList()) : (decisions.Where(d => !Inner(d)).ToList(), decisions.Where(Inner).ToList());
         var parts = new List<string>();
         if (shown.Count > 0) parts.Add("Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', shown.Select(d => $"- {d.What}: {d.Taken}")));
         if (inner.Count > 0) parts.Add($"Decided by recommendation, inner to the work, kept in the result document under ## {InnerSection}:\n" + string.Join('\n', inner.Select(d => $"- {d.What}: {d.Taken}")));

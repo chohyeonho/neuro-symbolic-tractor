@@ -18,7 +18,8 @@ public sealed class AgentPanes(Herdr herdr)
     public const string ResearchRole = "research";
 
     /// <summary>The role nst agent takes for a producer's worker opened in a tab of its own, as a producer in Orca opens each: it gets the
-    /// plain prompt an in-process worker gets, no opening turn, and answers its one task; research-worker runs it on SonnetProgram.</summary>
+    /// plain prompt an in-process worker gets, with Harness.ToolWork, that a tool repository's work is carried out by recommendation
+    /// without asking 현호님 and nst keeps its decisions inner, no opening turn, and answers its one task; research-worker runs it on SonnetProgram.</summary>
     public const string WorkerRole = "worker", ResearchWorkerRole = "research-worker";
 
     /// <summary>The role nst agent takes for a repository's consumer main in Orca: it stays up for that repository, takes every order the
