@@ -158,6 +158,8 @@ public static partial class AgentSession
         var record = main is null ? new SessionRecord(files, Environment.ProcessId, resume.Length > 0 ? resume : null) : Main(main, files, Environment.ProcessId);
         // Every nst action the session runs is its own nst process, which reads and posts to the window it was given.
         if (window is not null) Environment.SetEnvironmentVariable(HisLines.WindowVariable, window);
+        // In Orca the tab keeps its title, producer-main for the producer, whoever opened it, nst or skim's switch through producer-line.
+        OrcaTitle.Keep(role == AgentPanes.ProducerTab ? OrcaTitle.ProducerMain : null);
         return Converse(agent, folder, record, role, window, OrcaSeat.Inbox(files, record.Id));
     }
 
