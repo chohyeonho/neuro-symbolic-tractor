@@ -70,9 +70,18 @@ public static class OrcaWorkerRecords
     {
         var notes = new List<string>();
         if (order <= 0) return notes;
+        // A record an nst from before workers kept their order wrote holds none: it is the order's when its main is the order's tab, it
+        // was hired since the order was handed, and no order handed earlier was still out on that main, since the main works on its
+        // orders one at a time in the order they came.
+        IReadOnlyList<OrderRecord> orders;
+        try { orders = new OrderJournal(OrderJournal.Of(session)).Records(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { orders = []; }
+        var own = orders.FirstOrDefault(x => x.Id == order);
+        bool Unmarked(WorkerRecord r) => r.Order == 0 && own is { Tab: { } tab, HandedAt: { } at } && r.Parent == tab && r.Started >= at
+            && !orders.Any(x => x.Id != order && x.Tab == tab && x.State is OrderState.Handing or OrderState.Handed && x.HandedAt < at);
         foreach (var (r, taken, _) in All(session))
         {
-            if (r.Order != order || r.Delivered || taken || !Claim(session, r.Label)) continue;
+            if (!(r.Order == order || Unmarked(r)) || r.Delivered || taken || !Claim(session, r.Label)) continue;
             var tree = r.Worktree is { } t && Directory.Exists(t) ? t : null;
             if (tree is not null && OperatingSystem.IsWindows())
             {
