@@ -294,10 +294,10 @@ public static partial class ArtifactPublish
     /// loads them, since the claude.ai connectors may be what brings the Artifact tool; a tool named mcp__ goes to the allowed list only.</summary>
     /// <remarks>With pictures to upload, Edit is allowed too, only on paths under the current folder, the staging folder, so the run puts each
     /// /_blob/ id in its page's staging copy and an edit anywhere else stops at a question; the source folder keeps its placeholders.</remarks>
-    static IReadOnlyList<string> Flags(string model, string tool, bool assets = false) => FlagsOf(model, tool, assets, "");
+    internal static IReadOnlyList<string> Flags(string model, string tool, bool assets = false) => FlagsOf(model, tool, assets, "");
 
     /// <summary>The flags of a publish of kind: as Flags, with the server tools that kind may call, a page's holding no type tool.</summary>
-    static IReadOnlyList<string> FlagsOf(string model, string tool, bool assets, string kind) =>
+    internal static IReadOnlyList<string> FlagsOf(string model, string tool, bool assets, string kind) =>
         Interactive(model, (Server(tool) ? string.Join(',', ToolsOf(kind).Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob") + (assets ? ",Edit(./**)" : ""));
 
     /// <summary>The flags of an interactive run: the model, the tools allowed without asking, the folder's project and local settings, no
@@ -312,7 +312,7 @@ public static partial class ArtifactPublish
 
     /// <summary>What the run is asked: the guide first with kind as the intent, then one publish of the staging files at their own paths,
     /// to a new private address or over url alone, and the address and slug as its last two lines. It names no person and no account.</summary>
-    static string Prompt(string tool, string kind, string title, string staging, IReadOnlyList<string> files, string url, IReadOnlyDictionary<string, List<string>>? assets = null)
+    internal static string Prompt(string tool, string kind, string title, string staging, IReadOnlyList<string> files, string url, IReadOnlyDictionary<string, List<string>>? assets = null)
     {
         var root = staging.Replace('\\', '/').TrimEnd('/') + "/";
         var upload = Server(tool) ? $"{tool}__{Upload}" : $"{tool} with action {Upload}";
