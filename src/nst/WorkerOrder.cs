@@ -80,6 +80,26 @@ public static partial class WorkerOrder
         return all;
     }
 
+    /// <summary>Every worktree noted by any session whose notes stand in the state folder state, as &lt;session&gt;.orders.order-trees
+    /// beside its order journal, with that session and the order.</summary>
+    public static IReadOnlyList<(string Session, long Order, string Tree)> NotedIn(string state)
+    {
+        const string end = ".orders.order-trees";
+        var all = new List<(string, long, string)>();
+        if (!Directory.Exists(state)) return all;
+        try
+        {
+            foreach (var folder in Directory.EnumerateDirectories(state, "*" + end))
+            {
+                var name = Path.GetFileName(folder);
+                var session = name[..^end.Length];
+                foreach (var (order, tree) in Noted(session)) all.Add((session, order, tree));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return all;
+    }
+
     /// <summary>The worktrees noted for order that still stand.</summary>
     public static IReadOnlyList<string> Left(string session, long order) =>
         [.. Noted(session).Where(n => n.Order == order && Directory.Exists(n.Tree)).Select(n => n.Tree)];
@@ -204,8 +224,11 @@ public static partial class WorkerOrder
     /// empty shell tabs close, the editor's own rewrites are dropped, every other uncommitted file is copied under left/&lt;worktree name&gt;
     /// keeping its relative path, with every tracked change as tracked.patch there, a HEAD no branch or remote holds gets a branch
     /// nst-left/&lt;worktree name&gt;, and the worktree is removed, keeping its branch. A worktree a tab still works in, or whose files
-    /// could not be copied, stays. Returns whether it was removed and the line that names what was dropped, moved or kept.</summary>
-    public static (bool Removed, string Note) Finish(IOrca orca, string folder, string left)
+    /// could not be copied, stays. Returns whether it was removed and the line that names what was dropped, moved or kept. remove, when
+    /// given, removes the worktree in place of WorktreeClearing.Remove, as git worktree remove in its main checkout for one Orca does not
+    /// list; it returns null once the worktree is gone, else why it stays. The sweep of old worker worktrees clears them by this too, so
+    /// the two paths drop, move and keep alike.</summary>
+    public static (bool Removed, string Note) Finish(IOrca orca, string folder, string left, Func<string, string?>? remove = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -272,7 +295,7 @@ public static partial class WorkerOrder
             var (cc, _, ce) = rc == 0 ? Proc.Run("git", ["-C", folder, "clean", "-fdq"], folder, 60000) : (rc, "", re);
             if (cc != 0) return (false, string.Join("; ", notes.Append($"git could not drop its changes ({ChatWindow.Line(ce.Trim())}), so it stays")));
         }
-        if (WorktreeClearing.Remove(orca, folder) is { } why) return (false, string.Join("; ", notes.Append("it stays: " + why)));
+        if ((remove is null ? WorktreeClearing.Remove(orca, folder) : remove(folder)) is { } why) return (false, string.Join("; ", notes.Append("it stays: " + why)));
         return (true, string.Join("; ", notes.Prepend("removed")));
     }
 
