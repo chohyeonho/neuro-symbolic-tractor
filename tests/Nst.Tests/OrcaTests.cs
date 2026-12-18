@@ -24,7 +24,8 @@ public sealed class OrcaTests : IDisposable
     public void Dispose()
     {
         Environment.SetEnvironmentVariable(Settings.TestHomeVariable, null);
-        try { Directory.Delete(home, recursive: true); } catch (IOException) { }
+        // git keeps its objects read-only, so a test repository may stay behind in the temp folder.
+        try { Directory.Delete(home, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     static IReadOnlyList<string> Program(string role, string id) => ["nst", "agent", role, id];
