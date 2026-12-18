@@ -1,3 +1,5 @@
+// install starts the nst it built as a probe, which loads what recall loads once its exe is moved away, and does nothing else.
+if (Environment.GetEnvironmentVariable(Nst.NstInstall.ProbeVariable) is not null) return Nst.NstInstall.Probe(Console.In, Console.Out);
 // An install run by the installed nst could not delete that nst, so each start deletes what an earlier one left.
 Nst.NstInstall.Sweep(Environment.ProcessPath);
 // A pipe gets nst's text as UTF-8, as the agents and programs that read it decode it, so Korean survives a console code page
