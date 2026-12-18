@@ -345,27 +345,37 @@ public static class Decide
     /// never on his list.</summary>
     public static string List(string list) => list.Trim().Length > 0 ? Path.GetFullPath(Settings.Full(list.Trim())) : Recall.DecisionList();
 
-    [NstAction("tick", "tick the option key in the owner's decision list, as he would by hand" + OtherList)]
+    [NstAction("tick", "tick the option key in the owner's decision list, as he would by hand" + OtherList + OwnHand.Help)]
     public static int Tick(TextWriter output, string key, string list = "") => Set(output, key, true, list);
 
-    [NstAction("untick", "untick the option key in the owner's decision list" + OtherList)]
+    [NstAction("untick", "untick the option key in the owner's decision list" + OtherList + OwnHand.Help)]
     public static int Untick(TextWriter output, string key, string list = "") => Set(output, key, false, list);
 
-    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option, or key is itself the option he ticked: for an option that is not the recommendation, naming its key states its work is carried out, so carry it out first" + OtherList)]
+    /// <summary>Whether action may not change list from this session, after printing why on output.</summary>
+    static bool Refused(TextWriter output, string action, string list)
+    {
+        if (OwnHand.Refusal(action, list) is not { } why) return false;
+        output.WriteLine(why);
+        return true;
+    }
+
+    [NstAction("settle", "drop from the owner's decision list the entry that holds option key, once it is decided: its recommended option is ticked, or, under 체크해야 진행되는 것, any option, or key is itself the option he ticked: for an option that is not the recommendation, naming its key states its work is carried out, so carry it out first" + OtherList + OwnHand.Help)]
     public static int Settle(TextWriter output, string key, string list = "")
     {
         list = List(list);
+        if (Refused(output, "settle", list)) return 1;
         var removed = Settled(list, key);
         output.WriteLine($"nst dropped from {list}:");
         foreach (var line in removed) output.WriteLine(line);
         return 0;
     }
 
-    [NstAction("withdraw", "take back an entry of the owner's decision list that the work made wrong before he answered it, such as a draft request for a branch since replaced: drop the entry that holds option key only when none of its options is ticked, and refuse, naming the ticked key, when any is, since a tick is his answer and only settle takes an answered entry away; why says what in the work made it wrong; the dropped lines go with the time and why into decision-withdrawals.md beside nst's other state, so nothing is lost" + OtherList)]
+    [NstAction("withdraw", "take back an entry of the owner's decision list that the work made wrong before he answered it, such as a draft request for a branch since replaced: drop the entry that holds option key only when none of its options is ticked, and refuse, naming the ticked key, when any is, since a tick is his answer and only settle takes an answered entry away; why says what in the work made it wrong; the dropped lines go with the time and why into decision-withdrawals.md beside nst's other state, so nothing is lost" + OtherList + OwnHand.Help)]
     public static int Withdraw(TextWriter output, string key, string why, string list = "")
     {
         if (why.Trim().Length == 0) { output.WriteLine("nst: withdraw needs why, what in the work made the entry wrong; nothing was changed"); return 1; }
         list = List(list);
+        if (Refused(output, "withdraw", list)) return 1;
         IReadOnlyList<string> removed;
         try { removed = Withdrawn(list, key, why.Trim(), DateTime.Now, WithdrawalLog()); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
@@ -374,10 +384,11 @@ public static class Decide
         return 0;
     }
 
-    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first, and nst lines and nst wait show it until nst settle names that ticked key once it is carried out; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it" + OtherList)]
+    [NstAction("settle-ticked", "settle every entry of the owner's decision list his ticks decided, as settle does for each key: an entry whose recommended option he ticked, or under 체크해야 진행되는 것 any option, leaves the list; an entry where he ticked another option stays and is printed as work to carry out first, and nst lines and nst wait show it until nst settle names that ticked key once it is carried out; prints the file it changed and a line per settled entry (date, keys, checked by him) for the commit message, since the list's history is its git log; say and wait run it first by themselves, and skim's window wait and window say call it" + OtherList + OwnHand.Help)]
     public static int SettleTicked(TextWriter output, string list = "")
     {
         list = List(list);
+        if (Refused(output, "settle-ticked", list)) return 1;
         var swept = Swept(list, DateTime.Now);
         output.Write(swept.Length > 0 ? swept : $"no option in {list} is ticked, so nothing was settled\n");
         return 0;
@@ -394,6 +405,8 @@ public static class Decide
     public static string Swept(string list, DateTime at, bool carry = true)
     {
         if (!File.Exists(list)) return "";
+        // A consumer's say or wait leaves his ticks to the producer's, so no session but his and the producer's ever drops an entry.
+        if (OwnHand.Left(list) is { } left) return left + "\n";
         try
         {
             var file = TextFile.Load(list);
@@ -449,6 +462,7 @@ public static class Decide
     static int Set(TextWriter output, string key, bool ticked, string list)
     {
         list = List(list);
+        if (Refused(output, ticked ? "tick" : "untick", list)) return 1;
         var line = Mark(list, key, ticked);
         output.WriteLine($"nst {(ticked ? "ticked" : "unticked")} {key} in {list}:");
         output.WriteLine(line);
