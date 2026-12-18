@@ -388,7 +388,7 @@ public static class OrcaWorkerRecords
             }
             try
             {
-                if (Kept() is { } why) { Say(notes, path, $"nst: kept the finished-worktree candidate {path}: {why}"); continue; }
+                if (Kept() is { } why) { Say(notes, session, path, $"nst: kept the finished-worktree candidate {path}: {why}"); continue; }
                 string? left;
                 if (main is not null) left = GitRemove(path, main);
                 else if (Directory.Exists(path) && (File.Exists(Path.Combine(path, ".git")) || Directory.Exists(Path.Combine(path, ".git")))) left = OrcaWorktrees.Leave(orca, path);
@@ -396,13 +396,18 @@ public static class OrcaWorkerRecords
                 {
                     try { OrcaWorktrees.CloseShells(orca, path); }
                     catch (InvalidOperationException) { }
-                    left = OrcaWorktrees.Remove(orca, path);
+                    // A folder git no longer knows and that holds no file is a removal stopped halfway: WorktreeClearing ends what nst or
+                    // the worker left holding it, deletes it and takes it out of Orca's list, where orca worktree rm alone refuses it.
+                    left = WorktreeClearing.Remove(orca, path);
                 }
-                notes.Add(left is null
-                    ? $"nst: removed the finished worktree {path}{(main is null ? "" : ", which Orca did not list, by git worktree remove in " + main + ",")} which no open order or agent used and which held nothing uncommitted or unpushed, leaving its branch"
-                    : $"nst: kept the finished worktree {path}, as its removal was refused: {left}");
+                if (left is null)
+                {
+                    KeptNotes.Forget(State(session), path);
+                    notes.Add($"nst: removed the finished worktree {path}{(main is null ? "" : ", which Orca did not list, by git worktree remove in " + main + ",")} which no open order or agent used and which held nothing uncommitted or unpushed, leaving its branch");
+                }
+                else Say(notes, session, path, $"nst: kept the finished worktree {path}, as its removal was refused: {left}");
             }
-            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { Say(notes, path, $"nst: kept the finished-worktree candidate {path}: {ChatWindow.Line(e.Message)}"); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { Say(notes, session, path, $"nst: kept the finished-worktree candidate {path}: {ChatWindow.Line(e.Message)}"); }
         }
         return notes;
     }
@@ -451,15 +456,15 @@ public static class OrcaWorkerRecords
         return code == 0 ? null : $"git worktree remove failed: {ChatWindow.Line((said + error).Trim())}";
     }
 
-    /// <summary>The note last said this process for each worktree the sweep kept, so the producer, which hears every note of every
-    /// sweep, hears a kept worktree once and again only when why it is kept changes.</summary>
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> said = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The state folder the session's journal stands in, shared by every nst process of this Home.</summary>
+    static string State(string session) => Path.GetDirectoryName(OrderJournal.Of(session))!;
 
-    static void Say(List<string> notes, string path, string note)
+    /// <summary>Adds note for a worktree the sweep kept only when it is not the note last said for it, as KeptNotes keeps it beside nst's
+    /// state, so the producer and each consumer main, which run sweeps of their own, say a kept worktree once and again only when why
+    /// it is kept changes, whichever process or sweep says it.</summary>
+    static void Say(List<string> notes, string session, string path, string note)
     {
-        if (said.TryGetValue(path, out var last) && last == note) return;
-        said[path] = note;
-        notes.Add(note);
+        if (KeptNotes.Fresh(State(session), path, note)) notes.Add(note);
     }
 
     /// <summary>The folders an open order of any session's journal, or an undelivered worker record of any session, points to, each
