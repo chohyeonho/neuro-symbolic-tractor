@@ -80,6 +80,26 @@ public static partial class WorkerOrder
         return all;
     }
 
+    /// <summary>Every worktree noted by any session whose notes stand in the state folder state, as &lt;session&gt;.orders.order-trees
+    /// beside its order journal, with that session and the order.</summary>
+    public static IReadOnlyList<(string Session, long Order, string Tree)> NotedIn(string state)
+    {
+        const string end = ".orders.order-trees";
+        var all = new List<(string, long, string)>();
+        if (!Directory.Exists(state)) return all;
+        try
+        {
+            foreach (var folder in Directory.EnumerateDirectories(state, "*" + end))
+            {
+                var name = Path.GetFileName(folder);
+                var session = name[..^end.Length];
+                foreach (var (order, tree) in Noted(session)) all.Add((session, order, tree));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return all;
+    }
+
     /// <summary>The worktrees noted for order that still stand.</summary>
     public static IReadOnlyList<string> Left(string session, long order) =>
         [.. Noted(session).Where(n => n.Order == order && Directory.Exists(n.Tree)).Select(n => n.Tree)];
