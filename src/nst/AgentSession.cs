@@ -229,7 +229,12 @@ public static partial class AgentSession
             // A line of his from the window given keeps that message's id, Re, so the answer to it is posted as its reply.
             var lines = new BlockingCollection<(DateTime At, string Text, string? Re)>();
             // With a window, the terminal's input may end while the window goes on, so only a session without one ends with it.
-            var reader = new Thread(() => { while (keys.ReadLine() is { } l) lines.Add((DateTime.Now, Typed(l), null)); if (given is null) lines.CompleteAdding(); }) { IsBackground = true };
+            // A line of his typed here has each file it names outside nst's places copied where every session can read it.
+            var reader = new Thread(() =>
+            {
+                while (keys.ReadLine() is { } l) { var typed = Typed(l); lines.Add((DateTime.Now, FromOwner(typed) ? Attachments.Brought(typed, DateTime.Now) : typed, null)); }
+                if (given is null) lines.CompleteAdding();
+            }) { IsBackground = true };
             // Messages taken during a turn that are not his wait here for turns of their own, since their answers go elsewhere.
             var later = new Queue<(DateTime At, string Text, string? Re)>();
             // A message is its first line and the lines pasted with it; a window's message is whole as it came, and one taken while

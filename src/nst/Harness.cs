@@ -143,6 +143,16 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>The places a picture may be looked at in: the work roots and the current folder, as for read.</summary>
     public Func<IReadOnlyList<string>> PicturePlaces { get; init; } = FileActions.Places;
 
+    /// <summary>The action that prints a text file's lines, which hands a picture to the engine as look does.</summary>
+    public const string Read = "read";
+
+    /// <summary>Whether file is a picture in a place a picture may be looked at, so read hands it over as look does.</summary>
+    bool ReadsPicture(string file)
+    {
+        try { return FileActions.Picture(FileActions.Place(PicturePlaces(), file)) is not null; }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
     /// <summary>The pictures looked at in this round, which go to the engine with the round's results.</summary>
     readonly List<Picture> looked = [];
 
@@ -384,6 +394,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
         }
         if (call.Action == Look) return Looked(call);
+        // A picture opened with read, as one his line named that nst copied under tmp/attachments, comes to the engine as a picture,
+        // so it is seen whichever of the two the engine reached for.
+        if (call.Action == Read && call.Args.Count is 1 or 2 && ReadsPicture(call.Args[0])) return Looked(call with { Args = [call.Args[0]] });
         if (call.Action == Bare) return call.Args.Count == 0 ? runAction(call, folder) : (1, $"{Bare} as a tool takes no args: it is nst with no arguments; for an action call it by its name");
         if (ActionNames().Contains(call.Action)) return runAction(call, folder);
         return (1, Instead.TryGetValue(call.Action, out var use)

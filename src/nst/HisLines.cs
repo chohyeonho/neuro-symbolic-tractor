@@ -48,10 +48,14 @@ public static partial class HisLines
             try { m = JsonNode.Parse(File.ReadAllText(Path.Combine(msgs, name + ".json"))) as JsonObject; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { continue; }
             if (m is null || !DateTime.TryParseExact((string?)m["at"], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)) continue;
-            found.Add(new(name, at, (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["to"], (string?)m["text"] ?? "", (string?)m["re"]));
+            found.Add(Taken(new(name, at, (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["to"], (string?)m["text"] ?? "", (string?)m["re"])));
         }
         return found;
     }
+
+    /// <summary>A message as nst takes it from the window: a line of his with each file it names outside the places nst may read
+    /// copied under Home's tmp/attachments and named by its copy, as Attachments brings it; any other message as it is.</summary>
+    internal static Message Taken(Message m) => m.His ? m with { Text = Attachments.Brought(m.Text, m.At) } : m;
 
     /// <summary>The lines of his posted from from on that no answer of the producer's has named, oldest first, as of now: an answer
     /// posted after now is not counted, so the list can be taken as it stood at any time.</summary>
