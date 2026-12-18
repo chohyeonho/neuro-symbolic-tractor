@@ -58,7 +58,7 @@ public static partial class UnityActions
         return 0;
     }
 
-    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; on a linked worktree of a Unity repository, as a worker's, the run goes to the repository's one resident check editor: the worktree's HEAD commit is checked out, detached, in the check worktree, its packages resolved again by the check editor's Package Manager first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, a line saying whether they were and a failed resolve told as package resolve failed apart from the compile, its scripts compiled, and the tests run there, one call at a time in the repository's queue, nothing of the worktree committed or stashed and an uncommitted change named; a call behind another returns at once with its place, and the same call again runs or reads it in its turn, so commit first and go on meanwhile; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
+    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; on a linked worktree of a Unity repository, as a worker's, the run goes to the repository's one resident check editor: the worktree's HEAD commit is checked out, detached, in the check worktree, its packages resolved again by the check editor's Package Manager first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, a line saying whether they were and a failed resolve told as package resolve failed apart from the compile, its scripts compiled, in full with a clean build cache when the editor still holds an earlier commit's failed compile, the errors shown being that compile's alone, each as file:line:column code message in the commit's paths, those of a file under Assets/ the commit does not hold left out and counted in one line, and the tests run there, one call at a time in the repository's queue, nothing of the worktree committed or stashed and an uncommitted change named; a call behind another returns at once with its place, and the same call again runs or reads it in its turn, so commit first and go on meanwhile; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
     public static int Test(TextWriter output, string checkout, string mode, string filter = "", string kind = "Assembly")
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-test runs only on Windows, where the hidden editor starts"); return 1; }
@@ -114,7 +114,7 @@ public static partial class UnityActions
         return Await(output, http, project, testMode, deadline);
     }
 
-    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, the compile runs on the repository's one resident check editor, on the worktree's HEAD commit checked out detached in the check worktree, its packages resolved again first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, as unity-test's are, one call at a time in the queue unity-test shares, a call behind another returning at once with its place, as unity-test's does; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does", 8)]
+    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing the errors of that compile alone, each as file:line:column code message, or completed when none came, never an earlier compile's line of the editor's log: a checkout whose editor still holds an earlier commit's failed compile is compiled again in full, with a clean build cache, and an error of a file under Assets/ that the checked-out commit does not hold is left out, their count told in one line; checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, the compile runs on the repository's one resident check editor, on the worktree's HEAD commit checked out detached in the check worktree, its packages resolved again first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, as unity-test's are, one call at a time in the queue unity-test shares, a call behind another returning at once with its place, as unity-test's does; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does", 8)]
     public static int Recompile(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-recompile runs only on Windows, where the hidden editor starts"); return 1; }
@@ -123,49 +123,7 @@ public static partial class UnityActions
         return Final(RecompileOn(output, project, Deadline()));
     }
 
-    /// <summary>Compiles project's scripts on its editor until the compile ends or the deadline comes, starting the editor when it is not up.</summary>
-    static int RecompileOn(TextWriter output, string project, DateTime deadline)
-    {
-        using var http = new HttpClient { Timeout = RequestTimeout };
-        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return Held(project) || Up(project) is not null ? Going : 1;
-        var reply = Exec(http, server, "script recompile", new JsonObject());
-        var first = Text(reply?["result"]?["status"]);
-        if (first == "up_to_date") { output.WriteLine($"the scripts of {project} were already compiled; nothing needed compiling"); return 0; }
-        if (first == "failed" || reply is not null && reply["success"]?.GetValue<bool>() != true && first.Length == 0)
-        {
-            output.WriteLine($"the editor did not compile: {(reply is null ? "no answer" : Said(reply))}");
-            CompileErrors(output, project);
-            return 1;
-        }
-        output.WriteLine($"the editor of {project} is compiling its scripts");
-        while (true)
-        {
-            Thread.Sleep(3000);
-            // A compile that succeeds reloads the domain, which takes the server down for a while; the port file then names it again.
-            if (Up(project) is { } now && Exec(http, now, "script recompile_status", new JsonObject())?["result"] is JsonObject status)
-            {
-                var state = Text(status["status"]);
-                if (state is "completed" or "up_to_date")
-                {
-                    if (status["failed"]?.GetValue<bool>() == true || status["compilationFailed"]?.GetValue<bool>() == true)
-                    {
-                        output.WriteLine($"the compile of {project} failed");
-                        if (status["errors"] is JsonArray errors)
-                            foreach (var error in errors.Take(20)) output.WriteLine($"  {(error is JsonObject o ? Text(o["message"]) is { Length: > 0 } m ? m : o.ToJsonString() : Text(error))}");
-                        else CompileErrors(output, project);
-                        return 1;
-                    }
-                    output.WriteLine($"the scripts of {project} compiled ({state})");
-                    return 0;
-                }
-            }
-            if (DateTime.UtcNow > deadline)
-            {
-                output.WriteLine($"the compile of {project} is still going in the editor; call unity-recompile again with the same checkout to read it");
-                return Going;
-            }
-        }
-    }
+    // RecompileOn, the compile and its errors, is in UnityCompile.cs.
 
     /// <summary>When a call must end by itself: one tool call's cap less the margin.</summary>
     static DateTime Deadline() => DateTime.UtcNow + TimeSpan.FromMilliseconds(Settings.Positive("EngineToolTimeoutMs")) - Margin;
