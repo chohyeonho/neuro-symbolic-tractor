@@ -400,7 +400,7 @@ public static class PrActions
         catch (InvalidOperationException e) { return (false, $"gh could not open the draft of {branch}: {ChatWindow.Line(e.Message)}"); }
     }
 
-    [NstAction("review", "ask the reviewer program for a review round of pull request pr of the current folder's repository and read it back: when the reviewer's last round read the PR's head, prints that round's findings with their comment ids and how each was answered; when a round is running, says so; else starts the next round on the head in a Herdr tab of its own, whose findings the next review call reads from GitHub before it closes the tab, at most three rounds per PR, after which a real fix goes through close and a new branch; the reviewer program and the reviewer account's gh config folder are the machine file's CodexProgram and ReviewerGhConfig, each used as it is when given; when one is missing it is looked for on this machine, CodexProgram as codex on PATH run as codex exec --dangerously-bypass-approvals-and-sandbox, ReviewerGhConfig as APPDATA's gh-trigri used only when gh api user under it prints the reviewer account's login, and review says what it found or looked for and prints the line to add for one still missing", 3)]
+    [NstAction("review", "ask the reviewer program for a review round of pull request pr of the current folder's repository and read it back: when the reviewer's last round read the PR's head, prints that round's findings with their comment ids and how each was answered; when a round is running, says so; else starts the next round on the head in a tab of its own, an Orca tab when the agents' session runs in Orca (its producer holds the Orca seat, or nst runs in an Orca terminal), in a worktree review-<pr>-<round> of the repository made by Orca and put on the PR's head, fetched from pull/<pr>/head, detached, so the reviewer reads it and moves no checkout, else a Herdr tab in the agents' session, whose findings the next review call reads from GitHub before it closes the tab and removes that worktree, one holding a file the reviewer wrote kept and named until a later review call finds it clean, at most three rounds per PR, after which a real fix goes through close and a new branch; the reviewer program and the reviewer account's gh config folder are the machine file's CodexProgram and ReviewerGhConfig, each used as it is when given; when one is missing it is looked for on this machine, CodexProgram as codex on PATH run as codex exec --dangerously-bypass-approvals-and-sandbox, ReviewerGhConfig as APPDATA's gh-trigri used only when gh api user under it prints the reviewer account's login, and review says what it found or looked for and prints the line to add for one still missing", 3)]
     public static int Review(TextWriter output, string pr)
     {
         if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
@@ -411,14 +411,14 @@ public static class PrActions
         var reviews = Reviews(repo, pr);
         if (reviews.Count > 0 && Text(reviews[^1]["commit_id"]) == head)
         {
-            // The round posted, so the tab it ran in has done its work and closes; the findings are read from GitHub.
-            Finish(repo, pr);
+            // The round posted, so the tab it ran in has done its work and closes, with its worktree; the findings are read from GitHub.
+            Finish(repo, pr, output);
             PrintRound(output, repo, pr, reviews.Count, reviews[^1]);
             return 0;
         }
         if (Running(repo, pr, reviews.Count) is { } running)
         {
-            output.WriteLine($"review round {running.Round} of {Rounds} on {Text(view["url"])} runs since {running.Started} in the Herdr tab {running.Label}; call review again once it has posted. Should the reviewer program there have ended without posting, close that tab and call review again to start the round anew");
+            output.WriteLine($"review round {running.Round} of {Rounds} on {Text(view["url"])} runs since {running.Started} in the {running.Where} tab {running.Label}; call review again once it has posted. Should the reviewer program there have ended without posting, close that tab and call review again to start the round anew");
             return 0;
         }
         if (reviews.Count >= Rounds)
@@ -427,16 +427,38 @@ public static class PrActions
             return 0;
         }
         if (ReviewerSetup(output) is not { } setup) return 1;
-        // The last round's tab, posted on an earlier head, has done its work and closes before the next round opens its own.
-        Finish(repo, pr);
+        // The last round's tab, posted on an earlier head, has done its work and closes before the next round opens its own; a review
+        // worktree kept for its files stays in the record, so a later review clears it.
+        var left = Finish(repo, pr, output);
         var round = reviews.Count + 1;
         var brief = Path.Combine(Ledgers(), $"{Slug(repo)}-{pr}-review-{round}.txt");
         File.WriteAllText(brief, Brief(repo, pr, Text(view["headRefName"]), Text(view["baseRefName"]), head, round), new UTF8Encoding(false));
         var label = Label(repo, pr, round);
-        var session = Launch(brief, label, setup.Program, setup.Config);
+        var batch = WriteBatch(brief, setup.Program, setup.Config);
+        var machine = Settings.Machine();
+        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
         var marker = new JsonObject { ["round"] = round, ["session"] = session, ["label"] = label, ["started"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), ["head"] = head };
+        string where;
+        if (InOrca(OrcaSeat.Live(session) is not null, OrcaSeat.InOrca))
+        {
+            // A session in Orca opens the reviewer's tab in Orca, as its workers' and consumers' are, in a worktree of the PR's head
+            // alone, so the reviewer never moves the repository's own checkout.
+            var main = OrcaPlaces.Checkout(Environment.CurrentDirectory) ?? throw new InvalidOperationException($"{Environment.CurrentDirectory} is in no git repository");
+            var fetched = Git(["-C", main, "fetch", "origin", $"+refs/pull/{pr}/head:refs/remotes/origin/{HeadRef(pr)}"]);
+            if (fetched.Code != 0) { output.WriteLine($"nst started no review round: git could not fetch the head of PR {pr}: {ChatWindow.Line(fetched.Text)}"); return 1; }
+            var (handle, folder) = OpenInOrca(OrcaCli.Of(machine), main, WorktreeName(pr, round), "origin/" + HeadRef(pr), head, batch, label);
+            marker["orca"] = handle;
+            left.Add(folder);
+            where = $"the Orca tab {label}, in the worktree {folder} detached at the head";
+        }
+        else
+        {
+            new AgentPanes(Herdr.Pinned()).Consumer([batch], session, Environment.CurrentDirectory, label);
+            where = $"the Herdr tab {label}";
+        }
+        if (left.Count > 0) marker["worktrees"] = Folders(left);
         File.WriteAllText(RunningFile(repo, pr), marker.ToJsonString(), new UTF8Encoding(false));
-        output.WriteLine($"nst started review round {round} of {Rounds} on {Text(view["url"])} at {Short(head)} in the Herdr tab {label} (brief {brief}); call review again once it has posted: that call reads the findings from GitHub and closes the tab");
+        output.WriteLine($"nst started review round {round} of {Rounds} on {Text(view["url"])} at {Short(head)} in {where} (brief {brief}); call review again once it has posted: that call reads the findings from GitHub and closes the tab{(marker["orca"] is not null ? " and removes the worktree" : "")}");
         return 0;
     }
 
@@ -706,13 +728,75 @@ public static class PrActions
         return label.Length <= AgentPanes.LabelMax ? label : $"review-{pr}-{round}";
     }
 
-    /// <summary>Starts the reviewer program on brief in a Herdr tab labeled label in the agents' session, under the reviewer
-    /// account's gh config, and returns the session's name.</summary>
-    /// <remarks>The tab runs a batch file written beside the brief that sets GH_CONFIG_DIR and then starts the program, in order that
-    /// the reviewer's config reaches only that program and no brief text passes through a command line. The program is found on
-    /// PATH as Windows finds it, a .cmd included, and gets one argument, a sentence pointing at the brief. The review call that
-    /// reads the posted round closes the tab.</remarks>
-    static string Launch(string brief, string label, IReadOnlyList<string> program, string config)
+    /// <summary>Whether a review round opens its tab in Orca: the agents' session's producer holds its Orca seat, as order and worker
+    /// read it, or this nst runs in a terminal Orca opened, as a consumer main or worker there does; else in the Herdr session.</summary>
+    public static bool InOrca(bool seatLive, bool inOrcaTerminal) => seatLive || inOrcaTerminal;
+
+    /// <summary>The name of the Orca worktree a review round reads the PR's head in: not consumer-worker-, so the sweep never takes it
+    /// for a worker's; the review call that reads the round removes it.</summary>
+    public static string WorktreeName(string pr, int round) => $"review-{pr}-{round}";
+
+    /// <summary>The origin ref under refs/remotes the PR's head is fetched into, from GitHub's pull/<n>/head.</summary>
+    public static string HeadRef(string pr) => $"nst-review/{pr}";
+
+    static JsonArray Folders(IEnumerable<string> folders) => [.. folders.Select(f => (JsonNode?)JsonValue.Create(f))];
+
+    /// <summary>Makes the review worktree name of the repository checked out at main from start, puts it on head detached, its
+    /// branch Orca made dropped, and opens in it an Orca tab titled label running batch; returns the tab's handle and the worktree.</summary>
+    /// <remarks>The worktree is the reviewer's alone, so it moves no checkout another session works in; a failure after it was made
+    /// clears it again.</remarks>
+    public static (string Handle, string Folder) OpenInOrca(IOrca orca, string main, string name, string start, string head, string batch, string label)
+    {
+        var folder = OrcaWorktrees.Make(orca, main, name, start);
+        try
+        {
+            var (_, branch, _) = Proc.Run("git", ["-C", folder, "branch", "--show-current"], folder, 30000);
+            var (code, said, error) = Proc.Run("git", ["-C", folder, "switch", "--detach", head], folder, 30000);
+            if (code != 0) throw new InvalidOperationException($"git could not put {folder} on {head}: {ChatWindow.Line((said + error).Trim())}");
+            if (branch.Trim() is { Length: > 0 } made) Proc.Run("git", ["-C", main, "branch", "-D", made], main, 30000);
+            var created = orca.Call("terminal", "create", "--worktree", "path:" + OrcaPlaces.Slash(folder), "--title", label,
+                "--command", AgentPanes.Line("powershell", [batch], folder), "--shell", "powershell.exe");
+            var handle = created["terminal"] is JsonObject t ? OrcaCli.Text(t, "handle") : "";
+            if (handle.Length == 0) throw new InvalidOperationException($"orca terminal create named no terminal for {label}");
+            return (handle, folder);
+        }
+        catch (InvalidOperationException)
+        {
+            OrcaWorktrees.Leave(orca, folder);
+            throw;
+        }
+    }
+
+    /// <summary>Closes the Orca tab handle when it is given and Orca still lists it, then removes each review worktree in folders
+    /// that still stands, saying so; one holding a file of its own is kept and named, and returned for a later review to clear.
+    /// Returns null, nothing removed, when the tab could not be closed.</summary>
+    public static List<string>? FinishOrca(IOrca orca, string handle, IEnumerable<string> folders, TextWriter output)
+    {
+        if (handle.Length > 0)
+        {
+            try { orca.Call("terminal", "close", "--terminal", handle, "--tab"); }
+            catch (InvalidOperationException e)
+            {
+                if (OrcaCli.Items(orca.Call("terminal", "list"), "terminals").Any(t => OrcaCli.Text(t, "handle") == handle))
+                { output.WriteLine($"nst could not close the review tab {handle}: {ChatWindow.Line(e.Message)}; the next review call tries again"); return null; }
+            }
+        }
+        var kept = new List<string>();
+        foreach (var folder in folders.Where(Directory.Exists))
+        {
+            if (OrcaWorktrees.Leave(orca, folder) is { } why) { kept.Add(folder); output.WriteLine($"nst kept the review worktree {folder}: {why}"); }
+            else output.WriteLine($"nst removed the review worktree {folder}");
+        }
+        return kept;
+    }
+
+    /// <summary>Writes beside brief the batch file that starts the reviewer program on it under the reviewer account's gh config,
+    /// and returns its path.</summary>
+    /// <remarks>The tab runs this batch file, which sets GH_CONFIG_DIR and then starts the program, in order that the reviewer's
+    /// config reaches only that program and no brief text passes through a command line. The program is found on PATH as Windows
+    /// finds it, a .cmd included, and gets one argument, a sentence pointing at the brief. The review call that reads the posted
+    /// round closes the tab.</remarks>
+    static string WriteBatch(string brief, IReadOnlyList<string> program, string config)
     {
         var exe = Find(program[0].Trim()) ?? throw new InvalidOperationException($"the reviewer program {program[0]} that {CodexKey} names is not on PATH");
         var args = program.Skip(1).Append($"Read the review brief in the file {brief} and do exactly what it says.").Select(Quote);
@@ -726,19 +810,20 @@ public static class PrActions
             Batch($"set \"GH_CONFIG_DIR={config}\""),
             Batch($"{call}{Quote(exe)} {string.Join(' ', args)}"),
             ""), new UTF8Encoding(false));
-        var machine = Settings.Machine();
-        var session = AgentPanes.SessionName(AgentPanes.Home(machine, Environment.CurrentDirectory));
-        new AgentPanes(Herdr.Pinned()).Consumer([batch], session, Environment.CurrentDirectory, label);
-        return session;
+        return batch;
     }
 
-    /// <summary>Closes the Herdr tab of the round nst started on the PR, once its review is read, and forgets the round.</summary>
-    /// <remarks>A tab that cannot be closed leaves the record, so the next review call tries again.</remarks>
-    static void Finish(string repo, string pr)
+    /// <summary>Closes the tab of the round nst started on the PR, its Orca tab or its Herdr tab, once its review is read, removes
+    /// the review worktrees the record names, and forgets the round; returns the review worktrees kept for their files.</summary>
+    /// <remarks>A tab that cannot be closed leaves the record, so the next review call tries again; a worktree kept stays in the
+    /// record with no round, so each later review call names it and tries again.</remarks>
+    static List<string> Finish(string repo, string pr, TextWriter output)
     {
         var file = RunningFile(repo, pr);
-        if (!File.Exists(file)) return;
-        if (Settings.Json(File.ReadAllText(file)) is JsonObject marker && Text(marker["session"]) is { Length: > 0 } session)
+        if (!File.Exists(file) || Settings.Json(File.ReadAllText(file)) is not JsonObject marker) { if (File.Exists(file)) File.Delete(file); return []; }
+        var folders = (marker["worktrees"] as JsonArray ?? []).Select(Text).Where(f => f.Length > 0).ToList();
+        var handle = Text(marker["orca"]);
+        if (handle.Length == 0 && Text(marker["session"]) is { Length: > 0 } session)
         {
             var label = Text(marker["label"]);
             try
@@ -747,9 +832,17 @@ public static class PrActions
                 if (herdr.Running(session) && herdr.Tabs(session).FirstOrDefault(t => t.Label == label) is var tab && tab.Label == label)
                     herdr.CloseTab(new Herdr.Session(session, "", "", tab.Workspace), tab.Tab);
             }
-            catch (InvalidOperationException) { return; }
+            catch (InvalidOperationException) { return folders; }
         }
-        File.Delete(file);
+        var kept = folders;
+        if (handle.Length > 0 || folders.Count > 0)
+        {
+            if (FinishOrca(OrcaCli.Of(Settings.Machine()), handle, folders, output) is not { } cleared) return folders;
+            kept = cleared;
+        }
+        if (kept.Count == 0) File.Delete(file);
+        else File.WriteAllText(file, new JsonObject { ["worktrees"] = Folders(kept) }.ToJsonString(), new UTF8Encoding(false));
+        return kept;
     }
 
     /// <summary>The full path of program as the command line finds it: a path as given, else the first PATH folder holding it with
@@ -779,18 +872,21 @@ public static class PrActions
         return text.Append('\\', slashes * 2).Append('"').ToString();
     }
 
-    /// <summary>The review round nst started on the PR while its Herdr tab is still open and it has not posted, posted being the
-    /// reviewer's reviews of the PR so far, or null.</summary>
-    static (int Round, string Label, string Started)? Running(string repo, string pr, int posted)
+    /// <summary>The review round nst started on the PR while its Orca or Herdr tab is still open and it has not posted, posted being
+    /// the reviewer's reviews of the PR so far, or null.</summary>
+    static (int Round, string Label, string Started, string Where)? Running(string repo, string pr, int posted)
     {
         var file = RunningFile(repo, pr);
         if (!File.Exists(file) || Settings.Json(File.ReadAllText(file)) is not JsonObject marker) return null;
-        var (session, label) = (Text(marker["session"]), Text(marker["label"]));
+        var (session, label, handle) = (Text(marker["session"]), Text(marker["label"]), Text(marker["orca"]));
         // A record from before rounds ran in tabs names no session, so it holds no round that still runs.
         if (session.Length == 0 || !int.TryParse(Text(marker["round"]), out var round) || round <= posted) return null;
+        if (handle.Length > 0)
+            return OrcaCli.Items(OrcaCli.Of(Settings.Machine()).Call("terminal", "list"), "terminals").Any(t => OrcaCli.Text(t, "handle") == handle)
+                ? (round, label, Text(marker["started"]), "Orca") : null;
         var herdr = Herdr.Pinned();
         if (!herdr.Running(session) || herdr.Tabs(session).All(t => t.Label != label)) return null;
-        return (round, label, Text(marker["started"]));
+        return (round, label, Text(marker["started"]), "Herdr");
     }
 
     /// <summary>Where nst keeps its PR records, beside the machine file.</summary>
