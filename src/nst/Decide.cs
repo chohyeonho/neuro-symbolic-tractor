@@ -409,29 +409,7 @@ public static class Decide
         if (OwnHand.Left(list) is { } left) return left + "\n";
         try
         {
-            var file = TextFile.Load(list);
-            var lines = Split(file.Text);
-            var stamp = at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            var (settled, work) = (new List<string>(), new List<string>());
-            // From the last entry up, so dropping one leaves the lines of those above where they were.
-            foreach (var entry in Boxes(lines).GroupBy(b => Owner(lines, b.Line)).OrderByDescending(g => g.Key))
-            {
-                var ticked = entry.Where(b => b.Ticked).ToList();
-                if (ticked.Count == 0) continue;
-                var (title, waiting) = (entry.First().Title, entry.First().Section == Waiting);
-                var named = string.Join("; ", ticked.Select(b => $"{b.Key} {b.Text}"));
-                if (ticked.Any(b => b.Recommends) || waiting)
-                {
-                    // A ticked draft request is carried out here, so his tick is the one path a draft opens by; one that fails stays.
-                    var opened = waiting ? PrActions.Opened(title, ticked.Select(b => b.Text), list) : null;
-                    if (opened is { Ok: false }) { work.Insert(0, $"- {title}: he ticked {named}, but {opened.Value.Said}; the entry stays ticked, so the next settle tries again"); continue; }
-                    lines.RemoveRange(entry.Key, End(lines, entry.Key) - entry.Key);
-                    var done = opened is { } o ? "; " + o.Said : waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "";
-                    settled.Insert(0, $"- {stamp}, {string.Join(" ", ticked.Select(b => b.Key))}, checked by him: {title}: {named}{done}");
-                }
-                else if (carry) work.Insert(0, WorkLine(title, ticked));
-            }
-            if (settled.Count > 0) Save(file, lines);
+            var (settled, work) = ListLock.Hold(list, () => Sweeping(list, at, carry));
             var text = new StringBuilder();
             if (settled.Count > 0)
             {
@@ -449,6 +427,36 @@ public static class Decide
         {
             return $"nst could not settle the ticks in {list}: {ChatWindow.Line(e.Message)}\n";
         }
+    }
+
+    /// <summary>Drops from list each entry his ticks decided, on the list read while its lock is held, and returns the settled lines
+    /// and the lines of work left, as Swept prints them.</summary>
+    static (List<string> Settled, List<string> Work) Sweeping(string list, DateTime at, bool carry)
+    {
+        var file = TextFile.Load(list);
+        var lines = Split(file.Text);
+        var stamp = at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var (settled, work) = (new List<string>(), new List<string>());
+        // From the last entry up, so dropping one leaves the lines of those above where they were.
+        foreach (var entry in Boxes(lines).GroupBy(b => Owner(lines, b.Line)).OrderByDescending(g => g.Key))
+        {
+            var ticked = entry.Where(b => b.Ticked).ToList();
+            if (ticked.Count == 0) continue;
+            var (title, waiting) = (entry.First().Title, entry.First().Section == Waiting);
+            var named = string.Join("; ", ticked.Select(b => $"{b.Key} {b.Text}"));
+            if (ticked.Any(b => b.Recommends) || waiting)
+            {
+                // A ticked draft request is carried out here, so his tick is the one path a draft opens by; one that fails stays.
+                var opened = waiting ? PrActions.Opened(title, ticked.Select(b => b.Text), list) : null;
+                if (opened is { Ok: false }) { work.Insert(0, $"- {title}: he ticked {named}, but {opened.Value.Said}; the entry stays ticked, so the next settle tries again"); continue; }
+                lines.RemoveRange(entry.Key, End(lines, entry.Key) - entry.Key);
+                var done = opened is { } o ? "; " + o.Said : waiting ? "; it was under 체크해야 진행되는 것, so his tick starts this work: carry it out now" : "";
+                settled.Insert(0, $"- {stamp}, {string.Join(" ", ticked.Select(b => b.Key))}, checked by him: {title}: {named}{done}");
+            }
+            else if (carry) work.Insert(0, WorkLine(title, ticked));
+        }
+        if (settled.Count > 0) Save(file, lines);
+        return (settled, work);
     }
 
     /// <summary>The line after the entry whose item line is from: its option lines and the indented lines under them end it.</summary>
@@ -486,7 +494,12 @@ public static class Decide
     public static IReadOnlyList<string> Ask(string list, string what, string recommended, IEnumerable<string> others, string why, DateTime at, string by) =>
         Put(list, Waiting, what, recommended, others, why, at, by);
 
-    static IReadOnlyList<string> Put(string list, string section, string what, string taken, IEnumerable<string> others, string why, DateTime at, string by, IReadOnlyList<string>? changes = null)
+    /// <summary>Puts one entry under section of list while this process alone holds the list's lock, reading the list again there,
+    /// so an entry or a tick another session wrote meanwhile is kept.</summary>
+    static IReadOnlyList<string> Put(string list, string section, string what, string taken, IEnumerable<string> others, string why, DateTime at, string by, IReadOnlyList<string>? changes = null) =>
+        ListLock.Hold(list, () => Putting(list, section, what, taken, others, why, at, by, changes));
+
+    static IReadOnlyList<string> Putting(string list, string section, string what, string taken, IEnumerable<string> others, string why, DateTime at, string by, IReadOnlyList<string>? changes)
     {
         // Each option's change, when given, follows it on its own line, so he reads what each option changes for him beside it;
         // the key is made from the option's words alone, so option-key still gives it.
@@ -540,7 +553,9 @@ public static class Decide
     }
 
     /// <summary>Sets the box of option key in list and returns its line; refused unless exactly one option holds key.</summary>
-    public static string Mark(string list, string key, bool ticked)
+    public static string Mark(string list, string key, bool ticked) => ListLock.Hold(list, () => Marking(list, key, ticked));
+
+    static string Marking(string list, string key, bool ticked)
     {
         var file = TextFile.Load(list);
         var lines = Split(file.Text);
@@ -552,7 +567,9 @@ public static class Decide
     }
 
     /// <summary>Drops the entry of option key from list, its item line and option lines, once it is decided, and returns them.</summary>
-    public static IReadOnlyList<string> Settled(string list, string key)
+    public static IReadOnlyList<string> Settled(string list, string key) => ListLock.Hold(list, () => Settling(list, key));
+
+    static IReadOnlyList<string> Settling(string list, string key)
     {
         var file = TextFile.Load(list);
         var lines = Split(file.Text);
@@ -580,7 +597,10 @@ public static class Decide
     /// before he answered it leaves his list without his hands; refused, naming the ticked keys, when any option is ticked, since a
     /// tick is his answer and is never taken back this way. The entry's lines go first into log with the time and why, so they are
     /// kept even when the list cannot be saved, and are returned.</summary>
-    public static IReadOnlyList<string> Withdrawn(string list, string key, string why, DateTime at, string log)
+    public static IReadOnlyList<string> Withdrawn(string list, string key, string why, DateTime at, string log) =>
+        ListLock.Hold(list, () => Withdrawing(list, key, why, at, log));
+
+    static IReadOnlyList<string> Withdrawing(string list, string key, string why, DateTime at, string log)
     {
         var file = TextFile.Load(list);
         var lines = Split(file.Text);
@@ -687,7 +707,9 @@ public static class Decide
 
     static List<string> Split(string text) => [.. text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')];
 
-    static void Save(TextFile file, List<string> lines) => file.Save(string.Join(file.Ending ?? "\n", lines));
+    /// <summary>Writes lines over the list whole, in its own encoding and line end, through a temporary file that replaces it; called
+    /// only inside ListLock.Hold of that list, on the reading taken there.</summary>
+    static void Save(TextFile file, List<string> lines) => file.Replace(string.Join(file.Ending ?? "\n", lines));
 
     /// <summary>Where nst keeps, per decision list, each ticked key it handed the producer and when: beside the machine file.</summary>
     static string Handed() => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "decision-ticks.json");
