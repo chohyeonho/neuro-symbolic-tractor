@@ -128,6 +128,8 @@ public static partial class AgentSession
     [NstAction("agent", "run an agent session in this terminal: nst is the harness and the agent program its engine, with no tool but nst's; each message typed is one turn; role producer or consumer gives the session its role; role research is a consumer that only researches, run on SonnetProgram, while every other role runs AgentProgram; a consumer given resume, a session id, goes on with that session and its earlier lines; a producer given resume, a chat window folder kept in nst's shape, such as skim's reply_window, takes his lines from that window and replies into it, with wait, lines, say and the reply form all on that window, so it runs in any terminal, such as an Orca tab, without Herdr's chat tab, and opens a new session each time, since whoever starts it on that window, such as skim's switch, keeps its lifecycle", 3)]
     public static int Run(TextWriter output, string role = "", string resume = "")
     {
+        // The producer's recall of one line runs here, in an nst process of its own, so the session's process never keeps its model.
+        if (role == AgentRestart.RecallRole) return AgentRestart.Child(output, resume);
         // A producer given a window runs on it; resume names a session only for a consumer.
         string? window = null;
         if (role == AgentPanes.ProducerTab && resume.Length > 0)
@@ -142,6 +144,9 @@ public static partial class AgentSession
         if (role == AgentPanes.ResearchRole) role = AgentPanes.ConsumerTab;
         // A worker the producer opened in a tab of its own runs as its in-process worker would, on SonnetProgram when it only researches.
         if (role == AgentPanes.ResearchWorkerRole) role = AgentPanes.WorkerRole;
+        // Every process under this session, each action, the engine and any shell beneath it, knows its role, so a consumer's never
+        // changes his decision list.
+        OwnHand.Take(role);
         if (MachineSetup.Engine(machine, sonnet: research) is not { } agent)
         {
             output.WriteLine($"nst needs AgentProgram, the agent program and its arguments, in this machine's file ({Settings.Value("MachineFile")}).");
@@ -154,11 +159,16 @@ public static partial class AgentSession
         var main = role == AgentPanes.ProducerTab && window is null
             ? Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, AgentPanes.SessionName(AgentPanes.Home(machine, folder)) + ".main.json")
             : null;
+        // A session that restarted itself to give its memory back goes on here with the session its last process left in its note.
+        var on = window ?? (resume.Length > 0 ? resume : folder);
+        var restarted = main is null && !IsWorker(role) ? AgentRestart.Take(files, role, on) : null;
         // A consumer reopened for its order goes on with the session it had.
-        var record = main is null ? new SessionRecord(files, Environment.ProcessId, resume.Length > 0 ? resume : null) : Main(main, files, Environment.ProcessId);
+        var record = main is null ? new SessionRecord(files, Environment.ProcessId, restarted ?? (resume.Length > 0 ? resume : null)) : Main(main, files, Environment.ProcessId);
         // Every nst action the session runs is its own nst process, which reads and posts to the window it was given.
         if (window is not null) Environment.SetEnvironmentVariable(HisLines.WindowVariable, window);
-        return Converse(agent, folder, record, role, window, OrcaSeat.Inbox(files, record.Id));
+        // In Orca the tab keeps its title, producer-main for the producer, whoever opened it, nst or skim's switch through producer-line.
+        OrcaTitle.Keep(role == AgentPanes.ProducerTab ? OrcaTitle.ProducerMain : null);
+        return Converse(agent, folder, record, role, window, OrcaSeat.Inbox(files, record.Id), on);
     }
 
     [NstAction("producer-line", "print, as its only line, the command line that starts nst agent producer on a chat window kept in nst's shape, such as skim's reply_window, so a program that opens a terminal for the producer, such as skim's switch in Orca, runs it by asking nst instead of keeping a copy: window is the chat window folder, a full path; folder, a full path, is the folder the line moves to first and the producer works in, the current folder when left out; shell is the shell that runs the line, powershell when left out, or pwsh, cmd, bash and the like", 3)]
@@ -207,16 +217,17 @@ public static partial class AgentSession
     }
 
     /// <summary>Runs the session in this terminal: each message typed, with the lines pasted with it, is one turn of the harness.</summary>
-    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role, string? given = null, string? inbox = null)
+    static int Converse(IReadOnlyList<string> agent, string folder, SessionRecord record, string role, string? given = null, string? inbox = null, string? on = null)
     {
         var harness = Configured();
         // The producer's engine gets, with each line of the owner's, the wiki's theory sections the line touches first, then the
-        // episodes that line and its last answer recall.
+        // episodes that line and its last answer recall. Each runs in an nst process of its own, so the model, the episodes and the
+        // index it loads go back to the system when it ends instead of staying in this session's process for hours.
         if (role == AgentPanes.ProducerTab)
-            harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Released(() => Recall.Handed(line, act, Feeling.None, new EpisodeStore())) : "",
-                line => FromOwner(line) ? Recall.Released(() => Recall.Grounds(line)) : "", Recall.DecisionList());
+            harness = harness.Remembering((line, act) => FromOwner(line) ? AgentRestart.Recall("handed", line, act) : "",
+                line => FromOwner(line) ? AgentRestart.Recall("grounds", line) : "", Recall.DecisionList());
         // and the first pass of an episode for that line, so keeping one is a single remember call with only what needs judgment.
-        if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => new EpisodeStore().FirstPass(line, act, at));
+        if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => AgentRestart.Recall("draft", line, act, at));
         // and, first of all, his ticks in the decision list that changed since its last turn, read by nst from the file itself.
         if (role == AgentPanes.ProducerTab) harness = harness.Watching(() => Decide.Ticks(Recall.DecisionList()));
         // and, at the top of every round's results, each line of his in its chat window that no answer has named yet.
@@ -243,11 +254,24 @@ public static partial class AgentSession
             // Each line keeps the time it came in, the time he wrote it, so the engine gets it with his line.
             // A line of his from the window given keeps that message's id, Re, so the answer to it is posted as its reply.
             var lines = new BlockingCollection<(DateTime At, string Text, string? Re)>();
+            // Once the session decided to restart, no line comes into this process any more: a line of the window's stays unanswered
+            // there and is read again by the next process, and any other, a tell, a worker's answer or a line typed here, goes into the
+            // session's inbox, which the next process takes, so a restart loses no line.
+            var gate = new object();
+            var stopping = false;
+            void Put((DateTime At, string Text, string? Re) item)
+            {
+                lock (gate)
+                {
+                    if (!stopping) { lines.Add(item); return; }
+                    if (item.Re is null && inbox is not null) OrcaSeat.Drop(inbox, item.Text);
+                }
+            }
             // With a window, the terminal's input may end while the window goes on, so only a session without one ends with it.
             // A line of his typed here has each file it names outside nst's places copied where every session can read it.
             var reader = new Thread(() =>
             {
-                while (keys.ReadLine() is { } l) { var typed = Typed(l); lines.Add((DateTime.Now, FromOwner(typed) ? Attachments.Brought(typed, DateTime.Now) : typed, null)); }
+                while (keys.ReadLine() is { } l) { var typed = Typed(l); Put((DateTime.Now, FromOwner(typed) ? Attachments.Brought(typed, DateTime.Now) : typed, null)); }
                 if (given is null) lines.CompleteAdding();
             }) { IsBackground = true };
             // Messages taken during a turn that are not his wait here for turns of their own, since their answers go elsewhere.
@@ -301,7 +325,8 @@ public static partial class AgentSession
                 {
                     while (true)
                     {
-                        try { foreach (var text in OrcaSeat.Take(inbox)) lines.Add((DateTime.Now, text, null)); }
+                        // The inbox is read only while the session takes lines, so a line left there for the next process stays there.
+                        try { lock (gate) if (!stopping) foreach (var text in OrcaSeat.Take(inbox)) lines.Add((DateTime.Now, text, null)); }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                         Thread.Sleep(WindowPollMs);
                     }
@@ -309,13 +334,13 @@ public static partial class AgentSession
             // A producer on a window in an Orca tab is the whole session there, as skim's producer was: it hands its orders to consumer
             // tabs in Orca, opens each worker in a tab of its own, and hears a consumer's tell through the session's inbox.
             if (role == AgentPanes.ProducerTab && given is not null && Environment.GetEnvironmentVariable(OrcaSeat.HandleVariable) is { Length: > 0 } handle
-                && InOrca(folder, handle, given, line => lines.Add((DateTime.Now, line, null)), screen) is { } hire)
+                && InOrca(folder, handle, given, line => Put((DateTime.Now, line, null)), screen) is { } hire)
                 harness = harness.Hiring(hire);
             // A repository's consumer main in Orca opens each of its consumer workers in a worktree tab of its own and goes on at once; a
             // worker's answer comes to it as a line. So does a plain consumer whose folder is a repository's own checkout, not a
             // worktree, so a worker never runs in his checkout.
             else if ((role == AgentPanes.ConsumerMainRole || role == AgentPanes.ConsumerTab && OwnCheckout(folder)) && OrcaSeat.InOrca)
-                harness = harness.Hiring(ConsumerWorkers(folder, record.Id, line => lines.Add((DateTime.Now, line, null)),
+                harness = harness.Hiring(ConsumerWorkers(folder, record.Id, line => Put((DateTime.Now, line, null)),
                     role == AgentPanes.ConsumerMainRole ? null : $"consumer-{record.Id[..Math.Min(8, record.Id.Length)]}"));
             // A producer given a window takes from it each line of his no reply has answered, oldest first, as a message of its own.
             if (given is not null)
@@ -326,7 +351,7 @@ public static partial class AgentSession
                         try
                         {
                             foreach (var h in HisLines.Open(given, DateTime.Now))
-                                if (pending.TryAdd(h.Id, true)) lines.Add((h.At, h.Text, h.Id));
+                                if (pending.TryAdd(h.Id, true)) Put((h.At, h.Text, h.Id));
                         }
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
                         Thread.Sleep(WindowPollMs);
@@ -338,8 +363,22 @@ public static partial class AgentSession
             // An engine that ended cannot answer again, so the session ends with it, and the next nst up opens it anew.
             if (!engine.Alive) return 1;
             Report(screen, "idle");
+            var turns = 0;
             while (true)
             {
+                // Between turns, a session whose process grew past AgentRestartMB ends to start again on the same session, when no line
+                // waits for it here; a worker does not, since its process ending is how nst knows its answer came.
+                if (turns > 0 && !IsWorker(role) && AgentRestart.Over(out var mb, out var cap))
+                {
+                    lock (gate) stopping = lines.Count == 0 && later.Count == 0;
+                    if (stopping)
+                    {
+                        var why = $"its process held {mb} MB of private memory after {turns} turns, over AgentRestartMB {cap} MB";
+                        AgentRestart.Leave(AgentFiles.Of(Settings.Machine()), role, on ?? folder, record.Id, why);
+                        screen.WriteLine($"nst: this session {record.Id} restarts on a new process to give its memory back: {why}. Its lines, its inbox and its orders go on there.");
+                        return AgentRestart.RestartCode;
+                    }
+                }
                 (DateTime At, string Text, string? Re) next;
                 // Every line a turn takes goes through Kept, a held one as each line Joined puts together, so a cancelled or done
                 // order's line is skipped wherever it stands in the turn, and a turn left with no line is not started.
@@ -350,6 +389,7 @@ public static partial class AgentSession
                 // A line of the window's ends here when its reply was posted while it waited, as by a say in an earlier turn.
                 if (re is not null && given is not null && !Unanswered(given, re)) { pending.TryRemove(re, out _); continue; }
                 if (text.Length == 0) continue;
+                turns++;
                 Report(screen, "working");
                 // The window's lines this turn took go back to its reading when the turn ends, so one left without its reply comes again.
                 using var release = new Finally(() =>
@@ -368,21 +408,16 @@ public static partial class AgentSession
                         else if (step.Call is { } done) { record.Tool(done, step.Text); screen.WriteLine(Shown(step.Text)); }
                     }, FromOwner(text) ? at : null, role == AgentPanes.ProducerTab ? Arrived : null);
                     record.Answer(answer);
-                    // The producer's answers are read in chat: the chat window prints those to the owner's messages, and one to
-                    // a line nst or a consumer sent goes there from here; its own tab keeps a short note of each.
-                    // Given a window, the answer to a line of his from it is posted there as that line's reply, unless the turn already
-                    // replied to it with say; a line typed in this terminal is answered here.
+                    // The producer's end-of-turn text goes to his window only as the reply to a line of his the turn took that no reply
+                    // has answered yet, as by a say in this turn or an earlier one: the line that opened the turn, else the newest one
+                    // he wrote while it ran. A turn opened by a line nst or a consumer sent, a sweep note, a tell's result path, a
+                    // web-ask answer path or a worker's answer, with no such line of his, posts nothing he sees: its text stays in this
+                    // tab and the transcript, since what is for him goes by say.
                     if (role == AgentPanes.ProducerTab && given is not null)
                     {
-                        if (re is not null) { Replied(given, re, answer); screen.WriteLine(Note(answer)); }
-                        else if (!FromOwner(text)) { new WindowLedger(given).Write($"{AgentPanes.ProducerTab} [nst]:\n{answer}"); screen.WriteLine(Note(answer)); }
-                        else screen.WriteLine(answer);
+                        screen.WriteLine(EndOfTurn(given, re, handed, answer) ? Note(answer) : answer);
                     }
-                    else if (role == AgentPanes.ProducerTab)
-                    {
-                        if (!FromOwner(text) && Chat(folder) is { } chat) chat.Write($"{AgentPanes.ProducerTab} [nst]:\n{answer}");
-                        screen.WriteLine(Note(answer));
-                    }
+                    // Without a window, the chat tab prints the answers to his own messages; an answer to any other line stays here.
                     else screen.WriteLine(answer);
                 }
                 catch (InvalidOperationException e)
@@ -455,6 +490,26 @@ public static partial class AgentSession
         new WindowLedger(window).Post("out", HisLines.Producer, answer.ReplaceLineEndings("\n").Trim('\n'), id);
     }
 
+    /// <summary>The id of the line of his in window a turn's end-of-turn text answers: the line that opened the turn, re, while no
+    /// reply answers it, else the newest of the lines handed to the turn while it ran that no reply answers; null when every line of
+    /// his the turn took is answered, as by say, or the turn took none, as one opened by an nst line, so the text is posted nowhere he sees.</summary>
+    public static string? ReplyTo(string window, string? re, IReadOnlyList<string> handed)
+    {
+        if (re is not null && Unanswered(window, re)) return re;
+        for (var i = handed.Count - 1; i >= 0; i--)
+            if (handed[i] != re && Unanswered(window, handed[i])) return handed[i];
+        return null;
+    }
+
+    /// <summary>Posts a producer turn's end-of-turn text answer in window as the reply to the line of his ReplyTo names, and says
+    /// whether it posted it; with no such line nothing is posted, and the text stays in the tab and the transcript.</summary>
+    public static bool EndOfTurn(string window, string? re, IReadOnlyList<string> handed, string answer)
+    {
+        if (answer.Trim().Length == 0 || ReplyTo(window, re, handed) is not { } to) return false;
+        Replied(window, to, answer);
+        return true;
+    }
+
     /// <summary>Whether role is a producer's worker in a tab of its own.</summary>
     static bool IsWorker(string role) => role == AgentPanes.WorkerRole;
 
@@ -490,7 +545,7 @@ public static partial class AgentSession
         var mains = new OrcaTabs(orca, session, OrcaTabs.Program(machine), files, startMs);
         // A worker whose main's process ended while it worked, and a consumer worker's tab no record names, are cleared on the chain's steps.
         var chain = new OrcaChain(orca, mains, new OrderJournal(OrderJournal.Of(session)), take,
-            Settings.Positive("OrderHandTries"), () => OrcaWorkerRecords.FromProducer(orca, files, session, mains, take));
+            Settings.Positive("OrderHandTries"), () => OrcaWorkerRecords.FromProducer(orca, files, session, mains, take), session);
         new Thread(() =>
         {
             while (true)
@@ -532,7 +587,10 @@ public static partial class AgentSession
             try { OrcaWorkerRecords.Sweep(orca, files, session, p => p == parent, p => p == parent ? deliver : null); }
             catch (Exception) { }
         }) { IsBackground = true, Name = "worker records" }.Start();
-        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent);
+        // The worker belongs to the order its worker call names, the first line of its task, when that order is handed to this main,
+        // and to none otherwise, so that order's cancel or end ends the worker too and no other order's does.
+        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent,
+            WorkerOrder.Of(session, parent, task));
     }
 
     /// <summary>Whether folder is a repository's own checkout and not a worktree of it: its root's .git is a folder.</summary>
@@ -616,6 +674,8 @@ public static partial class AgentSession
         if (MachineSetup.Engine(machine, sonnet: judge != JudgeFlag) is not { } agent) { output.WriteLine("nst needs AgentProgram in this machine's file"); return 1; }
         var place = Path.GetFullPath(folder);
         using var engine = Start(agent)(place);
+        // The agent asked answers as a worker does, so its actions change his decision list no more than a worker's.
+        OwnHand.Acting.Value = AgentPanes.WorkerRole;
         var answer = Configured().Ask(engine, question, place, step =>
         {
             if (step.Call is { } call && step.Text.Length > 0) output.WriteLine(Shown(step.Text));
