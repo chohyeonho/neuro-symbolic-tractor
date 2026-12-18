@@ -48,7 +48,7 @@ public static partial class ArtifactPublish
     static readonly string[] PageTools = ["guide", "publish_version", "publish_files", "list_files", "read_file", "get_artifact", "list_artifacts"];
 
     /// <summary>The server tools a run of kind may call: a page's own list, else the typed one.</summary>
-    static string[] ToolsOf(string kind) => Untyped(kind) ? PageTools : ServerTools;
+    static string[] ToolsOf(string kind) => Untyped(kind) || kind == OnePage ? PageTools : ServerTools;
 
     /// <summary>The action that uploads a picture and returns its /_blob/ id.</summary>
     const string Upload = "upload_asset";
@@ -316,7 +316,7 @@ public static partial class ArtifactPublish
 
     /// <summary>The flags of a publish of kind: as Flags, with the server tools that kind may call, a page's holding no type tool.</summary>
     internal static IReadOnlyList<string> FlagsOf(string model, string tool, bool assets, string kind) =>
-        Interactive(model, (Server(tool) ? string.Join(',', ToolsOf(kind).Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob") + (assets ? ",Edit(./**)" : ""));
+        Interactive(model, (Server(tool) ? string.Join(',', ToolsOf(kind).Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob") + (assets && !Untyped(kind) && kind != OnePage ? ",Edit(./**)" : ""));
 
     /// <summary>The flags of an interactive run: the model, the tools allowed without asking, the folder's project and local settings, no
     /// slash command, the permission mode that asks for any other tool, so a run that reaches for one stops at a question nst sees, and
