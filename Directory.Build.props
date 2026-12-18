@@ -31,6 +31,9 @@
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
     <!-- nst engine-check ends a Claude Code run that outlasts EngineCheckTimeoutMs, well inside one tool call, so its output so far still comes back. -->
     <NstSetting Include="EngineCheckTimeoutMs" Value="300000" />
+    <!-- The stranger's read tell and draft-request run on a report or an explanation document ends after StrangerReadTimeoutMs,
+         inside one tool call (EngineToolTimeoutMs), and the call then goes on without it. -->
+    <NstSetting Include="StrangerReadTimeoutMs" Value="420000" />
     <!-- nst artifact-publish ends a Claude Code publish run that outlasts ArtifactPublishTimeoutMs, inside one tool call
          (EngineToolTimeoutMs), so what it did so far still comes back; a deck with fonts and pictures uploads in minutes. -->
     <NstSetting Include="ArtifactPublishTimeoutMs" Value="540000" />

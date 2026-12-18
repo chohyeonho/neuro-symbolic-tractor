@@ -9,14 +9,18 @@ public static class OrderShape
     public const string Inputs = "purpose, why the work is wanted; fixes, one fix per line, each the place it changes (a path such as src/x.cs:12 or tests/) then what changes there; done, how to know it is done";
 
     /// <summary>The task nst writes from the inputs: a Purpose line, a "- " line for each non-blank line of fixes, and a When done line,
-    /// then, for an order that names a report, a Report line stating the section the report ends with.</summary>
+    /// then, for an order that names a report or an explanation document, a Report or Explanation line that has its consumer
+    /// fill the template nst lays for the order, which WithDocument names by its path.</summary>
     /// <remarks>A fix line the engine already began with "- " keeps one dash, so a habit of writing the old shape changes nothing.</remarks>
     public static string Task(string purpose, string fixes, string done)
     {
         var lines = fixes.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)
             .Select(l => "- " + (l.StartsWith("- ", StringComparison.Ordinal) ? l[2..].TrimStart() : l));
-        string[] report = Names(purpose + "\n" + fixes + "\n" + done) ? [$"Report: {ReportShape.Required} tell refuses the report until it does."] : [];
-        return string.Join('\n', [$"Purpose: {purpose.Trim()}", .. lines, $"When done: {done.Trim()}", .. report]);
+        var text = purpose + "\n" + fixes + "\n" + done;
+        // The form is not said in words here: the line names the template nst lays for the order, which carries it.
+        string[] report = Names(text) ? [DocumentForm.ReportOrdered] : [];
+        string[] explanation = DocumentForm.NamesExplanation(text) ? [DocumentForm.ExplanationOrdered] : [];
+        return string.Join('\n', [$"Purpose: {purpose.Trim()}", .. lines, $"When done: {done.Trim()}", .. report, .. explanation]);
     }
 
     /// <summary>The folder under Home's tmp that holds session's result documents, one per order, so no two orders of any
@@ -31,7 +35,7 @@ public static class OrderShape
     /// <summary>task with the line that gives the consumer its result document, last, so it stands over any result path the
     /// producer wrote above it.</summary>
     public static string WithDocument(string task, string document) =>
-        task + $"\nResult document: {document}. nst named it for this order alone: write your result there, not at any result path written above, and send this path to the producer with tell.\n" + Decide.ForConsumer;
+        task + DocumentForm.Told(task, document) + $"\nResult document: {document}. nst named it for this order alone: write your result there, not at any result path written above, and send this path to the producer with tell.\n" + Decide.ForConsumer;
 
     /// <summary>Whether an order's text names a report: a path under an output/reports/ folder, or the word 보고서.</summary>
     static bool Names(string text) =>
