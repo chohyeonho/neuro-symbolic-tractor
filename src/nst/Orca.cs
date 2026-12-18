@@ -593,6 +593,9 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
 
     void Hand(OrderRecord r)
     {
+        // An order cancelled since the journal was read is not handed.
+        if (journal.Records().FirstOrDefault(x => x.Id == r.Id) is not { State: OrderState.Queued } now) return;
+        r = now;
         try
         {
             var main = OrcaPlaces.Checkout(r.Folder) ?? throw new InvalidOperationException($"{r.Folder} is in no git repository, so no consumer main takes it");
@@ -613,6 +616,28 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
             journal.Put(r with { Tries = r.Tries + 1, Reason = e.Message, State = spent ? OrderState.Failed : OrderState.Queued });
             if (spent) tell($"nst: order {r.Id} failed: it reached no consumer main ({ChatWindow.Line(e.Message)})");
         }
+    }
+
+    /// <summary>The line nst writes instead of handing a consumer main text, an order line as Hand sends it, when journal holds that
+    /// order of that folder as cancelled or done, so the line of an order cancelled while it waited never starts its work; null for any
+    /// other text, and when the journal cannot be read.</summary>
+    /// <remarks>The order's state is read just before its line is handed to the main's session, whatever path cancelled it, so it guards
+    /// every path; a cancel notice, headed order [id] is cancelled, is no order line and always goes on.</remarks>
+    public static string? Skipped(string text, OrderJournal journal)
+    {
+        const string lead = "order [", tail = "] for ";
+        if (!text.StartsWith(lead, StringComparison.Ordinal)) return null;
+        var close = text.IndexOf(']');
+        var end = text.IndexOf(":\n", StringComparison.Ordinal);
+        if (close < 0 || !text.AsSpan(close).StartsWith(tail, StringComparison.Ordinal) || end < close + tail.Length
+            || !long.TryParse(text.AsSpan(lead.Length, close - lead.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return null;
+        var folder = text[(close + tail.Length)..end];
+        OrderRecord? r;
+        try { r = journal.Records().FirstOrDefault(x => x.Id == id && OrcaPlaces.Same(x.Folder, folder)); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+        if (r is null || r.State is not (OrderState.Cancelled or OrderState.Done)) return null;
+        var label = r.Tab ?? MainLabel(OrcaPlaces.Checkout(folder) ?? folder);
+        return $"nst: order {id} is {r.State.ToString().ToLowerInvariant()}, so its line was skipped and not handed to {label}";
     }
 
     /// <summary>Marks done the handed order whose result document line names, as the consumer main's tell brings it to the producer.</summary>

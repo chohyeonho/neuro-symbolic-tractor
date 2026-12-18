@@ -650,7 +650,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         {
             journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true });
             output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
-            output.WriteLine($"order [{r.Id}]: it only waited in consumer main {tab}'s queue behind order {working.Id}, the one it works on, so nst cancelled it in the journal alone; {tab} stays open for orders {string.Join(", ", others)}");
+            output.WriteLine($"order [{r.Id}]: it only waited in consumer main {tab}'s queue behind order {working.Id}, the one it works on, so nst cancelled it in the journal alone, and skips its line before {tab} is handed it; {tab} stays open for orders {string.Join(", ", others)}");
             return 0;
         }
         if (others.Count > 0)
