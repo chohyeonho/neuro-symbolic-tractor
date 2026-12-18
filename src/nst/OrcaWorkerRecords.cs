@@ -64,9 +64,36 @@ public static class OrcaWorkerRecords
         string? left = null;
         // Only a record whose order names this order is ended. A record with no order, as an nst from before workers kept their order
         // wrote, is never taken as any order's by a guess: its worker is left to the clearing that follows its own agent's end.
+        // A record with no order is this order's too when the order's main hired it while it worked on this order, between its hand and
+        // now, its close, and no other order of that main, still open, had been handed by then, so it can be no other's; when one was,
+        // it is cleared only once its answer was delivered, never ended by a guess.
+        OrderRecord? of = null;
+        List<OrderRecord> others = [];
+        try
+        {
+            var records = new OrderJournal(OrderJournal.Of(session)).Records();
+            of = records.LastOrDefault(x => x.Id == order);
+            if (of is not null) others = [.. records.Where(x => x.Id != order && (x.Tab ?? $"consumer-{x.Id}") == (of.Tab ?? $"consumer-{of.Id}") && Open.Contains(x.State))];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
+        var main = of is null ? null : of.Tab ?? $"consumer-{of.Id}";
+        bool Unnamed(WorkerRecord r) => r.Order == 0 && of?.HandedAt is { } handed && r.Parent == main && r.Started >= handed && r.Started <= DateTimeOffset.Now;
+        bool Sure(WorkerRecord r) => !others.Any(x => x.HandedAt is { } at && at <= r.Started);
         foreach (var (r, taken, _) in All(session))
         {
-            if (r.Order != order || r.Delivered || taken || !Claim(session, r.Label)) continue;
+            if (taken) continue;
+            var mine = r.Order == order || Unnamed(r) && Sure(r);
+            if (r.Delivered && (mine || Unnamed(r)))
+            {
+                // Its answer was delivered already; what of its tab and worktree still stands is cleared, and its record dropped.
+                if (!Claim(session, r.Label)) continue;
+                var stays = Clear(orca, session, r);
+                if (stays is not null && r.Worktree is { } w) kept.Add((w, stays));
+                Drop(session, r.Label);
+                notes.Add($"the worker {r.Label} of order {order}, whose answer was delivered: its tab closed" + (r.Worktree is null ? "" : $", its worktree {r.Worktree}: {stays ?? "removed"}"));
+                continue;
+            }
+            if (!mine || r.Delivered || !Claim(session, r.Label)) continue;
             var tree = r.Worktree is { } t && Directory.Exists(t) ? t : null;
             if (tree is not null && OperatingSystem.IsWindows())
             {
@@ -90,7 +117,8 @@ public static class OrcaWorkerRecords
                 catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { why = "it stays: " + ChatWindow.Line(e.Message); }
                 if (why is not "removed") kept.Add((tree, why));
             }
-            Done(session, r.Label);
+            // Dropped, not marked delivered, so the thread that hired it finds no record to take and delivers nothing more.
+            Drop(session, r.Label);
             notes.Add($"the worker {r.Label} of order {order}: {ended} process{(ended == 1 ? "" : "es")} of its nst agent ended, its tab closed"
                 + (tree is null ? "" : $", its worktree {tree}: {why}"));
         }
@@ -113,7 +141,7 @@ public static class OrcaWorkerRecords
 
     /// <summary>Ends, with every process under it, the nst agent whose command line names session id, the one a worker's tab runs, so
     /// its claude ends too; returns how many such agents it ended.</summary>
-    static int EndAgent(string id)
+    public static int EndAgent(string id)
     {
         if (!OperatingSystem.IsWindows()) return 0;
         var ended = 0;
@@ -211,13 +239,36 @@ public static class OrcaWorkerRecords
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>Marks the taken record label delivered, then drops it.</summary>
+    /// <summary>Marks the taken record label delivered and puts it back, so a sweep and the end of its order know its answer was
+    /// delivered: its tab is no agent at work, and what of its tab or worktree still stands is cleared; a sweep drops it once its tab
+    /// and worktree are gone.</summary>
     public static void Done(string session, string label)
     {
-        var taken = FileOf(session, label) + Claimed;
-        if (Read(taken) is { } r) Write(taken, r with { Delivered = true });
+        var file = FileOf(session, label);
+        var taken = file + Claimed;
+        if (Read(taken) is { } r && Write(taken, r with { Delivered = true }))
+        {
+            try { File.Move(taken, file, overwrite: true); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
         try { File.Delete(taken); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Ends the agent of worker r, whose answer was delivered or whose order ended, even while its claude still runs, closes its
+    /// tab and clears its worktree as Leave does, noting a worktree kept with uncommitted files for r's order; returns why the worktree
+    /// was kept, or null.</summary>
+    public static string? Clear(IOrca orca, string session, WorkerRecord r)
+    {
+        if (r.Session.Length > 0) EndAgent(r.Session);
+        try { Close(orca, r); }
+        catch (Exception e) when (e is InvalidOperationException or IOException) { }
+        if (r.Worktree is not { } tree || !Directory.Exists(tree)) return null;
+        string? why;
+        try { why = OrcaWorktrees.Leave(orca, tree); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { why = ChatWindow.Line(e.Message); }
+        if (why is not null && r.Order > 0) WorkerOrder.Keep(session, r.Order, tree);
+        return why;
     }
 
     /// <summary>Drops record label, as when its tab never opened.</summary>
@@ -245,7 +296,21 @@ public static class OrcaWorkerRecords
         var notes = new List<string>();
         foreach (var (found, taken, written) in All(session))
         {
-            if (found.Delivered || !whose(found.Parent)) continue;
+            if (!whose(found.Parent)) continue;
+            if (found.Delivered)
+            {
+                // Its answer was delivered: its tab counts as no agent at work, so it closes, its agent ended even while its claude still
+                // runs, its worktree is cleared as Leave does, and the record is dropped.
+                if (taken || !Claim(session, found.Label)) continue;
+                try
+                {
+                    var stays = Clear(orca, session, found);
+                    Drop(session, found.Label);
+                    if (stays is not null) notes.Add($"nst: the worker in the {found.Label} tab of {found.Parent} had its answer delivered; nst closed its tab and kept its worktree {found.Worktree}: {stays}");
+                }
+                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { Release(session, found); }
+                continue;
+            }
             if (taken)
             {
                 if (DateTime.Now - written > StaleClaim) Release(session, found);
@@ -271,6 +336,7 @@ public static class OrcaWorkerRecords
             try
             {
                 var line = Line(r.Label, r.Task, answer);
+                if (r.Session.Length > 0) EndAgent(r.Session);
                 Close(orca, r);
                 if (r.Worktree is { } tree && Directory.Exists(tree) && OrcaWorktrees.Leave(orca, tree) is { } kept)
                 {
@@ -417,6 +483,7 @@ public static class OrcaWorkerRecords
         var root = workspaces ?? Workspaces;
         var swept = sweptLeft ?? SweptLeft(session);
         var pointed = Pointed(session);
+        var delivered = Delivered(session);
         var listed = OrcaCli.Items(orca.Call("worktree", "list"), "worktrees").Select(w => OrcaCli.Text(w, "path")).Where(p => p.Length > 0).ToList();
         // A worktree git knows that Orca does not list, as one Orca lost track of, is swept too, by its main checkout's git.
         var places = listed.Select(p => (Path: p, Main: (string?)null)).Concat(GitOnly(listed, root)).ToList();
@@ -424,13 +491,23 @@ public static class OrcaWorkerRecords
         {
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (!name.StartsWith(WorkerLead, StringComparison.Ordinal) || !Under(path, root)) continue;
+            // A worker whose answer was delivered has its agent ended and its tab closed first, even while its claude still runs.
+            var answered = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var r in delivered.Where(r => r.Worktree is { } w && OrcaPlaces.Same(w, path)))
+            {
+                if (r.Handle.Length > 0) answered.Add(r.Handle);
+                if (r.Session.Length > 0) EndAgent(r.Session);
+                try { Close(orca, r); }
+                catch (Exception e) when (e is InvalidOperationException or IOException) { }
+            }
             // Why it stays, or null; and, for one that holds uncommitted or unpushed work but is old and used by nothing, what it holds,
             // so it is cleared as an ended order's worker worktree is.
             (string? Why, string? Holds) Judge()
             {
                 if (pointed.FirstOrDefault(p => OrcaPlaces.Same(p.Folder, path) || Under(p.Folder, path)) is { Folder.Length: > 0 } by) return (by.Why, null);
                 if (Directory.Exists(path) && DateTime.Now - Directory.GetCreationTime(path) < Fresh) return ($"it was made under {Fresh.TotalMinutes:0} minutes ago, so its worker may be starting", null);
-                if (OrcaWorktrees.Terminals(orca, path).FirstOrDefault(t => t.Agent.Length > 0) is { } agent) return ($"an agent runs in its tab {agent.Handle}", null);
+                // A tab whose worker's answer was delivered is no agent at work, though its claude may still run.
+                if (OrcaWorktrees.Terminals(orca, path).FirstOrDefault(t => t.Agent.Length > 0 && !answered.Contains(t.Handle)) is { } agent) return ($"an agent runs in its tab {agent.Handle}", null);
                 if (Directory.Exists(path) && Works(files, path)) return ("an nst agent session works on its task", null);
                 if (!Directory.Exists(path)) return (null, null);
                 if (!File.Exists(Path.Combine(path, ".git")) && !Directory.Exists(Path.Combine(path, ".git")))
@@ -606,6 +683,23 @@ public static class OrcaWorkerRecords
                 if (OrderOpen(owner, order)) pointed.Add((tree, $"order {order} of {owner}, still open, noted it for its next worker"));
         }
         return pointed;
+    }
+
+    /// <summary>The records of any session in the state folder whose worker's answer was delivered.</summary>
+    static List<WorkerRecord> Delivered(string session)
+    {
+        var found = new List<WorkerRecord>();
+        var state = State(session);
+        if (!Directory.Exists(state)) return found;
+        const string end = ".orders.orca-workers";
+        try
+        {
+            foreach (var folder in Directory.EnumerateDirectories(state, "*" + end))
+                foreach (var (r, _, _) in All(Path.GetFileName(folder)[..^end.Length]))
+                    if (r.Delivered) found.Add(r);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return found;
     }
 
     static bool Under(string path, string root)

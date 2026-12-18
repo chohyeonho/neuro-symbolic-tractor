@@ -630,6 +630,8 @@ public static class OrcaWorkers
             catch (Exception e) { line = $"nst: the worker in the {label} tab gave no answer to its task ({e.Message}):\n{task}"; }
             // A sweep that took the record first delivers the line and clears the tab itself.
             if (kept && !OrcaWorkerRecords.Claim(session, label)) return;
+            // The tab closes once the worker answered even while its claude still runs: its nst agent and the claude under it end first.
+            try { OrcaWorkerRecords.EndAgent(id); } catch (Exception) { }
             try { tabs.Close(label); } catch (Exception) { }
             try { if (after?.Invoke() is { } left) line += $"\n\nIts worktree {place} was kept: {left}"; } catch (Exception) { }
             deliver(line);
