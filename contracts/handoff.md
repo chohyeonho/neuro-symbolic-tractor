@@ -34,9 +34,14 @@ input through Herdr the way the handoff types the task, with `nst tell <tab> <li
 the full path of an existing result document and refuses any other text. A consumer tab runs `nst agent consumer`, whose
 prompt asks it to send its result document's path to the producer with `nst tell producer` when it is done; nst refuses
 neither the end of its turn nor the text it leaves in its own tab. The producer looks an order up itself with `nst order-status <id>`, which
-prints the order's state, its consumer tab, and its result or why it failed, from the order journal. When an order is done and
-no open order works in its folder, a folder that is a linked git worktree is removed with `git worktree remove`, its tab
-closed first and its branch kept; one holding files not committed stays, and one line names them. `nst order-cancel <id> <reason>`
+prints the order's state, its consumer tab, and its result or why it failed, from the order journal. On a repository's own checkout each order gets a
+new worktree, and a worktree the producer names is kept, with never two working sessions in one. When an order is done
+and no open order works in its folder, nst closes its consumer tab and the empty shell tabs on its worktree, and removes
+the worktree with `git worktree remove` once it holds no uncommitted change, leaving its branch; one that holds work
+stays, one line says why, and its result document gets a `## 남은 worktree` section naming the worktree and what stays in
+it. A repository's consumer main tab never closes. No worker is kept idle and no folder is kept as an empty slot; the
+`Idle` and `Slot` marks an older nst wrote are read only from older journals and cleared, with their workers cleared away
+the same way, on the first order that ends. `nst order-cancel <id> <reason>`
 stops an order's work: an order out with a consumer has its consumer tab closed, and the claude in it with it, before the
 journal marks it cancelled, and stays as it was when the tab cannot be closed. It prints, and keeps for `nst order-status`, what
 that consumer committed since it was handed the order, on which branch, and which commits are already on origin, so the
@@ -115,8 +120,7 @@ such returns the order is Failed and its tab closed. The tell itself is what end
 soon as a look sees it, so a mark moved past the tell, as by a guard line after it, or a restart of the handoff never loses
 it, and an order whose consumer told its path is Done, never Failed. It is Done at the end of the turn that told it, with
 that turn's last words as the result; or, when the consumer keeps working instead, at its next message, its exit or the end
-of `OrderResultMs`, with a result line saying so, and its tab is left as it is, so the work goes on and the worker stays as
-the idle one. The owner is asked nothing; the producer reads the consumer's tab
+of `OrderResultMs`, with a result line saying so, and its worker is then cleared away as any done order's is. The owner is asked nothing; the producer reads the consumer's tab
 itself with `nst consumer-tab <id>`, the last lines Herdr shows there, at most TabReadLines and within the output caps. A tool call the guard denied is an entry with role `denied`, whose text is
 the guard's reason.
 
@@ -171,7 +175,7 @@ line, its waits line and its end line were printed.
 
 - **C6** No consumer is free. While `ConsumerMax` orders are Handing or Handed, a Queued order is not tried. It prints
   one waits line, the first time it waits, and stays Queued. Orders leave the queue in id order as consumers come free.
-  A Done order's tab stays open for the owner to look at, and does not count.
+  A Done order's tab closes with its worktree's empty shell tabs, as the Scope says, and does not count.
 - **C7** The agents' session is gone, which shows as `SessionGone` from any tab or consumer call. The handoff prints one
   `nst:` line that names `nst up` and no order, and stops; `Step` returns false. No order changes state for it, and no try
   is spent: an order whose try it cut short goes back to the state it had before that try. The next start resumes them
@@ -209,7 +213,7 @@ line, its waits line and its end line were printed.
   again, since the consumer may have changed the folder. The other orders go on.
 - **C14** The result never comes. When `OrderResultMs` has passed since the order was handed, the handoff closes the
   consumer's tab, and the order is Failed; a consumer that told its result document and is still working is Done instead,
-  and its tab stays. A failure line names the order and the limit in milliseconds. A result written after that never prints.
+  and its worker is cleared away as any done order's is. A failure line names the order and the limit in milliseconds. A result written after that never prints.
 - **C14a** The consumer's tab is followed through the record its agent wrote under its own process id. A record is taken only
   when that process runs and started no later than the record was written, so the record a closed tab's agent left behind
   never names the next tab whose shell or agent Windows gave the same id: the handoff reads the transcript of the agent it
