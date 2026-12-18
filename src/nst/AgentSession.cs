@@ -312,9 +312,11 @@ public static partial class AgentSession
                 && InOrca(folder, handle, given, line => lines.Add((DateTime.Now, line, null)), screen) is { } hire)
                 harness = harness.Hiring(hire);
             // A repository's consumer main in Orca opens each of its consumer workers in a worktree tab of its own and goes on at once; a
-            // worker's answer comes to it as a line.
-            else if (role == AgentPanes.ConsumerMainRole && OrcaSeat.InOrca)
-                harness = harness.Hiring(ConsumerWorkers(folder, record.Id, line => lines.Add((DateTime.Now, line, null))));
+            // worker's answer comes to it as a line. So does a plain consumer whose folder is a repository's own checkout, not a
+            // worktree, so a worker never runs in his checkout.
+            else if ((role == AgentPanes.ConsumerMainRole || role == AgentPanes.ConsumerTab && OwnCheckout(folder)) && OrcaSeat.InOrca)
+                harness = harness.Hiring(ConsumerWorkers(folder, record.Id, line => lines.Add((DateTime.Now, line, null)),
+                    role == AgentPanes.ConsumerMainRole ? null : $"consumer-{record.Id[..Math.Min(8, record.Id.Length)]}"));
             // A producer given a window takes from it each line of his no reply has answered, oldest first, as a message of its own.
             if (given is not null)
                 new Thread(() =>
@@ -515,14 +517,15 @@ public static partial class AgentSession
 
     /// <summary>How a consumer main in Orca opens a worker: a worktree tab of its own under the main, its tabs kept in a file of that
     /// main's session id alone; the answer goes to deliver.</summary>
-    static Func<string, string, bool, string> ConsumerWorkers(string folder, string id, Action<string> deliver)
+    static Func<string, string, bool, string> ConsumerWorkers(string folder, string id, Action<string> deliver, string? own = null)
     {
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.Home(machine, folder));
         var orca = OrcaCli.Of(machine);
         var files = AgentFiles.Of(machine);
         var workers = new OrcaTabs(orca, $"{session}-{id}-workers", OrcaTabs.Program(machine), files, Settings.Positive("HerdrTimeoutMs"));
-        var parent = OrcaChain.MainLabel(OrcaPlaces.Checkout(folder) ?? folder);
+        // A plain consumer's workers are its own, never its repository's main's, so neither sweeps the other's.
+        var parent = own ?? OrcaChain.MainLabel(OrcaPlaces.Checkout(folder) ?? folder);
         // The workers an earlier process of this main hired and left with their lines undelivered come to this one once their agents end.
         new Thread(() =>
         {
@@ -531,6 +534,10 @@ public static partial class AgentSession
         }) { IsBackground = true, Name = "worker records" }.Start();
         return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent);
     }
+
+    /// <summary>Whether folder is a repository's own checkout and not a worktree of it: its root's .git is a folder.</summary>
+    static bool OwnCheckout(string folder) =>
+        OrcaPlaces.Checkout(folder) is { } main && OrcaPlaces.Same(main, folder) && Directory.Exists(Path.Combine(main, ".git"));
 
     /// <summary>Whether a message the producer took is the owner's, from chat, and not a line nst or a consumer sent it: an nst line or a report path.</summary>
     public static bool FromOwner(string text) => !text.StartsWith("nst: ", StringComparison.Ordinal) && !Tell.Report(text);
