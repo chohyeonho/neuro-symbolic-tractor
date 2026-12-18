@@ -18,12 +18,12 @@ public static class WebAsk
     public const string WaitFlag = "--web-ask-wait";
 
     /// <summary>The registry keys a host manifest is looked for under, Brave's first.</summary>
-    static readonly (RegistryHive Hive, string Name, string Key)[] Keys =
+    static readonly (bool User, string Name, string Key)[] Keys =
     [
-        (RegistryHive.CurrentUser, "HKCU", @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"),
-        (RegistryHive.LocalMachine, "HKLM", @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"),
-        (RegistryHive.CurrentUser, "HKCU", @"Software\Google\Chrome\NativeMessagingHosts"),
-        (RegistryHive.LocalMachine, "HKLM", @"Software\Google\Chrome\NativeMessagingHosts"),
+        (true, "HKCU", @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"),
+        (false, "HKLM", @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"),
+        (true, "HKCU", @"Software\Google\Chrome\NativeMessagingHosts"),
+        (false, "HKLM", @"Software\Google\Chrome\NativeMessagingHosts"),
     ];
 
     /// <summary>How often the waiter looks at the answer file.</summary>
@@ -141,9 +141,9 @@ public static class WebAsk
     static (string? Host, string? Manifest) Host()
     {
         var names = Names();
-        foreach (var (hive, _, key) in Keys)
+        foreach (var (user, _, key) in Keys)
         {
-            using var root = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+            using var root = RegistryKey.OpenBaseKey(user ? RegistryHive.CurrentUser : RegistryHive.LocalMachine, RegistryView.Default);
             using var hosts = root.OpenSubKey(key);
             if (hosts is null) continue;
             foreach (var name in hosts.GetSubKeyNames())
