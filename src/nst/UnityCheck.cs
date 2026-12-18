@@ -10,8 +10,8 @@ namespace Nst;
 /// checkout and never removed by a sweep, since every sweep removes only worktrees named consumer-worker- or an order's own.</summary>
 /// <remarks>unity-test and unity-recompile called on a worker's worktree run on the check worktree, one turn at a time: each call holds a
 /// ticket in the repository's queue under nst's state, the oldest ticket has the turn, and a call behind it returns at once with its place.
-/// A unity-test turn, and a unity-recompile turn with no other unity-recompile waiting, checks out the worker's HEAD commit, detached;
-/// unity-recompile calls that piled up meanwhile run together as one batch, in UnityCheckBatch.cs. The worker's own worktree is never
+/// A turn with no other call waiting checks out the worker's HEAD commit, detached; the unity-recompile and unity-test calls that
+/// piled up meanwhile run together as one batch, merged and compiled once, in UnityCheckBatch.cs. The worker's own worktree is never
 /// touched: nothing of it is committed or stashed, and an uncommitted change is only named.</remarks>
 public static partial class UnityActions
 {
@@ -27,7 +27,9 @@ public static partial class UnityActions
     /// CheckTurnUnreadMs setting when null); Self, the process that runs the turn now (this process when null); and Restart, which ends
     /// the check editor and starts it again when it gives no answer on the way out of play mode, returning what it did in one line
     /// (no restart when null), with Sleep, the wait between two asks on that way (the thread's sleep when null); and Leased, whether
-    /// a process holds the lease of the queue's batch now, so runs it (the lease itself is tried when null).</summary>
+    /// a process holds the lease of the queue's batch now, so runs it (the lease itself is tried when null); and Tests, which runs
+    /// the tests of a unity-test call of a batch on the check project as it stands (output, project, the call's arguments as its
+    /// ticket keeps them, deadline), with no checkout and no compile of its own; when null no unity-test call joins a batch.</summary>
     public sealed record CheckHooks(
         string Queue,
         DateTime Deadline,
@@ -41,7 +43,8 @@ public static partial class UnityActions
         Func<(int Pid, DateTimeOffset Started)>? Self = null,
         Func<string>? Restart = null,
         Action<TimeSpan>? Sleep = null,
-        Func<bool>? Leased = null)
+        Func<bool>? Leased = null,
+        Func<TextWriter, string, string[], DateTime, int>? Tests = null)
     {
         /// <summary>The clock the way out of play mode is timed by, the hooks' own Now when given.</summary>
         public DateTime PlayClock() => Now is { } now ? now().UtcDateTime : DateTime.UtcNow;
@@ -211,7 +214,11 @@ public static partial class UnityActions
             () => Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null,
             (o, project, ask, started, deadline) => Packages(o, project, PackagesState(project), ask, started, deadline, ResolveOn),
             CompileOn, CallerAgent, (pid, started) => OrcaSeat.Runs(pid, started),
-            Restart: () => RestartCheckEditor(http, spot.Project, action, Deadline()));
+            Restart: () => RestartCheckEditor(http, spot.Project, action, Deadline()),
+            // A unity-test call of a batch, run by whichever of the batch's calls runs it, from the arguments its ticket keeps:
+            // the mode, the filter and the filter's kind, as Test hands them to Turn.
+            Tests: (o, project, a, deadline) => TestOn(o, project, a.Length > 0 ? a[0] : "EditMode", a.Length > 0 && a[0] == "PlayMode" ? "playmode" : "editor",
+                a.Length > 1 ? a[1] : "", a.Length > 2 && a[2].Length > 0 ? a[2] : "Assembly", deadline));
         return TurnOn(output, spot, action, args, hooks, run);
     }
 
@@ -232,7 +239,7 @@ public static partial class UnityActions
 
     /// <summary>Runs one call of a worker on the repository's check editor in its turn: queues it, and when it has the turn, either runs it
     /// alone, checking out the worker's HEAD, compiling first for a test, until it ends or the deadline comes, keeping the turn while it
-    /// runs; or, for a unity-recompile with others waiting, runs every waiting unity-recompile as one batch; a call whose batch ended reads
+    /// runs; or, with others waiting, runs every waiting unity-recompile and unity-test as one batch; a call whose batch ended reads
     /// its own share. run is the call's run on the check project, the compile's report when null.</summary>
     public static int TurnOn(TextWriter output, CheckSpot spot, string action, string[] args, CheckHooks hooks, Func<TextWriter, string, DateTime, int>? run = null, bool again = false)
     {
@@ -332,6 +339,9 @@ public static partial class UnityActions
             }
             if (Text(own["head"]) != head) { own["head"] = head; Reset(own); }
             own["touched"] = now.ToString("o");
+            // The call's arguments as they were given, empty ones too, so another call of a batch can run this call's tests; a ticket
+            // made by an nst from before tickets kept them gets them with its owner's next call, and until then runs alone.
+            own["args"] = new JsonArray(args.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray());
             // The nst agent the call comes from, so a ticket whose owner ended leaves the queue with the next call of any other.
             if (hooks.Owner?.Invoke() is { } owner) { own["owner"] = owner.Pid; own["ownerStarted"] = owner.Started.ToString("o"); }
             // A call whose batch ended reads its own share of it, once.
@@ -354,7 +364,7 @@ public static partial class UnityActions
                 {
                     var members = queued.Count(t => Text(t.Ticket["phase"]) == "batched");
                     var ahead = queued.Take(place).Count(t => Text(t.Ticket["phase"]) != "batched");
-                    output.WriteLine($"waiting in the check queue of {spot.Main}: place {members + ahead + 1} of {queued.Count}, behind the batch {Short(id)} of {members} unity-recompile call{(members == 1 ? "" : "s")} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
+                    output.WriteLine($"waiting in the check queue of {spot.Main}: place {members + ahead + 1} of {queued.Count}, behind the batch {Short(id)} of {members} call{(members == 1 ? "" : "s")} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
                     if (Rouse(spot.Project) is { } said) output.WriteLine($"the check editor was not running, so it was started: {said}");
                     return 1;
                 }
@@ -366,8 +376,10 @@ public static partial class UnityActions
                 if (Rouse(spot.Project) is { } said) output.WriteLine($"the check editor was not running, so it was started: {said}");
                 return 1;
             }
-            else if (action == "unity-recompile" && Text(own["phase"]) == "waiting" && own["alone"] is null)
-                batch = Gather(output, spot, queued, batchFile, now, self());
+            // The call with the turn takes every call that waits with it into one batch, unity-test calls too, unless it was sent to
+            // run alone or is a unity-test this nst cannot run for another call.
+            else if (Text(own["phase"]) == "waiting" && own["alone"] is null && (action == "unity-recompile" || action == "unity-test" && hooks.Tests is not null))
+                batch = Gather(output, spot, queued, batchFile, now, self(), hooks.Tests is not null);
             phase = Text(own["phase"]);
             if (batch is null)
             {

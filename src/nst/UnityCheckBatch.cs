@@ -3,9 +3,13 @@ using System.Text.RegularExpressions;
 
 namespace Nst;
 
-/// <summary>The check editor's batch: the unity-recompile calls that piled up in a repository's check queue while the check editor ran
-/// another call are run together, in one turn, instead of one turn each, so a later call never waits behind every earlier one's compile.</summary>
-/// <remarks>When a unity-recompile call gets the turn and at least one other unity-recompile waits, every waiting one joins its batch: the
+/// <summary>The check editor's batch: the unity-recompile and unity-test calls that piled up in a repository's check queue while the
+/// check editor ran another call are run together, in one turn, merged and compiled once, instead of one turn and one compile each.</summary>
+/// <remarks>When a call gets the turn and at least one other call waits, every waiting one joins its batch, a unity-test whose ticket
+/// keeps its arguments too. Once the one compile passes, the tests of each unity-test call run in turn on the merged commit with no
+/// second compile: a call whose tests pass gets them as its share, and one whose tests fail there is told so and runs again alone, on
+/// its own HEAD in its turn, which tells whether the failure is its own; when the compile fails in other calls' files a unity-test
+/// call runs again alone too, its tests not run. The unity-recompile calls get their shares once the compile ends. The
 /// check worktree checks out the repository's integration tip detached, the commit of each call is merged onto it in the order they came,
 /// as one throwaway commit that no branch holds and nothing pushes, and the editor compiles it once. A call whose commit conflicts is told
 /// so with its files and left out. Each error of the compile is told to the one call whose commit changed its file since the tip; an error
@@ -25,7 +29,13 @@ public static partial class UnityActions
     static string Seven(string commit) => commit.Length > 7 ? commit[..7] : commit;
 
     /// <summary>A call of a batch: its ticket file, its worktree, the commit it asked to check and the call.</summary>
-    sealed record BatchMember(string Ticket, string Worker, string Head, string What);
+    sealed record BatchMember(string Ticket, string Worker, string Head, string What, string[] Args)
+    {
+        /// <summary>The action the call is, the first word of what: unity-recompile or unity-test.</summary>
+        public string Action => What.Split(' ')[0];
+
+        public bool IsTest => Action == "unity-test";
+    }
 
     /// <summary>What a batch tells one call: its code, its text, and passed, failed, conflict or alone (run again alone).</summary>
     sealed record BatchShare(int Code, string Said, string Outcome);
@@ -48,17 +58,22 @@ public static partial class UnityActions
         return null;
     }
 
-    /// <summary>Makes the batch of every unity-recompile call waiting in queued, when there are two or more and the repository has an
-    /// integration tip: marks their tickets as its members and writes the batch file; null when no batch is made.</summary>
-    static JsonObject? Gather(TextWriter output, CheckSpot spot, List<(string File, JsonObject Ticket)> queued, string batchFile, DateTimeOffset now, (int Pid, DateTimeOffset Started) runner)
+    /// <summary>Makes the batch of every unity-recompile and unity-test call waiting in queued, when there are two or more and the
+    /// repository has an integration tip: marks their tickets as its members and writes the batch file; null when no batch is made.
+    /// A unity-test joins only when tests is true, this nst able to run another call's tests, and its ticket keeps its arguments,
+    /// which a ticket made by an nst from before tickets kept them does not: that one runs alone in its turn, as it always did.</summary>
+    static JsonObject? Gather(TextWriter output, CheckSpot spot, List<(string File, JsonObject Ticket)> queued, string batchFile, DateTimeOffset now, (int Pid, DateTimeOffset Started) runner, bool tests = false)
     {
         // A ticket's what is the call with its arguments, as unity-recompile <checkout>, so its first word names the action.
-        var gathered = queued.Where(t => Text(t.Ticket["what"]).Split(' ')[0] == "unity-recompile" && Text(t.Ticket["phase"]) == "waiting"
-            && t.Ticket["alone"] is null && Text(t.Ticket["head"]).Length >= 7).ToList();
+        static string ActionOf(JsonObject t) => Text(t["what"]).Split(' ')[0];
+        var gathered = queued.Where(t => (ActionOf(t.Ticket) == "unity-recompile" || tests && ActionOf(t.Ticket) == "unity-test" && t.Ticket["args"] is JsonArray)
+            && Text(t.Ticket["phase"]) == "waiting" && t.Ticket["alone"] is null && Text(t.Ticket["head"]).Length >= 7).ToList();
         if (gathered.Count < 2) return null;
+        var testers = gathered.Count(g => ActionOf(g.Ticket) == "unity-test");
+        var kinds = testers == 0 ? "unity-recompile calls" : testers == gathered.Count ? "unity-test calls" : $"calls ({gathered.Count - testers} unity-recompile, {testers} unity-test)";
         if (IntegrationTip(spot.Root) is not { } tip)
         {
-            output.WriteLine($"{gathered.Count} unity-recompile calls wait, yet {spot.Main} has none of origin/develop, origin/HEAD, origin/main and origin/master to merge them onto, so they run one at a time on their own HEAD commits");
+            output.WriteLine($"{gathered.Count} {kinds} wait, yet {spot.Main} has none of origin/develop, origin/HEAD, origin/main and origin/master to merge them onto, so they run one at a time on their own HEAD commits");
             return null;
         }
         var id = Guid.NewGuid().ToString("N");
@@ -68,7 +83,7 @@ public static partial class UnityActions
             t["phase"] = "batched";
             t["batch"] = id;
             File.WriteAllText(file, t.ToJsonString());
-            members.Add(new JsonObject { ["ticket"] = file, ["worker"] = Text(t["worker"]), ["head"] = Text(t["head"]), ["what"] = Text(t["what"]) });
+            members.Add(new JsonObject { ["ticket"] = file, ["worker"] = Text(t["worker"]), ["head"] = Text(t["head"]), ["what"] = Text(t["what"]), ["args"] = t["args"]?.DeepClone() ?? new JsonArray() });
         }
         var batch = new JsonObject
         {
@@ -78,12 +93,42 @@ public static partial class UnityActions
             ["runner"] = runner.Pid, ["runnerStarted"] = runner.Started.ToString("o"),
         };
         File.WriteAllText(batchFile, batch.ToJsonString());
-        output.WriteLine($"{gathered.Count} unity-recompile calls waited for the check editor, so they run as one batch {Short(id)}: each commit merged onto {tip.Ref} {Seven(tip.Commit)} in one throwaway commit, detached in the check worktree and pushed nowhere, compiled once, and each call told its own share: {string.Join(", ", gathered.Select(g => $"{Path.GetFileName(Text(g.Ticket["worker"]))} {Seven(Text(g.Ticket["head"]))}"))}");
+        output.WriteLine($"{gathered.Count} {kinds} waited for the check editor, so they run as one batch {Short(id)}: each commit merged onto {tip.Ref} {Seven(tip.Commit)} in one throwaway commit, detached in the check worktree and pushed nowhere, compiled once{(testers > 0 ? ", the tests of each unity-test call then run in turn on that commit with no second compile" : "")}, and each call told its own share: {string.Join(", ", gathered.Select(g => $"{Path.GetFileName(Text(g.Ticket["worker"]))} {Seven(Text(g.Ticket["head"]))}"))}");
         return batch;
     }
 
+    /// <summary>A batch's calls as its file keeps them; a member with no args, as of a batch an nst from before batches held unity-test
+    /// calls made, is a unity-recompile, which has none.</summary>
     static List<BatchMember> Members(JsonObject batch) =>
-        (batch["members"] as JsonArray ?? []).OfType<JsonObject>().Select(m => new BatchMember(Text(m["ticket"]), Text(m["worker"]), Text(m["head"]), Text(m["what"]))).ToList();
+        (batch["members"] as JsonArray ?? []).OfType<JsonObject>().Select(m => new BatchMember(Text(m["ticket"]), Text(m["worker"]), Text(m["head"]), Text(m["what"]),
+            (m["args"] as JsonArray ?? []).Select(a => Text(a)).ToArray())).ToList();
+
+    /// <summary>The shares a batch's file keeps from its compile on, while the tests of its unity-test calls still run.</summary>
+    static Dictionary<string, BatchShare> KeptShares(JsonObject batch)
+    {
+        var shares = new Dictionary<string, BatchShare>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (ticket, node) in batch["shares"] as JsonObject ?? new JsonObject())
+            if (node is JsonObject s) shares[ticket] = new(Int(s["code"]), Text(s["said"]), Text(s["outcome"]));
+        return shares;
+    }
+
+    /// <summary>The calls a batch's file keeps as sent to run again alone, each with why.</summary>
+    static Dictionary<string, string> KeptAlone(JsonObject batch)
+    {
+        var alone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (ticket, node) in batch["alone"] as JsonObject ?? new JsonObject()) alone[ticket] = Text(node);
+        return alone;
+    }
+
+    static void KeepShares(JsonObject batch, Dictionary<string, BatchShare> shares, Dictionary<string, string> alone)
+    {
+        var s = new JsonObject();
+        foreach (var (ticket, share) in shares) s[ticket] = new JsonObject { ["code"] = share.Code, ["said"] = share.Said, ["outcome"] = share.Outcome };
+        var a = new JsonObject();
+        foreach (var (ticket, why) in alone) a[ticket] = why;
+        batch["shares"] = s;
+        batch["alone"] = a;
+    }
 
     /// <summary>Checks out the integration tip, detached and forced, in the check worktree root, and merges each member's commit onto it
     /// in turn, each as a merge commit of nst's own that no branch holds; a member whose merge fails is aborted and named with the files
@@ -166,14 +211,14 @@ public static partial class UnityActions
         {
             if (drive is null)
             {
-                output.WriteLine($"this call is in the batch {Short(id)} of {Members(batch).Count} unity-recompile calls on the check editor {spot.Project}, which another of its calls runs now; call {what} on {spot.Worker} again to read its share");
+                output.WriteLine($"this call is in the batch {Short(id)} of {Members(batch).Count} calls on the check editor {spot.Project}, which another of its calls runs now; call {what} on {spot.Worker} again to read its share");
                 return 1;
             }
             // Another member may have ended the batch while this call waited for it.
             if (ReadObject(batchFile) is { } now && Text(now["id"]) == id)
             {
                 Retake(output, spot, hooks, now);
-                if (RunBatch(output, spot, hooks, now) is { } code) return code;
+                if (RunBatch(output, spot, hooks, now, what) is { } code) return code;
             }
         }
         return TurnOn(output, spot, action, args, hooks, run, again: true);
@@ -199,7 +244,7 @@ public static partial class UnityActions
             var was = Text(batch["phase"]);
             batch["members"] = new JsonArray(here.Select(m => m.DeepClone()).ToArray());
             batch["phase"] = "merge";
-            foreach (var key in new[] { "commit", "merged", "conflicts", "packagesStarted", "packagesFailed", "runner", "runnerStarted" }) batch.Remove(key);
+            foreach (var key in new[] { "commit", "merged", "conflicts", "packagesStarted", "packagesFailed", "runner", "runnerStarted", "shares", "alone", "tests" }) batch.Remove(key);
             batch["touched"] = at.ToString("o");
             File.WriteAllText(BatchFile(hooks.Queue), batch.ToJsonString());
             var line = $"the batch {Short(id)} on the check editor was cut in phase {was}: no process runs it and it was last written {(ran == default ? "at a time not kept" : $"at {ran:HH:mm:ss}")}, so the call of {spot.Worker} takes it over and runs it again from the merge with the {here.Count} of its {all.Count} calls still in the queue";
@@ -210,7 +255,7 @@ public static partial class UnityActions
 
     /// <summary>One go at the batch: returns the code to end the call with while the batch keeps its turn, or null once it ended, when the
     /// call reads its own share.</summary>
-    static int? RunBatch(TextWriter output, CheckSpot spot, CheckHooks hooks, JsonObject batch)
+    static int? RunBatch(TextWriter output, CheckSpot spot, CheckHooks hooks, JsonObject batch, string what = "unity-recompile")
     {
         var id = Text(batch["id"]);
         var batchFile = BatchFile(hooks.Queue);
@@ -236,10 +281,10 @@ public static partial class UnityActions
         {
             // No call runs the batch from now, so it waits for its members' next call as a ticket whose turn came does.
             Save(b => { b.Remove("runner"); b.Remove("runnerStarted"); b["idle"] = true; });
-            output.WriteLine($"the batch {Short(id)} keeps its turn on the check editor {spot.Project}; call unity-recompile on {spot.Worker} again to go on with it or read this call's share");
+            output.WriteLine($"the batch {Short(id)} keeps its turn on the check editor {spot.Project}; call {what} on {spot.Worker} again to go on with it or read this call's share");
             return 1;
         }
-        output.WriteLine($"the turn on the check editor {spot.Project} is the batch {Short(id)}'s: {members.Count} unity-recompile calls on {tipRef} {Seven(tip)}, run now by the call of {spot.Worker}");
+        output.WriteLine($"the turn on the check editor {spot.Project} is the batch {Short(id)}'s: {members.Count} calls{(members.Any(m => m.IsTest) ? $", {members.Count(m => m.IsTest)} of them unity-test" : "")} on {tipRef} {Seven(tip)}, run now by the call of {spot.Worker}");
         var shares = new Dictionary<string, BatchShare>(StringComparer.OrdinalIgnoreCase);
         var alone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var phase = Text(batch["phase"]);
@@ -269,6 +314,8 @@ public static partial class UnityActions
                 b["conflicts"] = c;
                 b.Remove("packagesStarted");
                 b.Remove("packagesFailed");
+                // A merge made again drops what an earlier go kept of its compile and tests.
+                foreach (var key in new[] { "shares", "alone", "tests" }) b.Remove(key);
             });
             phase = "packages";
         }
@@ -278,7 +325,7 @@ public static partial class UnityActions
         foreach (var m in members.Where(m => !mergedTickets.Contains(m.Ticket)))
         {
             var why = (batch["conflicts"] as JsonObject)?[m.Ticket] is { } w ? Text(w) : "its merge failed";
-            shares[m.Ticket] = new(1, $"the batch {Short(id)} could not merge {Seven(m.Head)} of {m.Worker} onto {tipRef} {Seven(tip)} with the commits merged before it: {why}; so it was not compiled. Merge {tipRef} into its branch, settle those files, commit and call unity-recompile again", "conflict");
+            shares[m.Ticket] = new(1, $"the batch {Short(id)} could not merge {Seven(m.Head)} of {m.Worker} onto {tipRef} {Seven(tip)} with the commits merged before it: {why}; so it was not compiled{(m.IsTest ? " and its tests were not run" : "")}. Merge {tipRef} into its branch, settle those files, commit and call {m.Action} again", "conflict");
         }
         var inBatch = members.Where(m => mergedTickets.Contains(m.Ticket)).ToList();
         if (inBatch.Count == 0) return Finish(output, spot, hooks, batch, shares, alone);
@@ -293,6 +340,18 @@ public static partial class UnityActions
             Save(b => { b["phase"] = "compile"; if (packages != 0) b["packagesFailed"] = true; });
         }
         var resolveFailed = batch["packagesFailed"]?.GetValue<bool>() == true;
+        const string resolveLine = "\nthe package resolve of the batch's commit failed, so this call ends failed whatever its compile gave";
+        // The unity-test calls whose tests are still to run on the merged commit, in the order they came.
+        var pending = new List<BatchMember>();
+        if (phase == "tests")
+        {
+            // The compile ended in an earlier go, which kept what it gave each call; the tests go on with no second compile.
+            foreach (var (ticket, share) in KeptShares(batch)) shares[ticket] = share;
+            foreach (var (ticket, why) in KeptAlone(batch)) alone[ticket] = why;
+            pending = inBatch.Where(m => m.IsTest && !shares.ContainsKey(m.Ticket) && !alone.ContainsKey(m.Ticket)).ToList();
+        }
+        else
+        {
         var compileSaid = new StringWriter();
         var compiled = hooks.Compile(compileSaid, spot.Project, hooks.Deadline);
         output.Write(compileSaid.ToString());
@@ -317,13 +376,60 @@ public static partial class UnityActions
                     alone[m.Ticket] = $"{said}: it failed with errors it could not tell to one call:{Lines(judged.Unowned)}\nso {Seven(m.Head)} of {m.Worker} runs again alone, on its own HEAD, in its turn";
                 else if (judged.Shown == 0 && judged.Left > 0)
                     shares[m.Ticket] = new(1, $"{said}: it failed, yet only in files the batch's commit does not hold, left on disk in the check worktree; no error lies in its own files\n{leftLine}", "failed");
+                else if (m.IsTest && judged.Shown > 0)
+                    // The merged commit did not compile, though not in this call's files, so no test can run on it: its own HEAD tells.
+                    alone[m.Ticket] = $"{said}: it failed with errors in files other calls changed, none in its own, so the tests of {m.What} could not run on the batch's merged commit, and {Seven(m.Head)} of {m.Worker} runs again alone, on its own HEAD, in its turn";
+                else if (m.IsTest) pending.Add(m);
                 else
                     shares[m.Ticket] = new(0, $"{said}: the scripts of {Seven(m.Head)} of {m.Worker} compiled with the batch (completed){(judged.Shown > 0 ? ", the batch's errors lying in files other calls changed" : "")}", "passed");
             }
         }
         if (resolveFailed)
             foreach (var (ticket, share) in shares.Where(s => s.Value.Outcome is "passed" or "failed").ToList())
-                shares[ticket] = share with { Code = 1, Said = share.Said + "\nthe package resolve of the batch's commit failed, so this call ends failed whatever its compile gave" };
+                shares[ticket] = share with { Code = 1, Said = share.Said + resolveLine };
+        foreach (var m in inBatch.Where(m => m.IsTest && shares.TryGetValue(m.Ticket, out var s) && s.Outcome == "failed"))
+            shares[m.Ticket] = shares[m.Ticket] with { Said = shares[m.Ticket].Said + $"\nthe tests of {m.What} were not run, since the batch's merged commit did not compile" };
+        if (pending.Count == 0) return Finish(output, spot, hooks, batch, shares, alone);
+        // The compile passed and tests are still to run: what it gave is kept, so a later go compiles nothing again, and each call
+        // that has its share already, a unity-recompile or one left out, reads it now instead of waiting for the tests.
+        Save(b => { b["phase"] = "tests"; KeepShares(b, shares, alone); });
+        using (Hold(spot.Main))
+            foreach (var m in members)
+                if (shares.TryGetValue(m.Ticket, out var s) && ReadObject(m.Ticket) is { } t && Text(t["batch"]) == id && Text(t["head"]) == m.Head && Text(t["phase"]) == "batched")
+                {
+                    t["phase"] = "done"; t["code"] = s.Code; t["said"] = s.Said; t["touched"] = clock().ToString("o");
+                    File.WriteAllText(m.Ticket, t.ToJsonString());
+                }
+        }
+        foreach (var m in pending)
+        {
+            // A call that left the queue meanwhile has no one to read its tests, so they are not run.
+            if (!(ReadObject(m.Ticket) is { } t && Text(t["phase"]) == "batched" && Text(t["batch"]) == id))
+            {
+                shares[m.Ticket] = new(1, $"{said}, yet {m.What} of {m.Worker} left the check queue before its tests ran", "left");
+                Save(b => KeepShares(b, shares, alone));
+                continue;
+            }
+            output.WriteLine($"the batch {Short(id)} runs the tests of {m.What} of {m.Worker} on its merged commit {Seven(throwaway)}, with no second compile");
+            var testSaid = new StringWriter();
+            var code = hooks.Tests is { } tests ? tests(testSaid, spot.Project, m.Args, hooks.Deadline) : 1;
+            if (hooks.Tests is null) testSaid.WriteLine("this nst runs no other call's tests in a batch");
+            output.Write(testSaid.ToString());
+            if (Released()) return Let();
+            if (code == Going) return Kept();
+            var ran = $"{said}, then ran the tests of {m.What} on that merged commit with no second compile";
+            if (code == 0)
+                shares[m.Ticket] = new(resolveFailed ? 1 : 0, $"{ran}: they passed on the batch's merged commit {Seven(throwaway)}\n{testSaid.ToString().Trim()}{(resolveFailed ? resolveLine : "")}", "passed");
+            else
+                alone[m.Ticket] = $"{ran}: it failed on the batch's merged commit {Seven(throwaway)}, which holds the other calls' commits too, so {Seven(m.Head)} of {m.Worker} runs again alone, on its own HEAD, in its turn, to tell whether the failure is its own\n{testSaid.ToString().Trim()}";
+            Save(b =>
+            {
+                KeepShares(b, shares, alone);
+                var kept = b["tests"] as JsonObject ?? new JsonObject();
+                kept[m.Ticket] = code == 0 ? "passed on the merged commit" : "failed on the merged commit, runs again alone";
+                if (kept.Parent is null) b["tests"] = kept;
+            });
+        }
         return Finish(output, spot, hooks, batch, shares, alone);
     }
 
@@ -340,7 +446,7 @@ public static partial class UnityActions
             foreach (var m in Members(batch))
             {
                 var share = alone.TryGetValue(m.Ticket, out var why) ? new BatchShare(1, why, "alone")
-                    : shares.TryGetValue(m.Ticket, out var s) ? s : new BatchShare(1, $"the batch {Short(id)} gave no share to {Seven(m.Head)} of {m.Worker}; call unity-recompile again", "failed");
+                    : shares.TryGetValue(m.Ticket, out var s) ? s : new BatchShare(1, $"the batch {Short(id)} gave no share to {Seven(m.Head)} of {m.Worker}; call {m.Action} again", "failed");
                 if (ReadObject(m.Ticket) is { } t && Text(t["batch"]) == id && Text(t["head"]) == m.Head && Text(t["phase"]) == "batched")
                 {
                     if (share.Outcome == "alone") { Reset(t); t["alone"] = true; t["note"] = why; }
@@ -348,7 +454,10 @@ public static partial class UnityActions
                     t["touched"] = now.ToString("o");
                     File.WriteAllText(m.Ticket, t.ToJsonString());
                 }
-                record.Add(new JsonObject { ["worker"] = m.Worker, ["head"] = m.Head, ["what"] = m.What, ["outcome"] = share.Outcome, ["code"] = share.Code, ["said"] = share.Said });
+                var call = new JsonObject { ["worker"] = m.Worker, ["head"] = m.Head, ["what"] = m.What, ["action"] = m.Action, ["outcome"] = share.Outcome, ["code"] = share.Code, ["said"] = share.Said };
+                // A unity-test call's tests: how they ended on the merged commit, or that they were not run there.
+                if (m.IsTest) call["tests"] = (batch["tests"] as JsonObject)?[m.Ticket] is { } ended ? Text(ended) : "not run on the merged commit";
+                record.Add(call);
             }
             var folder = BatchRecords(hooks.Queue);
             Directory.CreateDirectory(folder);
