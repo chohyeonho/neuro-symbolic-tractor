@@ -557,7 +557,9 @@ public static partial class ArtifactPublish
                         seen.Slugs.AddRange(SlugIn().Matches(said).Select(m => m.Groups[1].Value));
                         if (of == "create_from_type")
                             seen.Created.AddRange(ArtifactUrl().Matches(said).Select(m => m.Groups[1].Value)
-                                .Concat(IdIn().Matches(said).Select(m => m.Groups[1].Value)).Distinct());
+                                .Concat(IdIn().Matches(said).Select(m => m.Groups[1].Value))
+                                // A publish may name the artifact it made by the slug create_from_type returned, as upload_asset does.
+                                .Concat(SlugIn().Matches(said).Select(m => m.Groups[1].Value)).Distinct());
                     }
                 }
         }
