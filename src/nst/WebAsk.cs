@@ -4,7 +4,9 @@ using System.Text;
 
 namespace Nst;
 
-/// <summary>web-ask: a question to ChatGPT through the local chrome-macro bridge, chrome-macro.exe, whose chatgpt ask runs it in a
+/// <summary>web-ask: a question on the web (챗검). By default it is left to skim's codex relay (챗검 중계, relay.ps1), which nst starts
+/// when it does not run, as he decided on 2026-12-19: a 챗검 goes through skim to codex unless he says otherwise. Only a call that
+/// says brave goes to ChatGPT through the local chrome-macro bridge, chrome-macro.exe, whose chatgpt ask runs it in a
 /// chatgpt.com tab of the owner's Brave through the chrome-macro extension; nst calls the bridge as an outside program, as it calls gh
 /// or orca. The answer comes back as a file, and its full path to the session that asked, as tell sends a result document.</summary>
 /// <remarks>chrome-macro chatgpt ask &lt;questionFile&gt; &lt;answerFile&gt; waits for an idle chatgpt.com tab, up to 30 minutes, then
@@ -45,8 +47,22 @@ public static class WebAsk
     /// <summary>Whether the 챗검 relay runs; a field, so a check can put a stand-in in its place.</summary>
     internal static Func<bool> RelayRunning = () => OperatingSystem.IsWindows() && RelayLive();
 
-    [NstAction("web-ask", "ask ChatGPT a question through the local chrome-macro bridge's chatgpt ask, which runs it in a chatgpt.com tab of the owner's Brave, and get its answer as a file, so a fact on the web is checked instead of dropped or filled with could not check: question is the question file, a full path, such as C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt/MMdd_HHmm_검색 <title>.md; answer is the answer file beside it, ending in _답.md, whose folder exists and which is not there yet, nor a .fail.txt of it; nst finds chrome-macro.exe as the machine file's ChromeMacroProgram, else the one running, else the newest <build>\\bridge\\chrome-macro.exe under ChromeMacroBuilds, starts its chatgpt ask with the two files, detached and hidden, giving no model or thinking level, since chrome-macro takes none and its extension picks them itself before it sends, GPT-6.2 Sol at High and never Extra High in its builds since 2026-12-18, writing the .fail.txt and sending nothing when it cannot set them, so a model or level to change is changed in chrome-macro, not in nst, and returns at once with one line saying where the answer will be; once the answer file is written and stops growing, a detached nst sends its full path, as tell does, to the session that asked, the producer or the consumer tab it came from, as one line in its input; when chrome-macro writes a .fail.txt beside it instead, that line names the .fail.txt and says the ask failed; and when the ask ends with neither, or none comes within WebAskWaitMs, the line says no answer came; but when the 챗검 relay runs, an Orca tab titled 챗검 중계 or a powershell whose command line names relay.ps1, and the question lies in the folder it watches, the machine file's WebAskRelayFolder, else C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt, named as the relay asks, MMdd_HHmm_ at its start and not ending in _답.md, with the answer named <question>_답.md beside it, chrome-macro is not called, so the question is asked once: the relay asks it through codex with GPT-6.2 Sol, High, the line says 챗검 중계가 GPT-6.2 Sol High로 묻는다, and the detached nst hands the answer's path on once it is written and stops growing to the consumer tab that asked, while the producer, whom the relay tells itself, is not told again; refused in one line when the question file or the answer file's folder is missing or no chrome-macro.exe is found, naming the places tried", 3)]
-    public static int Run(TextWriter output, string question, string answer)
+    /// <summary>Starts the 챗검 relay that watches the folder given, and returns null, or why it could not; a field, so a check can
+    /// put a stand-in in its place and no real tab opens.</summary>
+    internal static Func<string, string?> RelayStart = folder => OperatingSystem.IsWindows() ? RelayOpen(folder) : "the relay runs in an Orca tab on Windows only";
+
+    /// <summary>The word that, as web-ask's third input, takes the chrome-macro (Brave) path; without it a question goes to the
+    /// codex relay, as he decided on 2026-12-19: a 챗검 goes through skim to codex unless he says otherwise.</summary>
+    internal const string BraveWord = "brave";
+
+    /// <summary>The mutex one web-ask holds while it looks for the relay and starts it, so two calls never start two relays.</summary>
+    const string RelayGate = @"Local\nst-web-ask-relay";
+
+    /// <summary>How long a web-ask waits for another one's look and start before it goes on by itself.</summary>
+    static readonly TimeSpan RelayGateWait = TimeSpan.FromSeconds(60);
+
+    [NstAction("web-ask", "ask a question on the web (챗검) and get its answer as a file, so a fact on the web is checked instead of dropped or filled with could not check; it goes to skim's codex relay (챗검 중계) unless the call says brave, since a 챗검 goes to the codex relay unless 현호님 says otherwise: question is the question file, a full path, C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt/MMdd_HHmm_검색 <title>.md; answer is the answer file beside it, <question>_답.md, whose folder exists and which is not there yet, nor a .fail.txt of it; brave is left out, or given as brave only when 현호님 said to ask through Brave; without it the question must lie in the folder the relay watches, the machine file's WebAskRelayFolder, else C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt, named as the relay asks, MMdd_HHmm_ at its start, ending in .md and not in _답.md, with the answer named <question>_답.md beside it, and any other is refused in one line naming the folder and the names to fix it to, nothing sent and chrome-macro never called; when the relay runs, an Orca tab titled 챗검 중계 or a powershell whose command line names relay.ps1, the question is left to it, and when it does not run nst starts it first, that folder's relay.ps1 in a new Orca tab titled 챗검 중계, one web-ask at a time so no two start it, and then leaves the question to it, or, when it cannot start it, sends nothing and fails in one line saying why; the relay asks through codex with GPT-6.2 Sol, High, the line says 챗검 중계가 GPT-6.2 Sol High로 묻는다, and a detached nst hands the answer's path on, once it is written and stops growing, to the consumer tab that asked, while the producer, whom the relay tells itself, is not told again; with brave the question goes to ChatGPT through the local chrome-macro bridge's chatgpt ask instead, which runs it in a chatgpt.com tab of the owner's Brave: nst finds chrome-macro.exe as the machine file's ChromeMacroProgram, else the one running, else the newest <build>\\bridge\\chrome-macro.exe under ChromeMacroBuilds, starts its chatgpt ask with the two files, detached and hidden, giving no model or thinking level, since chrome-macro takes none and its extension picks them itself before it sends, GPT-6.2 Sol at High and never Extra High in its builds since 2026-12-18, writing the .fail.txt and sending nothing when it cannot set them, so a model or level to change is changed in chrome-macro, not in nst, and returns at once with one line saying where the answer will be; once the answer file is written and stops growing, a detached nst sends its full path, as tell does, to the session that asked, the producer or the consumer tab it came from, as one line in its input; when chrome-macro writes a .fail.txt beside it instead, that line names the .fail.txt and says the ask failed; and when the ask ends with neither, or none comes within WebAskWaitMs, the line says no answer came; and with brave a question the running relay would ask too, one in its folder under its naming, is refused, so it is asked once; refused in one line when the question file or the answer file's folder is missing, when brave is any other word, or when with brave no chrome-macro.exe is found, naming the places tried", 3)]
+    public static int Run(TextWriter output, string question, string answer, string brave = "")
     {
         string asked, answered;
         try { (asked, answered) = (Path.GetFullPath(question.Trim()), Path.GetFullPath(answer.Trim())); }
@@ -56,8 +72,18 @@ public static class WebAsk
         if (folder is null || !Directory.Exists(folder)) { output.WriteLine($"nst: the answer file's folder {folder} does not exist"); return 1; }
         if (File.Exists(answered)) { output.WriteLine($"nst: the answer file {answered} is there already, so a new answer could not be told from it; name a new one"); return 1; }
         if (Fails(answered).FirstOrDefault(File.Exists) is { } stale) { output.WriteLine($"nst: the failure file {stale} of an earlier ask is there already, so a new failure could not be told from it; name a new answer file"); return 1; }
-        if (!OperatingSystem.IsWindows()) { output.WriteLine("nst: web-ask runs the Windows chrome-macro bridge, chrome-macro.exe, so it runs on Windows only"); return 1; }
-        if (Relayed(asked, answered, RelayFolder(), RelayRunning)) return Relay(output, asked, answered);
+        if (!OperatingSystem.IsWindows()) { output.WriteLine("nst: web-ask leaves a question to the 챗검 relay in an Orca tab, or with brave runs the Windows chrome-macro bridge, chrome-macro.exe, so it runs on Windows only"); return 1; }
+        (bool Brave, bool Started, string? Refused) routed;
+        using (var gate = new Mutex(false, RelayGate))
+        {
+            bool held;
+            try { held = gate.WaitOne(RelayGateWait); }
+            catch (AbandonedMutexException) { held = true; }
+            try { routed = Route(asked, answered, brave, RelayFolder(), RelayRunning, RelayStart); }
+            finally { if (held) gate.ReleaseMutex(); }
+        }
+        if (routed.Refused is { } refused) { output.WriteLine(refused); return 1; }
+        if (!routed.Brave) return Relay(output, asked, answered, routed.Started);
         var (program, tried) = Program();
         if (program is null) { output.WriteLine($"nst: no chrome-macro.exe found: tried {tried}"); return 1; }
         string[] words = ["chatgpt", "ask", asked, answered];
@@ -126,29 +152,90 @@ public static class WebAsk
     internal static string RelayFolder() =>
         Settings.Machine().TryGetValue(RelayFolderKey, out var given) && given.FirstOrDefault(p => p.Trim().Length > 0) is { } set ? Settings.Full(set.Trim()) : RelayFolderDefault;
 
-    /// <summary>Whether the 챗검 relay asks this question itself, so chrome-macro is not to: the question lies in folder, the one the
-    /// relay watches, its name starts as MMdd_HHmm_, ends in .md and not _답.md, the answer is the file the relay writes for it, the
-    /// question's name with _답.md in place of .md, beside it, and running says the relay runs; running is asked only when the rest
-    /// holds.</summary>
-    internal static bool Relayed(string asked, string answered, string folder, Func<bool> running)
+    /// <summary>Which way a web-ask goes, sending nothing itself: to the codex relay unless brave says brave. Without brave, a
+    /// question the relay does not ask, by RelayUnfit, is refused; else it is left to the relay when running says it runs, and when
+    /// it does not start is called with folder, the question left to the relay it started (Started) or the call refused with why it
+    /// could not start. With brave it goes to chrome-macro (Brave), refused only when the running relay would ask it too. Refused is
+    /// the one line to print, null when the call goes on; running and start are asked only when the rest holds.</summary>
+    internal static (bool Brave, bool Started, string? Refused) Route(string asked, string answered, string brave, string folder, Func<bool> running, Func<string, string?> start)
+    {
+        var word = brave.Trim().TrimStart('-');
+        var byBrave = word.Equals(BraveWord, StringComparison.OrdinalIgnoreCase);
+        if (brave.Trim().Length > 0 && !byBrave)
+            return (false, false, $"nst: web-ask sent nothing: its third input is {BraveWord} or nothing, not {ChatWindow.Line(brave.Trim())}; leave it out for the codex relay ({RelayTab}), and give {BraveWord} only when 현호님 said to ask through Brave");
+        if (byBrave)
+            return RelayOwn(asked, folder) && running()
+                ? (false, false, $"nst: web-ask sent nothing: with {BraveWord} the question {asked} would be asked twice, since the running 챗검 relay asks every {RelayNameForm} question in {folder} itself; leave {BraveWord} out, or keep a question for Brave outside {folder}")
+                : (true, false, null);
+        if (RelayUnfit(asked, answered, folder) is { } unfit) return (false, false, unfit);
+        if (running()) return (false, false, null);
+        return start(folder) is { } why
+            ? (false, false, $"nst: web-ask sent nothing: the 챗검 relay ({RelayTab}, {RelayScript}) does not run and nst could not start it: {ChatWindow.Line(why)}; chrome-macro is not called without {BraveWord}")
+            : (false, true, null);
+    }
+
+    /// <summary>How the relay's question names are told in a line.</summary>
+    const string RelayNameForm = "MMdd_HHmm_<title>.md";
+
+    /// <summary>Whether the relay asks this question itself once it runs: it lies in folder, the one the relay watches, and its name
+    /// starts as MMdd_HHmm_, ends in .md and not in _답.md, as relay.ps1 picks its questions.</summary>
+    internal static bool RelayOwn(string asked, string folder)
     {
         static string Bare(string path) => Path.GetFullPath(path).TrimEnd('\\', '/');
         try
         {
             if (Path.GetDirectoryName(Path.GetFullPath(asked)) is not { } at || !string.Equals(Bare(at), Bare(folder), StringComparison.OrdinalIgnoreCase)) return false;
             var name = Path.GetFileName(asked);
-            if (!RelayName.IsMatch(name) || !name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_답.md", StringComparison.OrdinalIgnoreCase)) return false;
-            var full = Path.GetFullPath(asked);
-            if (!string.Equals(Path.GetFullPath(answered), full[..^3] + "_답.md", StringComparison.OrdinalIgnoreCase)) return false;
+            return RelayName.IsMatch(name) && name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && !name.EndsWith("_답.md", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
-        return running();
     }
 
-    /// <summary>Hands the question to the 챗검 relay, which asks it itself: chrome-macro is not called; the waiter hands the answer's
+    /// <summary>Null when the relay asks this question and writes this answer, else the one line that refuses it, naming the folder
+    /// and the question and answer names to fix it to: the question is the relay's own, by RelayOwn, and the answer is the file the
+    /// relay writes for it, the question's name with _답.md in place of .md, beside it.</summary>
+    internal static string? RelayUnfit(string asked, string answered, string folder)
+    {
+        string stem;
+        try { stem = Path.GetFileNameWithoutExtension(asked); }
+        catch (ArgumentException) { stem = ""; }
+        if (stem.EndsWith("_답", StringComparison.Ordinal)) stem = stem[..^2];
+        if (!RelayName.IsMatch(stem)) stem = DateTime.Now.ToString("MMdd_HHmm", System.Globalization.CultureInfo.InvariantCulture) + "_" + (stem.Length > 0 ? stem : "검색 <title>");
+        var (fixedQuestion, fixedAnswer) = (Path.Combine(folder, stem + ".md"), Path.Combine(folder, stem + "_답.md"));
+        if (RelayOwn(asked, folder))
+        {
+            try { if (string.Equals(Path.GetFullPath(answered), Path.GetFullPath(fixedAnswer), StringComparison.OrdinalIgnoreCase)) return null; }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { }
+            return $"nst: web-ask sent nothing: the codex relay ({RelayTab}) writes the answer of {asked} to {fixedAnswer}, not to {answered}; name the answer {fixedAnswer}";
+        }
+        return $"nst: web-ask sent nothing: without {BraveWord} a question goes to the codex relay ({RelayTab}), which asks only a question in {folder} named {RelayNameForm}, not ending in _답.md, and {asked} is not one; name the question {fixedQuestion} and the answer {fixedAnswer}, and give {BraveWord} as the third input only when 현호님 said to ask through Brave";
+    }
+
+    /// <summary>Starts the 챗검 relay: folder's relay.ps1 in a new Orca tab titled 챗검 중계, in the Orca workspace folder stands in;
+    /// null once Orca named the tab's terminal, else why none started. The caller looked first that none runs.</summary>
+    [SupportedOSPlatform("windows")]
+    static string? RelayOpen(string folder)
+    {
+        var script = Path.Combine(folder, RelayScript);
+        if (!File.Exists(script)) return $"no {script}";
+        try
+        {
+            var orca = OrcaCli.Of(Settings.Machine());
+            var place = OrcaPlaces.Of(orca, folder);
+            var made = orca.Call("terminal", "create", "--worktree", "path:" + OrcaPlaces.Slash(place), "--title", RelayTab, "--command", $"& '{script.Replace("'", "''")}'", "--shell", "powershell.exe");
+            var handle = made["terminal"] is System.Text.Json.Nodes.JsonObject t ? OrcaCli.Text(t, "handle") : "";
+            if (handle.Length == 0) return $"orca terminal create named no terminal for the {RelayTab} tab";
+            try { orca.Call("terminal", "rename", "--terminal", handle, "--title", RelayTab); }
+            catch (InvalidOperationException) { }
+            return null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { return e.Message; }
+    }
+
+    /// <summary>Hands the question to the 챗검 relay, which asks it itself, started says nst started it just now: chrome-macro is not called; the waiter hands the answer's
     /// path on to a consumer tab that asked, and to the producer not, since the relay tells the producer itself.</summary>
     [SupportedOSPlatform("windows")]
-    static int Relay(TextWriter output, string asked, string answered)
+    static int Relay(TextWriter output, string asked, string answered, bool started)
     {
         string told;
         var asker = Asker();
@@ -161,7 +248,7 @@ public static class WebAsk
             }
             catch (System.ComponentModel.Win32Exception e) { told = $"; the nst that waits for it did not start ({e.Message}), so read the answer file yourself"; }
         else told = "; no nst agent session runs above this call, so nst tells no one of it: the relay tells the producer, or read the answer file yourself";
-        output.WriteLine($"web-ask: 챗검 중계가 GPT-6.2 Sol High로 묻는다: the 챗검 relay ({RelayTab}, {RelayScript}) watches {Path.GetDirectoryName(asked)} and asks {asked} through codex itself, so chrome-macro is not called and the question is asked once; the answer will be {answered}{told}");
+        output.WriteLine($"web-ask: 챗검 중계가 GPT-6.2 Sol High로 묻는다: the 챗검 relay ({RelayTab}, {RelayScript}){(started ? ", which did not run and nst started just now in a new Orca tab," : "")} watches {Path.GetDirectoryName(asked)} and asks {asked} through codex itself, so chrome-macro is not called and the question is asked once; the answer will be {answered}{told}");
         return 0;
     }
 
