@@ -132,6 +132,9 @@
     <NstSetting Include="SkimFolder" Value="tools/skim" />
     <NstSetting Include="SkimTests" Value="tools/skim/tests/Skim.Tests" />
     <NstSetting Include="SkimStamp" Value="tools/skim/bin/out/skim.commit" />
+    <!-- A skim-deploy run goes on in a detached nst past the call that starts it, its record and log in skim-deploy beside the machine
+         file; there each program it runs, such as the dotnet test of the skim tests, may take SkimDeployStepMs, not one call's cap. -->
+    <NstSetting Include="SkimDeployStepMs" Value="3600000" />
     <AssemblyMetadata Include="@(NstSetting)" />
   </ItemGroup>
 </Project>

@@ -504,18 +504,23 @@ public static class RepoActions
     /// <summary>Runs program with args in the current folder, with no shell, and returns its exit code and all it printed.</summary>
     static (int Code, string Text) Run(string program, IReadOnlyList<string> args) => Run(program, args, Environment.CurrentDirectory);
 
+    /// <summary>How long one program Run starts may take: one tool call's cap, unless a process that is no tool call, such as
+    /// skim-deploy's run in the background, sets its own for every program it runs.</summary>
+    internal static int TimeoutMs { get; set; } = Settings.Positive("EngineToolTimeoutMs");
+
     /// <summary>Runs program with args in folder, with no shell, and returns its exit code and all it printed.</summary>
     internal static (int Code, string Text) Run(string program, IReadOnlyList<string> args, string folder)
     {
-        var (code, said, error) = Proc.Run(program, args, folder, Settings.Positive("EngineToolTimeoutMs"), new UTF8Encoding(false));
+        var (code, said, error) = Proc.Run(program, args, folder, TimeoutMs, new UTF8Encoding(false));
         return (code, (said + error).TrimEnd());
     }
 
-    /// <summary>Prints the last lines of text that fit the output caps, since a build or a push says how it ended last.</summary>
-    internal static void Print(TextWriter output, string text)
+    /// <summary>Prints the last lines of text that fit the output caps, since a build or a push says how it ended last; reserve
+    /// keeps that many lines free for what the caller prints around them.</summary>
+    internal static void Print(TextWriter output, string text, int reserve = 0)
     {
         var lines = text.ReplaceLineEndings("\n").Split('\n');
-        var (room, chars) = (Actions.MaxOutputLines - Actions.ReasonLines - 1, Actions.MaxOutputChars - Actions.ReasonChars - 100);
+        var (room, chars) = (Actions.MaxOutputLines - Actions.ReasonLines - 1 - reserve, Actions.MaxOutputChars - Actions.ReasonChars - 100 - reserve * 200);
         var kept = new List<string>();
         var used = 0;
         for (var i = lines.Length - 1; i >= 0 && kept.Count < room && used + lines[i].Length + 1 <= chars; i--)
