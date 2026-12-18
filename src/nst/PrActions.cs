@@ -195,7 +195,7 @@ public static class PrActions
         return null;
     }
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him, and that from a repository whose wiki folder's _index.md, the one whose front matter names it by a repo: line, holds a line pr: open-now in that front matter too, the PR opens at once, ready, with no tick of his, and the entry develop에 합치는 PR: and the title goes under 추천대로 하고 있는 것 as decide's does, its options 열어서 develop에 합친다 (taken) and 합치지 않는다(닫는다), each with the PR's link and the body's, so a tick of the other later is work to carry out, and the last line printed names the PR's number and address: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space, else of the one folder there whose _index.md front matter has a line repo: and its name, more than one such folder refused by name; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him, and that from a repository whose wiki folder's _index.md, the one whose front matter names it by a repo: line, holds a line pr: open-now in that front matter too, the PR opens at once, ready, with no tick of his and no entry for him, recorded inner with the PR's link and the body's, and the last line printed names the PR's number and address: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space, else of the one folder there whose _index.md front matter has a line repo: and its name, more than one such folder refused by name; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
     public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
@@ -238,24 +238,26 @@ public static class PrActions
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: the draft opened, but it could not be recorded inner: " + ChatWindow.Line(e.Message)); return 1; }
             return 0;
         }
-        return Requested(output, list, home, repo, branch, title, linked, bodyFile, DateTime.Now, OpenReady);
+        return Requested(output, list, home, repo, branch, title, linked, bodyFile, DateTime.Now, OpenReady, Decide.WorkingDocument());
     }
 
-    /// <summary>The title of the entry a PR opened at once gets under 추천대로 하고 있는 것, before the PR title.</summary>
+    /// <summary>The title of the inner record a PR opened at once gets, before the PR title.</summary>
     static string Merging => $"{Base}에 합치는 PR: ";
 
-    /// <summary>The option taken for a PR opened at once, and the one he may tick instead.</summary>
+    /// <summary>The option taken for a PR opened at once, and the one not taken.</summary>
     static string MergeWords => $"열어서 {Base}에 합친다";
     const string CloseWords = "합치지 않는다(닫는다)";
 
     /// <summary>What draft-request does once its branch stands on origin, outside a tool repository's folder: when repo's wiki
-    /// _index.md says pr: open-now (OpensNow), open opens the PR at once and the decision goes into list under 추천대로 하고 있는 것
-    /// by Decide.Keep, as decide's does, its options 열어서 develop에 합친다 (taken) and 합치지 않는다(닫는다), each with the PR's link and
-    /// the body's, and the last line printed names the PR's number and address; else the entry PR 초안 열기: under 체크해야 진행되는 것
-    /// waits on his tick, as before.</summary>
+    /// _index.md says pr: open-now (OpensNow), open opens the PR at once and nothing goes into list, since merging a PR is no
+    /// judgement of his: the record, 열어서 develop에 합친다 (taken) and 합치지 않는다(닫는다), each with the PR's link and the body's, is
+    /// kept inner by Decide.Keep, in decisions-internal.md and under ## 속 사정 결정 of document when given, as a tool repository's
+    /// is, and the last line printed names the PR's number and address; else the entry PR 초안 열기: under 체크해야 진행되는 것 waits on
+    /// his tick, as before.</summary>
     /// <param name="open">Opens the PR of branch in repo with title and the body file, ready, and says its address, or why not.</param>
+    /// <param name="document">The result document of the order worked in the folder, null when none.</param>
     public static int Requested(TextWriter output, string list, string home, string repo, string branch, string title, string linked, string bodyFile, DateTime at,
-        Func<string, string, string, string, (bool Ok, string Said)> open)
+        Func<string, string, string, string, (bool Ok, string Said)> open, string? document = null)
     {
         // The description is what he reads and clicks: the branch opens its compare view, the body file opens itself. The option
         // lines stay plain, as OpenOption reads them when settle carries his tick out.
@@ -266,8 +268,8 @@ public static class PrActions
         var fileLink = $"[{BodyWords}](<file:///{bodyFile.Replace('\\', '/')}>)";
         if (OpensNow(home, repo))
         {
-            // His wiki says this repository's PRs open and merge with no tick of his, so the PR opens now and the decision goes where
-            // he can look back at it and tick the other option, never inner.
+            // His wiki says this repository's PRs open and merge with no tick of his, so the PR opens now and its record stays
+            // inner: his list holds judgements only, never a line per merged PR.
             var (ok, said) = open(repo, branch, title, bodyFile);
             if (!ok) { output.WriteLine($"nst: the {IndexFile} of {repo}'s wiki folder says {PrKey}: {OpenNowValue}, so the PR of {branch} was to open at once, but {said}; nothing was written"); return 1; }
             var url = said.Trim();
@@ -275,13 +277,17 @@ public static class PrActions
             var pr = number is not null ? $"[PR {number}]({Target(url)})" : $"[PR]({Target(url)})";
             var links = $"({pr}, {wiki ?? fileLink})";
             var decision = new Decide.Decision(Merging + linked, $"{MergeWords} {links}", [$"{CloseWords} {links}"],
-                $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 PR을, 위키 {IndexFile}의 {PrKey}: {OpenNowValue}에 따라 체크를 기다리지 않고 바로 열었습니다. 컴파일이 통과하면 합칩니다",
-                [$"PR이 열려 있고 컴파일이 통과하면 {Base}에 합쳐집니다", $"PR이 닫히고 {Base}는 그대로입니다"]);
+                $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 PR을, 위키 {IndexFile}의 {PrKey}: {OpenNowValue}에 따라 체크를 기다리지 않고 바로 열었습니다. 컴파일이 통과하면 합칩니다");
             var opened = $"nst opened PR {number ?? "?"} {url}";
-            try { output.WriteLine(Decide.Keep([decision], at, null, list)[0].Said()); }
+            try
+            {
+                var kept = Decide.Keep([decision], at, document, list, tool: true)[0];
+                output.WriteLine($"nst kept this out of his decision list, since {PrKey}: {OpenNowValue} opens the PR with no tick of his, and wrote it in {kept.Where} under ## {Decide.InnerSection}:");
+                foreach (var line in kept.Lines) output.WriteLine(line);
+            }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
-                output.WriteLine($"nst: the PR opened, but it could not be written into {list}: {ChatWindow.Line(e.Message)}");
+                output.WriteLine($"nst: the PR opened, but it could not be recorded inner: {ChatWindow.Line(e.Message)}");
                 output.WriteLine(opened);
                 return 1;
             }
