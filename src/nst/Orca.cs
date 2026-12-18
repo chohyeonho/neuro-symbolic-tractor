@@ -759,6 +759,8 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
             try { text = System.IO.File.ReadAllText(line).ReplaceLineEndings("\n").Trim(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { text = "(nst could not read it: " + e.Message + ")"; }
             journal.Put(r with { State = OrderState.Done, Report = line, Result = text.Length > 4000 ? text[..4000] + " ..." : text, Reported = true });
+            // The worktrees its workers left go on the chain's next step, a second from now, not SweepMs later.
+            swept = DateTime.MinValue;
         }
     }
 }
