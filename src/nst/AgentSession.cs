@@ -516,8 +516,9 @@ public static partial class AgentSession
     static bool IsWorker(string role) => role == AgentPanes.WorkerRole;
 
     /// <summary>What a consumer's turn that called no tool is sent back with: the message is the work to do now; null lets any other turn end.</summary>
+    /// <remarks>A message of a worktree sweep's notes alone hands no work, so a turn on it may end with no tool (order 247).</remarks>
     public static string? ConsumerTurn(IReadOnlyList<ToolCall> calls, string reply, string message) =>
-        calls.Count > 0 ? null
+        calls.Count > 0 || OrcaWorkerRecords.OnlySweepNotes(message) ? null
             : "nst: the message you answered is the work handed to you to do now, not a readiness check, and you called no tool on it. Start it at once with your tools and carry it to its end: when it is done, write the result document and send its full path to the producer with tell.";
 
     /// <summary>Sets up the producer on window in the Orca terminal handle as the agents' session of folder: it takes the session's
@@ -600,7 +601,8 @@ public static partial class AgentSession
                 {
                     try
                     {
-                        foreach (var note in OrcaWorkerRecords.Finished(orca, files, session)) deliver(note);
+                        // Only the notes of worktrees whose worker this main hired come to it, whichever process's sweep found them.
+                        foreach (var note in OrcaWorkerRecords.Finished(orca, files, session, mine: p => p == parent)) deliver(note);
                         said = null;
                     }
                     catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)

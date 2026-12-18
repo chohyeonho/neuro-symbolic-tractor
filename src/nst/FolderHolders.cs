@@ -194,30 +194,73 @@ public static class KeptNotes
     /// <summary>The file of the notes in the state folder state.</summary>
     public static string FileIn(string state) => Path.Combine(state, "worktree-notes.json");
 
-    /// <summary>Whether note for path is new: true, and kept as the last note for path, when it differs from the one kept for it.</summary>
-    public static bool Fresh(string state, string path, string note) => Change(state, notes =>
+    /// <summary>The key of the notes waiting for their tab, which no worktree path takes.</summary>
+    const string Waiting = "@waiting";
+
+    /// <summary>Posts note about the worktree at path to the tab to, a worker's parent label, for that tab's process to take, and says
+    /// whether it did. With once, a note whose form, its numbers aside, was posted for path before, by any sweep of any process, is not
+    /// posted again, so a note said, then another, then the first once more as the why flips back, is said once; a count or time that
+    /// moves while a worker writes files does not make it new. A store that cannot be locked or read posts nothing and returns true,
+    /// so the sweep that made the note still prints it, and a kept note is tried again on the next sweep.</summary>
+    public static bool Post(string state, string path, string to, string note, bool once) => Change(state, notes =>
     {
         var key = Key(path);
-        if (notes[key] is JsonValue v && v.TryGetValue<string>(out var last) && last == note) return false;
-        notes[key] = note;
+        var form = Form(note);
+        // A store an nst before order 247 wrote holds the last note as a string for each path.
+        var said = notes[key] switch
+        {
+            JsonArray a => a,
+            JsonValue v when v.TryGetValue<string>(out var last) => new JsonArray(Form(last)),
+            _ => [],
+        };
+        if (once && said.Any(n => n is JsonValue s && s.TryGetValue<string>(out var f) && f == form)) return false;
+        if (once) said.Add(form);
+        notes[key] = said.DeepClone();
+        var waiting = notes[Waiting] as JsonArray ?? [];
+        waiting.Add(new JsonObject { ["to"] = to, ["note"] = note });
+        notes[Waiting] = waiting.DeepClone();
         return true;
-    });
+    }, locked: false);
 
-    /// <summary>Drops the note kept for path, once the worktree is gone, so a later one there is said again.</summary>
-    public static void Forget(string state, string path) => Change(state, notes => notes.Remove(Key(path)));
+    /// <summary>Takes out the notes posted to a tab mine names, oldest first, for that tab's process to say; none when the store cannot be read.</summary>
+    public static IReadOnlyList<string> Take(string state, Func<string, bool> mine)
+    {
+        var taken = new List<string>();
+        Change(state, notes =>
+        {
+            if (notes[Waiting] is not JsonArray waiting) return false;
+            var left = new JsonArray();
+            foreach (var item in waiting)
+            {
+                var to = item?["to"]?.GetValue<string>() ?? "";
+                if (mine(to) && item?["note"]?.GetValue<string>() is { } note) taken.Add(note);
+                else left.Add(item?.DeepClone());
+            }
+            if (taken.Count == 0) return false;
+            notes[Waiting] = left;
+            return true;
+        }, locked: false);
+        return taken;
+    }
+
+    /// <summary>A note with each run of digits as #, so a note that differs only in a count or a time has the form of the other.</summary>
+    static string Form(string note) => System.Text.RegularExpressions.Regex.Replace(note, "[0-9]+", "#");
+
+    /// <summary>Drops what was said for path, once the worktree is gone, so a later one there is said again.</summary>
+    public static void Forget(string state, string path) => Change(state, notes => notes.Remove(Key(path)), locked: false);
 
     static string Key(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)).Replace('\\', '/').ToLowerInvariant();
 
     /// <summary>Runs change on the notes under a lock file other nst processes wait on, writing them back when it returns true; a store
     /// that cannot be locked or read within a few seconds counts as empty and is not written, so the note is said.</summary>
-    static bool Change(string state, Func<JsonObject, bool> change)
+    static bool Change(string state, Func<JsonObject, bool> change, bool locked)
     {
         var file = FileIn(state);
         try
         {
             Directory.CreateDirectory(state);
             using var held = Lock(file + ".lock");
-            if (held is null) return change([]);
+            if (held is null) return !locked;
             JsonObject notes;
             try { notes = File.Exists(file) ? JsonNode.Parse(File.ReadAllText(file)) as JsonObject ?? [] : []; }
             catch (JsonException) { notes = []; }
@@ -227,7 +270,7 @@ public static class KeptNotes
             File.Move(temp, file, overwrite: true);
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return change([]); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return !locked; }
     }
 
     static FileStream? Lock(string file)
@@ -235,7 +278,9 @@ public static class KeptNotes
         for (var i = 0; i < 50; i++)
         {
             try { return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
-            catch (IOException) { Thread.Sleep(100); }
+            // A lock file another process holds, or one it closed whose deletion is still pending, which Windows refuses as access
+            // denied, is waited on; before order 247 the second fell through as an unreadable store, and its note was said again.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
         return null;
     }

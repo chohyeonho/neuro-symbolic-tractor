@@ -478,8 +478,13 @@ public static class OrcaWorkerRecords
     /// swept in place of Orca's workspaces folder, as for a check in a scratch folder. Returns a note per worktree removed and per one
     /// kept, with why. Another process's sweep running meanwhile, as the producer's and each consumer main's run every SweepMs, leaves
     /// this one with no note, since that sweep goes over the same worktrees now.</summary>
-    public static IReadOnlyList<string> Finished(IOrca orca, AgentFiles files, string session, string? sweptLeft = null, string? workspaces = null) =>
-        TryFinished(orca, files, session, sweptLeft, workspaces) ?? [];
+    /// <remarks>Each note goes to the tab that hired the worktree's worker, as its record names it, or to the producer when no record does: it
+    /// is posted in worktree-notes.json, addressed to that tab, and a kept note is posted once for its worktree, its numbers aside, so
+    /// no sweep of any process posts it again, while one made under Fresh ago is posted to no one. With mine, the sweep of a process
+    /// running for tabs mine names, it returns the notes posted to those tabs by any sweep, this one or another process's, taking them
+    /// out; with no mine, as for worktree-sweep, it returns the notes this sweep posted, leaving them for their tabs too.</remarks>
+    public static IReadOnlyList<string> Finished(IOrca orca, AgentFiles files, string session, string? sweptLeft = null, string? workspaces = null, Func<string, bool>? mine = null) =>
+        TryFinished(orca, files, session, sweptLeft, workspaces, mine) ?? (mine is null ? [] : KeptNotes.Take(State(session), mine));
 
     /// <summary>The file in nst's state folder every sweep of finished worktrees holds open, shared with no one, while it runs, so the
     /// producer, each consumer main and a worktree-sweep call never sweep at once nor clear the same worktree twice; the system lets
@@ -498,10 +503,15 @@ public static class OrcaWorkerRecords
     }
 
     /// <summary>Finished, under the sweep lock; null when another sweep holds it, so nothing was swept.</summary>
-    public static IReadOnlyList<string>? TryFinished(IOrca orca, AgentFiles files, string session, string? sweptLeft = null, string? workspaces = null)
+    public static IReadOnlyList<string>? TryFinished(IOrca orca, AgentFiles files, string session, string? sweptLeft = null, string? workspaces = null, Func<string, bool>? mine = null)
     {
-        using var held = SweepLock(session);
-        return held is null ? null : Sweeping(orca, files, session, sweptLeft, workspaces);
+        IReadOnlyList<string> said;
+        using (var held = SweepLock(session))
+        {
+            if (held is null) return null;
+            said = Sweeping(orca, files, session, sweptLeft, workspaces);
+        }
+        return mine is null ? said : KeptNotes.Take(State(session), mine);
     }
 
     static IReadOnlyList<string> Sweeping(IOrca orca, AgentFiles files, string session, string? sweptLeft, string? workspaces)
@@ -510,7 +520,8 @@ public static class OrcaWorkerRecords
         var root = workspaces ?? Workspaces;
         var swept = sweptLeft ?? SweptLeft(session);
         var pointed = Pointed(session);
-        var delivered = Delivered(session);
+        var records = Records(session);
+        var delivered = records.Where(r => r.Delivered).ToList();
         var listed = OrcaCli.Items(orca.Call("worktree", "list"), "worktrees").Select(w => OrcaCli.Text(w, "path")).Where(p => p.Length > 0).ToList();
         // A worktree git knows that Orca does not list, as one Orca lost track of, is swept too, by its main checkout's git.
         var places = listed.Select(p => (Path: p, Main: (string?)null)).Concat(GitOnly(listed, root)).ToList();
@@ -518,6 +529,8 @@ public static class OrcaWorkerRecords
         {
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (!name.StartsWith(WorkerLead, StringComparison.Ordinal) || !Under(path, root)) continue;
+            // Its notes go to the tab that hired its worker, the consumer main or the producer its record names, else to the producer.
+            var to = records.LastOrDefault(r => r.Worktree is { } w && OrcaPlaces.Same(w, path))?.Parent is { Length: > 0 } hirer ? hirer : ProducerParent;
             // A worker whose answer was delivered has its agent ended and its tab closed first, even while its claude still runs.
             var answered = new HashSet<string>(StringComparer.Ordinal);
             foreach (var r in delivered.Where(r => r.Worktree is { } w && OrcaPlaces.Same(w, path)))
@@ -532,7 +545,7 @@ public static class OrcaWorkerRecords
             (string? Why, string? Holds) Judge()
             {
                 if (pointed.FirstOrDefault(p => OrcaPlaces.Same(p.Folder, path) || Under(p.Folder, path)) is { Folder.Length: > 0 } by) return (by.Why, null);
-                if (Directory.Exists(path) && DateTime.Now - Directory.GetCreationTime(path) < Fresh) return ($"it was made under {Fresh.TotalMinutes:0} minutes ago, so its worker may be starting", null);
+                if (Directory.Exists(path) && DateTime.Now - Directory.GetCreationTime(path) < Fresh) return (Young, null);
                 // A tab whose worker's answer was delivered is no agent at work, though its claude may still run.
                 if (OrcaWorktrees.Terminals(orca, path).FirstOrDefault(t => t.Agent.Length > 0 && !answered.Contains(t.Handle)) is { } agent) return ($"an agent runs in its tab {agent.Handle}", null);
                 if (Directory.Exists(path) && Works(files, path)) return ("an nst agent session works on its task", null);
@@ -554,7 +567,9 @@ public static class OrcaWorkerRecords
             try
             {
                 var (why, holds) = Judge();
-                if (why is not null) { Say(notes, session, path, $"nst: kept the finished-worktree candidate {path}: {why}"); continue; }
+                // A worktree made under Fresh ago is said to no one: its worker is starting, and nothing is to be done about it.
+                if (why == Young) continue;
+                if (why is not null) { Say(notes, session, path, to, $"nst: kept the finished-worktree candidate {path}: {why}"); continue; }
                 if (holds is not null)
                 {
                     // An old worker worktree no tab, open order or undelivered worker record uses is cleared as an ended order's is: the
@@ -564,9 +579,9 @@ public static class OrcaWorkerRecords
                     {
                         KeptNotes.Forget(State(session), path);
                         ForgetNotes(session, path);
-                        notes.Add($"nst: swept the old worker worktree {path}, which no tab, open order or undelivered worker record used and where no file changed for {Quiet.TotalMinutes:0} minutes, though it held {holds}: {note}");
+                        Say(notes, session, path, to, $"nst: swept the old worker worktree {path}, which no tab, open order or undelivered worker record used and where no file changed for {Quiet.TotalMinutes:0} minutes, though it held {holds}: {note}", once: false);
                     }
-                    else Say(notes, session, path, $"nst: kept the old worker worktree {path}, which held {holds}: {note}");
+                    else Say(notes, session, path, to, $"nst: kept the old worker worktree {path}, which held {holds}: {note}");
                     continue;
                 }
                 string? left;
@@ -584,11 +599,11 @@ public static class OrcaWorkerRecords
                 {
                     KeptNotes.Forget(State(session), path);
                     ForgetNotes(session, path);
-                    notes.Add($"nst: removed the finished worktree {path}{(main is null ? "" : ", which Orca did not list, by git worktree remove in " + main + ",")} which no open order or agent used and which held nothing uncommitted or unpushed, leaving its branch");
+                    Say(notes, session, path, to, $"nst: removed the finished worktree {path}{(main is null ? "" : ", which Orca did not list, by git worktree remove in " + main + ",")} which no open order or agent used and which held nothing uncommitted or unpushed, leaving its branch", once: false);
                 }
-                else Say(notes, session, path, $"nst: kept the finished worktree {path}, as its removal was refused: {left}");
+                else Say(notes, session, path, to, $"nst: kept the finished worktree {path}, as its removal was refused: {left}");
             }
-            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { Say(notes, session, path, $"nst: kept the finished-worktree candidate {path}: {ChatWindow.Line(e.Message)}"); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { Say(notes, session, path, to, $"nst: kept the finished-worktree candidate {path}: {ChatWindow.Line(e.Message)}"); }
         }
         return notes;
     }
@@ -670,9 +685,27 @@ public static class OrcaWorkerRecords
     /// <summary>Adds note for a worktree the sweep kept only when it is not the note last said for it, as KeptNotes keeps it beside nst's
     /// state, so the producer and each consumer main, which run sweeps of their own, say a kept worktree once and again only when why
     /// it is kept changes, whichever process or sweep says it.</summary>
-    static void Say(List<string> notes, string session, string path, string note)
+    static void Say(List<string> notes, string session, string path, string to, string note, bool once = true)
     {
-        if (KeptNotes.Fresh(State(session), path, note)) notes.Add(note);
+        if (KeptNotes.Post(State(session), path, to, note, once)) notes.Add(note);
+    }
+
+    /// <summary>The why of a worktree made under Fresh ago, which the sweep keeps and says to no one.</summary>
+    static string Young => $"it was made under {Fresh.TotalMinutes:0} minutes ago, so its worker may be starting";
+
+    /// <summary>The lines a sweep says, each of which Finished hands to the tab its worktree's worker came from: a line of text holds
+    /// only them when each of its lines starts with one of these, so a consumer main given only them has no work handed to it.</summary>
+    static readonly string[] SweepLeads =
+    [
+        "nst: kept the finished-worktree candidate ", "nst: kept the finished worktree ", "nst: kept the old worker worktree ",
+        "nst: swept the old worker worktree ", "nst: removed the finished worktree ",
+    ];
+
+    /// <summary>Whether text holds only lines a worktree sweep says, and at least one.</summary>
+    public static bool OnlySweepNotes(string text)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return lines.Length > 0 && lines.All(l => SweepLeads.Any(s => l.StartsWith(s, StringComparison.Ordinal)));
     }
 
     /// <summary>The folders an open order of any session's journal, an undelivered worker record of any session, or a note of any
@@ -713,7 +746,10 @@ public static class OrcaWorkerRecords
     }
 
     /// <summary>The records of any session in the state folder whose worker's answer was delivered.</summary>
-    static List<WorkerRecord> Delivered(string session)
+    static List<WorkerRecord> Delivered(string session) => Records(session).Where(r => r.Delivered).ToList();
+
+    /// <summary>The records of every session in the state folder.</summary>
+    static List<WorkerRecord> Records(string session)
     {
         var found = new List<WorkerRecord>();
         var state = State(session);
@@ -723,7 +759,7 @@ public static class OrcaWorkerRecords
         {
             foreach (var folder in Directory.EnumerateDirectories(state, "*" + end))
                 foreach (var (r, _, _) in All(Path.GetFileName(folder)[..^end.Length]))
-                    if (r.Delivered) found.Add(r);
+                    found.Add(r);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return found;
@@ -777,12 +813,12 @@ public static class OrcaWorkerRecords
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
         try { notes.AddRange(Orphans(orca, files, session)); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
-        try { notes.AddRange(Finished(orca, files, session)); }
+        try { notes.AddRange(Finished(orca, files, session, mine: p => p == ProducerParent)); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
         return notes;
     }
 
-    [NstAction("worktree-sweep", "run once the sweep the producer and each consumer main run every SweepMs on a thread of their own, and nst runs after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; the tab of a worker whose answer was delivered, its record kept as delivered, counts as no agent there even while its claude still runs: its nst agent and that claude are ended, its tab closed, its worktree cleared as when its answer was delivered, kept for its order's next worker when it holds uncommitted files, and its record dropped; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; a worker worktree left with uncommitted files is noted with the order its worker call named, its next worker works there, and that order's end clears it, dropping only the files under the Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) and moving every other file under the order's <id>_left, the assets and settings the editor may have rewritten by itself under its editor_rewrites/, so the sweep keeps it while that order is open; one that holds uncommitted files or commits missing from origin and that no open order, no order's note and no undelivered worker record names, with no agent in any tab there, made over ten minutes ago and with no file in it changed for 30 minutes, the editor's own Library, Temp, Logs, UserSettings and obj left out, as one a worker left before workers kept their order, is cleared the same way: only the files under the Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) dropped, every other file copied, keeping its path, the assets and settings the editor may have rewritten by itself under editor_rewrites/, with a patch of every tracked change as tracked.patch, under Home's tmp/orders/<session>/swept_left/<worktree name>, a HEAD on no branch kept as branch nst-left/<worktree name>, and the worktree removed, its branch kept, through orca worktree rm when Orca lists it, else git worktree remove, with a line naming where its files went and which; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: a kept worktree's note is said again only when why it is kept changes, whichever sweep or nst process says it, as worktree-notes.json beside nst's state keeps the last note for each; two sweeps never run at once, so none clears a worktree another clears: while one runs it holds worktree-sweep.lock beside nst's state, and a sweep that finds it held sweeps nothing, this call saying so in one line", 3)]
+    [NstAction("worktree-sweep", "run once the sweep the producer and each consumer main run every SweepMs on a thread of their own, and nst runs after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; the tab of a worker whose answer was delivered, its record kept as delivered, counts as no agent there even while its claude still runs: its nst agent and that claude are ended, its tab closed, its worktree cleared as when its answer was delivered, kept for its order's next worker when it holds uncommitted files, and its record dropped; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; a worker worktree left with uncommitted files is noted with the order its worker call named, its next worker works there, and that order's end clears it, dropping only the files under the Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) and moving every other file under the order's <id>_left, the assets and settings the editor may have rewritten by itself under its editor_rewrites/, so the sweep keeps it while that order is open; one that holds uncommitted files or commits missing from origin and that no open order, no order's note and no undelivered worker record names, with no agent in any tab there, made over ten minutes ago and with no file in it changed for 30 minutes, the editor's own Library, Temp, Logs, UserSettings and obj left out, as one a worker left before workers kept their order, is cleared the same way: only the files under the Unity editor's own folders (Library, Temp, Logs, UserSettings, obj) dropped, every other file copied, keeping its path, the assets and settings the editor may have rewritten by itself under editor_rewrites/, with a patch of every tracked change as tracked.patch, under Home's tmp/orders/<session>/swept_left/<worktree name>, a HEAD on no branch kept as branch nst-left/<worktree name>, and the worktree removed, its branch kept, through orca worktree rm when Orca lists it, else git worktree remove, with a line naming where its files went and which; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: each note goes only to the tab that hired the worktree's worker, as its worker record names it, else to the producer, a kept worktree's note once for each why, its numbers aside, whichever sweep or nst process finds it, as worktree-notes.json beside nst's state keeps what was said for each and the notes waiting for their tab, and one made under ten minutes ago is said to no one; a consumer main handed only such notes is not told to start work on them; two sweeps never run at once, so none clears a worktree another clears: while one runs it holds worktree-sweep.lock beside nst's state, and a sweep that finds it held sweeps nothing, this call saying so in one line", 3)]
     public static int SweepOnce(TextWriter output)
     {
         var machine = Settings.Machine();
