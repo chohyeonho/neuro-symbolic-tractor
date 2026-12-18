@@ -50,7 +50,7 @@ public static partial class UnityActions
 
     /// <summary>Makes the batch of every unity-recompile call waiting in queued, when there are two or more and the repository has an
     /// integration tip: marks their tickets as its members and writes the batch file; null when no batch is made.</summary>
-    static JsonObject? Gather(TextWriter output, CheckSpot spot, List<(string File, JsonObject Ticket)> queued, string batchFile, DateTimeOffset now)
+    static JsonObject? Gather(TextWriter output, CheckSpot spot, List<(string File, JsonObject Ticket)> queued, string batchFile, DateTimeOffset now, (int Pid, DateTimeOffset Started) runner)
     {
         // A ticket's what is the call with its arguments, as unity-recompile <checkout>, so its first word names the action.
         var gathered = queued.Where(t => Text(t.Ticket["what"]).Split(' ')[0] == "unity-recompile" && Text(t.Ticket["phase"]) == "waiting"
@@ -74,6 +74,8 @@ public static partial class UnityActions
         {
             ["id"] = id, ["made"] = now.ToString("o"), ["touched"] = now.ToString("o"), ["tipRef"] = tip.Ref, ["tip"] = tip.Commit,
             ["phase"] = "merge", ["members"] = members,
+            // The call that makes the batch runs it first, so no other call takes it for one its callers left.
+            ["runner"] = runner.Pid, ["runnerStarted"] = runner.Started.ToString("o"),
         };
         File.WriteAllText(batchFile, batch.ToJsonString());
         output.WriteLine($"{gathered.Count} unity-recompile calls waited for the check editor, so they run as one batch {Short(id)}: each commit merged onto {tip.Ref} {Seven(tip.Commit)} in one throwaway commit, detached in the check worktree and pushed nowhere, compiled once, and each call told its own share: {string.Join(", ", gathered.Select(g => $"{Path.GetFileName(Text(g.Ticket["worker"]))} {Seven(Text(g.Ticket["head"]))}"))}");
@@ -181,13 +183,19 @@ public static partial class UnityActions
         var batchFile = BatchFile(hooks.Queue);
         var members = Members(batch);
         var (tipRef, tip) = (Text(batch["tipRef"]), Text(batch["tip"]));
+        var clock = hooks.Now ?? (() => DateTimeOffset.Now);
         void Save(Action<JsonObject>? more = null)
         {
-            using (Hold(spot.Main)) { more?.Invoke(batch); batch["touched"] = DateTimeOffset.Now.ToString("o"); File.WriteAllText(batchFile, batch.ToJsonString()); }
+            using (Hold(spot.Main)) { more?.Invoke(batch); batch["touched"] = clock().ToString("o"); File.WriteAllText(batchFile, batch.ToJsonString()); }
         }
+        // The process that runs the batch now, kept in its file, so it holds the turn however long this go takes, and no longer once
+        // this process is gone.
+        var me = (hooks.Self ?? ThisProcess)();
+        Save(b => { b["runner"] = me.Pid; b["runnerStarted"] = me.Started.ToString("o"); b.Remove("idle"); });
         int Kept()
         {
-            Save();
+            // No call runs the batch from now, so it waits for its members' next call as a ticket whose turn came does.
+            Save(b => { b.Remove("runner"); b.Remove("runnerStarted"); b["idle"] = true; });
             output.WriteLine($"the batch {Short(id)} keeps its turn on the check editor {spot.Project}; call unity-recompile on {spot.Worker} again to go on with it or read this call's share");
             return 1;
         }
@@ -199,12 +207,12 @@ public static partial class UnityActions
         {
             var step = new StringWriter();
             var (commit, merged, conflicts) = ("", new List<string>(), new Dictionary<string, string>());
-            var code = EditModeThenCheckout(step, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, () =>
+            var code = EditModeThenCheckout(step, hooks.Eval(), hooks.PlayClock, hooks.PlaySleep, () =>
             {
                 var made = MergeBatch(step, spot.Root, tipRef, tip, members, out var c, out var m, out var f);
                 (commit, merged, conflicts) = (c, m, f);
                 return made;
-            });
+            }, hooks.Restart);
             output.Write(step.ToString());
             if (code != 0)
             {

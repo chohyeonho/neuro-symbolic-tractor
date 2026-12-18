@@ -24,7 +24,9 @@ public static partial class UnityActions
     /// which gives this compile's raw error lines, as CompileOn does; then, each left out by a turn tried without them: Owner, the nst
     /// agent the call comes from, kept in its ticket (none when null); Runs, whether a process of that id started then still runs (every
     /// one does when null); Now, the clock; Unread, how long a ticket whose turn came, or a result, waits for its owner's call (the
-    /// CheckTurnUnreadMs setting when null); and Self, the process that runs the turn now (this process when null).</summary>
+    /// CheckTurnUnreadMs setting when null); Self, the process that runs the turn now (this process when null); and Restart, which ends
+    /// the check editor and starts it again when it gives no answer on the way out of play mode, returning what it did in one line
+    /// (no restart when null), with Sleep, the wait between two asks on that way (the thread's sleep when null).</summary>
     public sealed record CheckHooks(
         string Queue,
         DateTime Deadline,
@@ -35,7 +37,16 @@ public static partial class UnityActions
         Func<int, DateTimeOffset, bool>? Runs = null,
         Func<DateTimeOffset>? Now = null,
         TimeSpan? Unread = null,
-        Func<(int Pid, DateTimeOffset Started)>? Self = null);
+        Func<(int Pid, DateTimeOffset Started)>? Self = null,
+        Func<string>? Restart = null,
+        Action<TimeSpan>? Sleep = null)
+    {
+        /// <summary>The clock the way out of play mode is timed by, the hooks' own Now when given.</summary>
+        public DateTime PlayClock() => Now is { } now ? now().UtcDateTime : DateTime.UtcNow;
+
+        /// <summary>The wait between two asks on the way out of play mode, the thread's own sleep when none is given.</summary>
+        public void PlaySleep(TimeSpan span) { if (Sleep is { } sleep) sleep(span); else Thread.Sleep(span); }
+    }
 
     /// <summary>The name of a repository's check worktree folder in its Orca workspace.</summary>
     const string CheckFolder = "editor";
@@ -128,8 +139,10 @@ public static partial class UnityActions
         return code != 0 ? [] : said.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Length > 3 ? l[3..].Trim() : l.Trim()).ToList();
     }
 
-    /// <summary>How long a running batch whose callers stopped calling keeps the turn: twice a call's cap and five minutes, so a call
-    /// still running it keeps it. A waiting ticket and a batch's member keep their place an hour.</summary>
+    /// <summary>How long a running batch written before batches kept their runner keeps the turn once its callers stopped calling:
+    /// twice a call's cap and five minutes, so a call still running it keeps it. A batch that keeps its runner holds the turn while
+    /// that process lives, and once no process runs it only for Unread, as a ticket whose turn came. A waiting ticket and a batch's
+    /// member keep their place an hour.</summary>
     static TimeSpan StaleTurn() => TimeSpan.FromMilliseconds(2 * Settings.Positive("EngineToolTimeoutMs")) + TimeSpan.FromMinutes(5);
 
     static readonly TimeSpan StaleWait = TimeSpan.FromHours(1);
@@ -199,8 +212,24 @@ public static partial class UnityActions
         var hooks = new CheckHooks(Path.Combine(StateDir(), "unity-check", Key(spot.Main)), Deadline(),
             () => Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null,
             (o, project, ask, started, deadline) => Packages(o, project, PackagesState(project), ask, started, deadline, ResolveOn),
-            CompileOn, CallerAgent, (pid, started) => OrcaSeat.Runs(pid, started));
+            CompileOn, CallerAgent, (pid, started) => OrcaSeat.Runs(pid, started),
+            Restart: () => RestartCheckEditor(http, spot.Project, action, Deadline()));
         return TurnOn(output, spot, action, args, hooks, run);
+    }
+
+    /// <summary>Ends the check editor nst started on project, as unity-close does, and starts it again as the resident check editor is
+    /// started, whatever the free memory, waiting for its pipeline server until the deadline; returns what was done, in one line. An
+    /// editor nst did not start is not touched, and none is then started.</summary>
+    static string RestartCheckEditor(HttpClient http, string project, string action, DateTime deadline)
+    {
+        var said = new StringWriter();
+        var pids = NstEditors(project);
+        if (pids.Count == 0) said.WriteLine($"nst started no editor on {project} that still runs, so none was ended");
+        foreach (var pid in pids) Quit(said, project, pid);
+        // The lock file of an ended editor is free a moment after its process is gone.
+        for (var i = 0; i < 10 && Held(project); i++) Thread.Sleep(1000);
+        if (Open(said, http, project, action, deadline) is { } server) said.WriteLine($"the check editor is ready again: pid {server.Pid}, port {server.Port}");
+        return string.Join("; ", said.ToString().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0));
     }
 
     /// <summary>Runs one call of a worker on the repository's check editor in its turn: queues it, and when it has the turn, either runs it
@@ -235,9 +264,15 @@ public static partial class UnityActions
             var unread = hooks.Unread ?? Unread();
             var tickets = Tickets(queue);
             var running = ReadObject(batchFile);
-            if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || now - ran > StaleTurn()))
+            // A batch a call runs now, its process alive, is kept however long; one no process runs waits for a call of its members as
+            // a ticket whose turn came does, and one written before a batch kept its runner keeps the turn as long as it did then.
+            var driven = running is null ? null : Alive(running, "runner");
+            var held = running is not null && (driven is not null || running["idle"] is not null) ? unread : StaleTurn();
+            // This call, when it is one of the batch's own, is the call that came for it.
+            var member = running is not null && ReadObject(mine) is { } self0 && Text(self0["phase"]) == "batched" && Text(self0["batch"]) == Text(running["id"]);
+            if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || driven != true && !member && now - ran > held))
             {
-                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no call ran it since {ran:HH:mm:ss}, so its calls wait again";
+                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no process runs it and no call of its members came within {Minutes(held)}, since {ran:HH:mm:ss}, so its calls wait again";
                 output.WriteLine(line);
                 Logged(queue, now, line);
                 File.Delete(batchFile);
@@ -330,7 +365,7 @@ public static partial class UnityActions
                 return 1;
             }
             else if (action == "unity-recompile" && Text(own["phase"]) == "waiting" && own["alone"] is null)
-                batch = Gather(output, spot, queued, batchFile, now);
+                batch = Gather(output, spot, queued, batchFile, now, self());
             phase = Text(own["phase"]);
             if (batch is null)
             {
@@ -395,7 +430,8 @@ public static partial class UnityActions
             }
             // An editor left in play mode takes no compile and runs no test, so it is brought into edit mode, its play mode start scene
             // cleared, before the commit changes; one that stays in play mode keeps its commit, and the turn is let go.
-            if (EditModeThenCheckout(output, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, CheckOut) != 0) return Done(1);
+            // An editor that gives no answer on the way is restarted once, and the call goes on with the one started.
+            if (EditModeThenCheckout(output, hooks.Eval(), hooks.PlayClock, hooks.PlaySleep, CheckOut, hooks.Restart) != 0) return Done(1);
             phase = "packages";
             Mark(phase, t => { t.Remove("packagesStarted"); t.Remove("packagesFailed"); });
         }
