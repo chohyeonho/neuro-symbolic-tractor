@@ -558,17 +558,46 @@ public static class OrcaWorkers
         var gate = WorkerGate.Of(orca, main);
         string Launch()
         {
-            var tree = OrcaWorktrees.Make(orca, main, label, start);
+            // An earlier worker of the same order that left its worktree with uncommitted files, or a worker worktree the main named
+            // that no tab works in, is worked in again instead of a new one, so no worktree stays behind without a tab.
+            var again = WorkerOrder.Reusable(orca, session, order, folder);
+            var tree = again ?? OrcaWorktrees.Make(orca, main, label, start);
+            if (again is not null) WorkerOrder.Forget(session, again);
             gate?.Made(label, tree);
-            var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
+            string told;
+            if (again is not null)
+            {
+                var left = WorkerOrder.Status(again) ?? [];
+                var head = OrcaWorktrees.Head(again);
+                told = "Uncommitted files the earlier worker left in this worktree:\n" + (left.Count == 0 ? "none\n" : string.Concat(left.Select(e => $"- {e.Code.Trim()} {e.Path}\n")))
+                    + $"\nYour folder is {tree}, the worktree an earlier worker{(order > 0 ? $" of order {order}" : "")} left, at {head[..Math.Min(7, head.Length)]} of {main}, worked in again for this task: carry on from those files. "
+                    + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
+            }
+            else told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
                 + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
             string? Cleared()
             {
-                try { return OrcaWorktrees.Leave(orca, tree); }
+                try
+                {
+                    // A worktree kept with uncommitted files is noted with its order, so the order's next worker works there and the
+                    // order's end clears it.
+                    var why = OrcaWorktrees.Leave(orca, tree);
+                    if (why is not null && order > 0)
+                    {
+                        WorkerOrder.Keep(session, order, tree);
+                        why += $"; the next worker of order {order} works there, and it is cleared when that order ends";
+                    }
+                    return why;
+                }
                 finally { gate?.Release(label); }
             }
             try { return Run(tabs, tree, label, told, research, resultMs, deliver, Cleared, session, parent, tree, order); }
-            catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
+            catch (InvalidOperationException)
+            {
+                if (again is null) OrcaWorktrees.Remove(orca, tree);
+                else WorkerOrder.Keep(session, order, tree);
+                throw;
+            }
         }
         return gate is null ? Launch() : gate.Enter(label, Launch, deliver, order);
     }

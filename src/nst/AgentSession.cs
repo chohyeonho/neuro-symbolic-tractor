@@ -572,9 +572,10 @@ public static partial class AgentSession
             try { OrcaWorkerRecords.Sweep(orca, files, session, p => p == parent, p => p == parent ? deliver : null); }
             catch (Exception) { }
         }) { IsBackground = true, Name = "worker records" }.Start();
-        // The worker belongs to the order the main works on when it hires it, so that order's cancel or end ends the worker too.
+        // The worker belongs to the order its worker call names, the first line of its task, when that order is handed to this main,
+        // and to none otherwise, so that order's cancel or end ends the worker too and no other order's does.
         return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent,
-            OrcaWorkerRecords.OrderOf(session, parent));
+            WorkerOrder.Of(session, parent, task));
     }
 
     /// <summary>Whether folder is a repository's own checkout and not a worktree of it: its root's .git is a folder.</summary>

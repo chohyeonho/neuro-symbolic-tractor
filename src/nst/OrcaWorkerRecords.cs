@@ -48,18 +48,8 @@ public static class OrcaWorkerRecords
         return new(label, "", session, worktree, task, parent, DateTimeOffset.Now, false, me.Id, new DateTimeOffset(me.StartTime), null, order);
     }
 
-    /// <summary>The order the main labelled parent works on now, as the order journal of session holds it, 0 when it holds none: the
-    /// earliest handed of the orders still out with that main, since a main takes its orders one at a time in the order they came.</summary>
-    public static long OrderOf(string session, string parent)
-    {
-        try
-        {
-            return new OrderJournal(OrderJournal.Of(session)).Records()
-                .Where(x => (x.Tab ?? $"consumer-{x.Id}") == parent && x.State is OrderState.Handing or OrderState.Handed)
-                .OrderBy(x => x.HandedAt ?? DateTimeOffset.MaxValue).ThenBy(x => x.Id).Select(x => x.Id).FirstOrDefault();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return 0; }
-    }
+    // The order a worker is for is the one its worker call names (WorkerOrder.Of), never the earliest order out on its main: a main
+    // holds several orders at once, and that guess kept a worker with an order it was not for, so that order's end ended it.
 
     /// <summary>Ends every worker whose record names order and that is still out, never one whose record names no order: its hidden Unity editor closes, its nst agent and the claude under it
     /// are ended, its tab closes and its worktree is cleared as an answered worker's, and its record is dropped, so the thread that hired
@@ -70,6 +60,7 @@ public static class OrcaWorkerRecords
     {
         var notes = new List<string>();
         if (order <= 0) return notes;
+        string? left = null;
         // Only a record whose order names this order is ended. A record with no order, as an nst from before workers kept their order
         // wrote, is never taken as any order's by a guess: its worker is left to the clearing that follows its own agent's end.
         foreach (var (r, taken, _) in All(session))
@@ -84,17 +75,26 @@ public static class OrcaWorkerRecords
             var ended = r.Session.Length > 0 ? EndAgent(r.Session) : 0;
             try { Close(orca, r); }
             catch (Exception e) when (e is InvalidOperationException or IOException) { }
+            // The order ended, so its worker's worktree is cleared even when it holds uncommitted files: the editor's own rewrites are
+            // dropped and every other file moved under the order's left folder, so no worktree stays without a tab.
             string? why = null;
             if (tree is not null)
             {
-                try { why = OrcaWorktrees.Leave(orca, tree); }
-                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { why = ChatWindow.Line(e.Message); }
-                if (why is not null) kept.Add((tree, why));
+                try
+                {
+                    var (removed, note) = WorkerOrder.Finish(orca, tree, left ??= WorkerOrder.LeftFolder(session, order));
+                    why = note;
+                    if (removed) WorkerOrder.Forget(session, tree);
+                }
+                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { why = "it stays: " + ChatWindow.Line(e.Message); }
+                if (why is not "removed") kept.Add((tree, why));
             }
             Done(session, r.Label);
             notes.Add($"the worker {r.Label} of order {order}: {ended} process{(ended == 1 ? "" : "es")} of its nst agent ended, its tab closed"
-                + (tree is null ? "" : why is null ? $", its worktree {tree} removed" : $", its worktree {tree} stays: {why}"));
+                + (tree is null ? "" : $", its worktree {tree}: {why}"));
         }
+        // The worktrees the order's earlier workers left with uncommitted files after they answered are cleared the same way.
+        notes.AddRange(WorkerOrder.EndOrder(orca, session, order, kept));
         if (OperatingSystem.IsWindows()) notes.AddRange(WorkerGate.DropOrder(order));
         return notes;
     }
@@ -271,7 +271,12 @@ public static class OrcaWorkerRecords
             {
                 var line = Line(r.Label, r.Task, answer);
                 Close(orca, r);
-                if (r.Worktree is { } tree && Directory.Exists(tree) && OrcaWorktrees.Leave(orca, tree) is { } kept) line += $"\n\nIts worktree {tree} was kept: {kept}";
+                if (r.Worktree is { } tree && Directory.Exists(tree) && OrcaWorktrees.Leave(orca, tree) is { } kept)
+                {
+                    // The worktree stays for the next worker of its order, which works there, and is cleared when the order ends.
+                    WorkerOrder.Keep(session, r.Order, tree);
+                    line += $"\n\nIts worktree {tree} was kept: {kept}" + (r.Order > 0 ? $"; the next worker of order {r.Order} works there, and it is cleared when that order ends" : "");
+                }
                 r = r with { Line = line };
                 cleared = true;
             }
@@ -535,7 +540,7 @@ public static class OrcaWorkerRecords
         return notes;
     }
 
-    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: a kept worktree's note is said again only when why it is kept changes, whichever sweep or nst process says it, as worktree-notes.json beside nst's state keeps the last note for each", 3)]
+    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; a worker worktree left with uncommitted files is not the sweep's: it is noted with the order its worker call named, its next worker works there, and that order's end clears it, dropping the Unity editor's own rewrites and moving every other file under the order's <id>_left; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: a kept worktree's note is said again only when why it is kept changes, whichever sweep or nst process says it, as worktree-notes.json beside nst's state keeps the last note for each", 3)]
     public static int SweepOnce(TextWriter output)
     {
         var machine = Settings.Machine();
