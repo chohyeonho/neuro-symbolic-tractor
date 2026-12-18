@@ -210,6 +210,11 @@ public sealed class OrcaAgent(string handle, string id, AgentFiles files) : ICon
 
     public long End() => Current()?.End() ?? 0;
 
+    /// <summary>Whether the agent runs and rests between turns: no line waits in its inbox and its transcript rests, as
+    /// Transcript.Resting says; false when it does not run or its transcript is not found, so a caller that ends it only when it
+    /// rests refuses then.</summary>
+    public bool Resting() => Running() && Waiting().Count == 0 && Current() is { } t && t.Resting();
+
     public IReadOnlyList<TranscriptEntry> After(long position) => Current()?.After(position) ?? [];
 
     Transcript? Current()

@@ -116,6 +116,21 @@ public sealed class Transcript(string file)
         return entries;
     }
 
+    /// <summary>Whether the agent rests between turns: the last line that is a message to it, a denied call or a reply block is a
+    /// reply block that stops the turn, its stop reason no tool_use, so no turn and no tool call is under way; false for a transcript
+    /// with no such line, so a caller that ends the agent only when it rests refuses then.</summary>
+    public bool Resting()
+    {
+        Load();
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            var line = lines[i];
+            if (line.Role is "user" or "denied") return false;
+            if (line.Role == "assistant") return line.Stops;
+        }
+        return false;
+    }
+
     /// <summary>Whether the turn ended at the reply block at i: the first later line that says anything is not a block of the
     /// same reply, a reply on the same owner's chain, or a Stop hook's block of the stop; after a block, the owner's next
     /// message ends it there.</summary>

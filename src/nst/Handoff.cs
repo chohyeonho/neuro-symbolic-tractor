@@ -771,7 +771,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         catch (InvalidOperationException e) { return e.Message; }
     }
 
-    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply; an order a consumer main had, its tab consumer-main-<repo>, opens again as that consumer main, in its tab or a new one of its label, on its kept session, after any other tab on that session, such as consumer-<id>, is closed and named, and every order still handed to it and unreported is handed to it again under its own id, oldest first, the ids printed", 3)]
+    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply; an order a consumer main had, its tab consumer-main-<repo>, opens again as that consumer main, in its tab or a new one of its label, on its kept session, after any other tab on that session, such as consumer-<id>, is closed and named, and every order still handed to it and unreported is handed to it again under its own id, oldest first, the ids printed; a consumer main whose tab is open with its consumer running is started again so too when it rests between turns, its transcript's last line a reply that ended its turn and no line waiting in its inbox: its nst agent and the claude under it are ended, as a delivered worker's are, its tab and the workers it hired kept, whose answers then reach its new nst through the sweep that delivers to its tab by label, and one in a turn or a tool call is refused, saying so in one line", 3)]
     public static int Reopen(TextWriter output, string id, string session = "")
     {
         var machine = Settings.Machine();
@@ -844,10 +844,24 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             }
             // Its consumer runs only when its own tab runs it: Orca names an agent in that tab and the session's process is alive. A
             // session that ran only in a tab closed above does not count.
+            // A main that rests between turns, its last reply ending its turn and no line waiting in its inbox, has its nst agent and
+            // the claude under it ended, as a delivered worker's are, its tab and its workers kept, so it starts again below on a new nst;
+            // a main in a turn or a tool call is refused, since ending it would cut that work.
             if (tabs.Find(label) is OrcaAgent own && tabs.AgentIn(label) && own.Running())
             {
-                output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}");
-                return 1;
+                if (!own.Resting())
+                {
+                    output.WriteLine($"nst: {label} is open in Orca and its consumer main is in a turn or a tool call (its transcript's last line is no reply that ended a turn, or a line waits in its inbox), so it was not started again; read it with consumer-tab {r.Id}");
+                    return 1;
+                }
+                var ended = OrcaWorkerRecords.EndAgent(consumer);
+                for (var tries = 0; tries < 20 && own.Running(); tries++) Thread.Sleep(500);
+                if (own.Running())
+                {
+                    output.WriteLine($"nst: {label} rested between turns, but its nst agent on session {consumer} still runs after nst ended it, so it was not started again");
+                    return 1;
+                }
+                output.WriteLine($"nst: {label} rested between turns, so nst ended its nst agent and the claude under it ({ended} ended), keeping its tab and the workers it hired");
             }
             var main = OrcaPlaces.Checkout(r.Folder) ?? throw new InvalidOperationException($"{r.Folder} is in no git repository, so no consumer main opens for it");
             var (agent, same) = tabs.Revive(main, label, AgentPanes.ConsumerMainRole, Settings.Positive(OrcaChain.ReviveKey), consumer);
