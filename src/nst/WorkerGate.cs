@@ -377,12 +377,19 @@ public static class WorktreeClearing
             if (why is null || !Linked(folder)) break;
         }
         if (!Husk(folder, main)) return why;
-        // What is left holds no file and Git no longer has it, so nothing is lost: the empty folder goes, and so does Orca's entry.
+        // What is left holds no file and Git no longer has it, so nothing is lost: the empty folder goes, and so does Orca's entry. A
+        // process whose current folder it is holds it, so the ones nst or the worker started end first (order 186).
+        var (_, left) = FolderHolders.EndOurs(folder);
         try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         try { if (OrcaWorktrees.Lists(orca, folder)) orca.Call("worktree", "rm", "--worktree", "path:" + OrcaPlaces.Slash(folder), "--force"); }
         catch (InvalidOperationException e) { return $"Git removed it, but Orca kept its entry: {e.Message}"; }
-        if (Directory.Exists(folder)) return "Git removed it and Orca dropped it, but its empty folder is still held by a process";
+        if (Directory.Exists(folder))
+        {
+            left = left.Count > 0 ? left : FolderHolders.Of(folder);
+            return "Git removed it and Orca dropped it, but its empty folder is still held"
+                + (left.Count > 0 ? " by " + string.Join("; ", left.Select(h => FolderHolders.Describe(h) + (h.Ours ? "" : ", not started by nst or a worker, so left running"))) : " by a process nst cannot name");
+        }
         return null;
     }
 
