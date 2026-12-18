@@ -253,6 +253,30 @@ public static class OrcaWorkerRecords
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>Takes record label for the thread that hired its worker, as Claim does, unless it is delivered already, as one
+    /// worker-stop closed, which is put back and not taken; Line is the line the record holds already, as a stopped worker's whose
+    /// parent had no tab to take it, which the thread then delivers as it is.</summary>
+    public static (bool Taken, string? Line) TakeToDeliver(string session, string label)
+    {
+        if (!Claim(session, label)) return (false, null);
+        var file = FileOf(session, label);
+        if (Read(file + Claimed) is not { } r || !r.Delivered) return (true, Read(file + Claimed)?.Line);
+        try { File.Move(file + Claimed, file, overwrite: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return (false, null);
+    }
+
+    /// <summary>Puts back the taken record r of a worker worker-stop stopped, with the line that says so: delivered once its parent's
+    /// tab took the line, so no sweep and no thread delivers it again and the next sweep only drops it, else not delivered, so the
+    /// next sweep delivers that line to a tab of its parent.</summary>
+    public static void Stopped(string session, WorkerRecord r, string? line, bool delivered)
+    {
+        var file = FileOf(session, r.Label);
+        if (!Write(file + Claimed, r with { Line = line, Delivered = delivered })) return;
+        try { File.Move(file + Claimed, file, overwrite: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>Ends the agent of worker r, whose answer was delivered or whose order ended, even while its claude still runs, closes its
     /// tab and clears its worktree as Leave does, noting a worktree kept with uncommitted files for r's order; returns why the worktree
     /// was kept, or null.</summary>
@@ -316,8 +340,9 @@ public static class OrcaWorkerRecords
                 if (DateTime.Now - written > StaleClaim) Release(session, found);
                 continue;
             }
-            // While the process that hired the worker runs, its thread delivers the line.
-            if (found.OwnerPid > 0 && OrcaSeat.Runs(found.OwnerPid, found.OwnerStarted)) continue;
+            // While the process that hired the worker runs, its thread delivers the line; a record that holds its line already, as one
+            // worker-stop stopped while no tab of its parent took the line, was cleared and waits only for a tab to deliver it to.
+            if (found.Line is null && found.OwnerPid > 0 && OrcaSeat.Runs(found.OwnerPid, found.OwnerStarted)) continue;
             try { Settle(orca, files, session, found, reach, notes); }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException) { }
         }
@@ -367,7 +392,7 @@ public static class OrcaWorkerRecords
     }
 
     /// <summary>Closes the worker's tab: its terminal, else the terminal titled by its label.</summary>
-    static void Close(IOrca orca, WorkerRecord r)
+    public static void Close(IOrca orca, WorkerRecord r)
     {
         var handles = r.Handle.Length > 0 ? [r.Handle]
             : OrcaCli.Items(orca.Call("terminal", "list"), "terminals").Where(t => OrcaCli.Text(t, "title") == r.Label).Select(t => OrcaCli.Text(t, "handle")).Where(h => h.Length > 0).ToList();

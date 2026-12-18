@@ -83,6 +83,26 @@ public static class WorkerGate
         return notes;
     }
 
+    /// <summary>Takes back the waiting ticket of the worker labelled label an nst from before left, of every repository's gate, under
+    /// that gate's mutex, as DropOrder does for an order's, so that queued worker never starts. Returns a line per ticket taken back.</summary>
+    public static IReadOnlyList<string> DropWorker(string label)
+    {
+        var notes = new List<string>();
+        var root = Root();
+        if (label.Length == 0 || !Directory.Exists(root)) return notes;
+        foreach (var gate in Directory.EnumerateDirectories(root))
+            Under(gate, () =>
+            {
+                foreach (var file in Directory.EnumerateFiles(gate, "wait-*.json"))
+                {
+                    if (Read(file) is not { } e || e.Label != label) continue;
+                    Delete(file);
+                    notes.Add($"the queued worker {label} was taken out of the worker queue of {Repo(gate)} before it started");
+                }
+            });
+        return notes;
+    }
+
     /// <summary>The repository's name a gate folder, named name-key, holds.</summary>
     static string Repo(string gate) => Path.GetFileName(gate) is { Length: > 13 } name ? name[..^13] : Path.GetFileName(gate);
 
