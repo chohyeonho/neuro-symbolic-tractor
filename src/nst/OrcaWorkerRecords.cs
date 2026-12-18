@@ -61,7 +61,7 @@ public static class OrcaWorkerRecords
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return 0; }
     }
 
-    /// <summary>Ends every worker hired for order that is still out: its hidden Unity editor closes, its nst agent and the claude under it
+    /// <summary>Ends every worker whose record names order and that is still out, never one whose record names no order: its hidden Unity editor closes, its nst agent and the claude under it
     /// are ended, its tab closes and its worktree is cleared as an answered worker's, and its record is dropped, so the thread that hired
     /// it delivers nothing more; then its waiting tickets leave the worker queue. A worktree that holds work stays and goes into kept with
     /// why. Returns a line per worker ended and per ticket taken back.</summary>
@@ -70,18 +70,11 @@ public static class OrcaWorkerRecords
     {
         var notes = new List<string>();
         if (order <= 0) return notes;
-        // A record an nst from before workers kept their order wrote holds none: it is the order's when its main is the order's tab, it
-        // was hired since the order was handed, and no order handed earlier was still out on that main, since the main works on its
-        // orders one at a time in the order they came.
-        IReadOnlyList<OrderRecord> orders;
-        try { orders = new OrderJournal(OrderJournal.Of(session)).Records(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { orders = []; }
-        var own = orders.FirstOrDefault(x => x.Id == order);
-        bool Unmarked(WorkerRecord r) => r.Order == 0 && own is { Tab: { } tab, HandedAt: { } at } && r.Parent == tab && r.Started >= at
-            && !orders.Any(x => x.Id != order && x.Tab == tab && x.State is OrderState.Handing or OrderState.Handed && x.HandedAt < at);
+        // Only a record whose order names this order is ended. A record with no order, as an nst from before workers kept their order
+        // wrote, is never taken as any order's by a guess: its worker is left to the clearing that follows its own agent's end.
         foreach (var (r, taken, _) in All(session))
         {
-            if (!(r.Order == order || Unmarked(r)) || r.Delivered || taken || !Claim(session, r.Label)) continue;
+            if (r.Order != order || r.Delivered || taken || !Claim(session, r.Label)) continue;
             var tree = r.Worktree is { } t && Directory.Exists(t) ? t : null;
             if (tree is not null && OperatingSystem.IsWindows())
             {
