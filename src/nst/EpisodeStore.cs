@@ -119,7 +119,7 @@ public sealed partial class EpisodeStore(string dir)
             text.AppendLine($"- at: {draft.At:O}");
             text.AppendLine("- his line: the line below, word for word");
             text.AppendLine(act.Length > 0 ? $"- my last answer: {shown}" : "- my last answer: none yet in this session");
-            text.AppendLine("When the line points out a slip of mine, keep the episode with this one call, giving as its input only the fields left to fill:");
+            text.AppendLine("When the line points out a slip of mine, the fix goes into the why of the rule it broke, not into this episode; the episode is only a case under that rule's line, kept with this one call, giving as its input only the fields left to fill:");
             text.AppendLine($$$"""TOOL {"action":"remember","args":["{{{id}}}"],"input":"{\"broke\":\"<...>\",\"cause\":\"<...>\",\"shouldHaveDone\":\"<...>\",\"feeling\":\"<...>\",\"corrects\":[],\"situation\":{\"form\":[]}}"}""");
             text.AppendLine("- broke: the principle line it broke, word for word; leave it out when it broke none");
             text.AppendLine("- cause: the cause, in one sentence");

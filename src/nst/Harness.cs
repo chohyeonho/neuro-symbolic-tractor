@@ -171,7 +171,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
 
     /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
     /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
-    public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
+    public Harness Remembering(Func<string, string, string>? recalled, Func<string, string>? grounds = null, string decisions = "") =>
         new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered };
 
     /// <summary>This harness, with its turn check, recall and ground, handing the engine what firstPass gives with each line of the owner's.</summary>

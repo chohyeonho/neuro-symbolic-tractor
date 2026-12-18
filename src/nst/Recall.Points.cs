@@ -184,11 +184,61 @@ public sealed partial class Recall
         var own = Points(line, OwnRuleLines(), limit, least: 1);
         List<PointLine> rules = [.. own, .. Points(line, RuleLines(withOwn: false), limit - own.Count)];
         if (rules.Count == 0) output.WriteLine("  (none names his words)");
-        foreach (var r in rules) output.WriteLine($"- {r.Where}\n  {Corpus.Snippet(r.Text, First(line, r.Text))}");
+        IReadOnlyList<Episode> cases = rules.Count == 0 ? [] : Cases(output);
+        foreach (var r in rules)
+        {
+            output.WriteLine($"- {r.Where}\n  {Corpus.Snippet(r.Text, First(line, r.Text))}");
+            WriteCases(output, r.Text, cases);
+        }
         output.WriteLine("His own earlier lines on it:");
         var his = HisPoints(line, HisEarlierLines(), Settings.Positive("HisLinesLimit"));
         if (his.Count == 0) output.WriteLine("  (none names his words)");
         foreach (var h in his) output.WriteLine($"- [{h.Where}] {Corpus.Snippet(ChatWindow.Line(h.Text), First(line, ChatWindow.Line(h.Text)))}");
+    }
+
+    /// <summary>The episodes in force in the hippocampus, the cases rule lines are backed by; none, with a line to output saying
+    /// why, when it cannot be read.</summary>
+    static IReadOnlyList<Episode> Cases(TextWriter output)
+    {
+        try { return Episode.InForce(new EpisodeStore().All()); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            output.WriteLine($"  (no case is shown under these lines: {e.Message})");
+            return [];
+        }
+    }
+
+    /// <summary>Writes under the rule line rule each episode kept as its case: its id, feeling and date, his line, the cause and
+    /// what I should have done.</summary>
+    static void WriteCases(TextWriter output, string rule, IReadOnlyList<Episode> episodes)
+    {
+        foreach (var e in Backing(rule, episodes))
+        {
+            output.WriteLine($"  case {e.Id} ({e.Feeling}), {e.At.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, his line: {e.Situation.Words}");
+            output.WriteLine($"    cause: {e.Cause}");
+            output.WriteLine($"    instead: {e.ShouldHaveDone}");
+        }
+    }
+
+    /// <summary>The episodes among episodes kept as cases of the rule line rule: those whose broke is that line, or a part of it
+    /// or the line a part of broke, read without Markdown marks, so a case comes only under the theory it backs.</summary>
+    public static IEnumerable<Episode> Backing(string rule, IReadOnlyList<Episode> episodes)
+    {
+        var line = Plain(rule);
+        if (line.Length == 0) return [];
+        return episodes.Where(e => e.Broke is { } broke && Plain(broke) is { Length: > 0 } b
+            && (b == line || (b.Length >= MinQuote && line.Contains(b, StringComparison.Ordinal)) || (line.Length >= MinQuote && b.Contains(line, StringComparison.Ordinal))));
+    }
+
+    /// <summary>How many characters a broke or a rule line holds at least to count as a quote of the other.</summary>
+    const int MinQuote = 8;
+
+    /// <summary>text without Markdown's bold and code marks and a leading list mark, its spaces one each.</summary>
+    static string Plain(string text)
+    {
+        var words = text.Replace("*", "", StringComparison.Ordinal).Replace("`", "", StringComparison.Ordinal).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var mark = words.Length > 0 && (words[0] is "-" or ">" || (words[0].Length > 1 && words[0].EndsWith('.') && words[0][..^1].All(char.IsAsciiDigit)));
+        return string.Join(' ', words.Skip(mark ? 1 : 0));
     }
 
     /// <summary>Where in text the first word akin to a word of line stands, so a long line is shown around it.</summary>
