@@ -346,8 +346,25 @@ public static class OrcaWorkers
 {
     static int count;
 
-    /// <summary>The label of the next worker tab: producer-worker, the time and a count, so two at once never share one.</summary>
-    public static string Label() => $"producer-worker-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
+    /// <summary>The label of the next worker tab: whose worker it is, the time and a count, so two at once never share one.</summary>
+    public static string Label(string who = "producer-worker") => $"{who}-{DateTime.Now:HHmmss}-{Interlocked.Increment(ref count)}";
+
+    /// <summary>A consumer's worker: opens its tab in folder, hands it task, waits for the answer its turn ends with and returns it
+    /// as an in-process worker's result reads, closing the tab after; a consumer has no lines of his to answer meanwhile.</summary>
+    /// <remarks>An InvalidOperationException says the tab did not open, or no answer came within resultMs.</remarks>
+    public static string Answered(OrcaConsumerTabs tabs, string folder, string task, bool research, int resultMs, int stepMs = 500)
+    {
+        var label = Label("consumer-worker");
+        var agent = tabs.Start(folder, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, Guid.NewGuid().ToString());
+        try
+        {
+            agent.Send(task);
+            string? answer = null;
+            Wait.For(_ => (answer = Answer(agent, task)) is not null || !agent.Running(), resultMs, $"the worker in the {label} tab gave no answer", stepMs);
+            return "worker answered:\n" + (answer ?? throw new InvalidOperationException($"the worker in the {label} tab ended before it answered"));
+        }
+        finally { tabs.Close(label); }
+    }
 
     /// <summary>Opens a worker tab of tabs in folder, hands it task and returns at once what the producer's worker call answers: that
     /// the worker works in its tab and its answer comes as a line. The answer, or why none came within resultMs, goes to deliver as a
