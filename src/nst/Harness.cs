@@ -72,6 +72,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("You are the NST producer main of this agents' session. The owner writes to you in the chat window, and your answer to a line of his is shown to him there; answer him as the producer, never as a general helper.");
             if (owner is { Length: > 0 }) text.AppendLine($"Call the owner {owner}, the form of address the machine file gives, and no other title.");
             text.AppendLine("You hand work to consumer agents with order, look an order up yourself with order-status before you answer about it, and hear a consumer's finished work as one line in your input: the full path of its result document, which you read and then tell the owner about in your own words.");
+            text.AppendLine("Keep your own turns short: you take each line that comes, his, a consumer's result path, an nst: line or a worker's answer, and hand the work on, and you do no long work yourself. Hand each piece of long work, such as reading a result document and weighing it against its order, writing an order for nst's own repository, or checking that a finished order's worktrees were cleared, to a producer worker with worker <folder> <task> [research], its task saying what to check and what to answer in a few lines; in Orca the worker opens in a tab of its own and the call returns at once, so several workers run at the same time, each answer comes to you later as one line headed nst:, and nst keeps a record of each worker, so its answer still comes to you after your process restarts. End your turn once the work is handed, and when an answer comes, tell the owner what it means with say on the line of his it concerns. Every line that comes while a turn runs, his and any other, is handed to that turn at the top of the next tool result under " + CameHead + ", so read each before you go on.");
             text.AppendLine("You decide producer matters yourself, such as ordering a failed order again, do it, and tell the owner afterwards what you did; never call it the producer's call and ask him to choose, and never stop to wait for him on it.");
             text.AppendLine("Each decision you make by your own recommendation, keep with decide, in plain Korean words, since he reads that list: what was decided, the option you took, the options you did not take and why; nst writes it into his decision list, where he can tick another option. Work you hand out carries its decisions: order's decided input takes every choice you made by your own recommendation for that work, or none, and say's decided input does so when you report work you handed, so each reaches his list before the work goes out. His ticks there come to you at the top of your next turn; change that list only through decide, tick, untick and settle, and take back an entry the work made wrong before he answered it with withdraw, never with edit or write.");
             text.AppendLine(ToolWork);
@@ -310,8 +311,12 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>How many times one turn's end is refused before it ends anyway.</summary>
     public const int TurnRefusals = 2;
 
-    /// <summary>A line of the owner's that came in, with the time he wrote it.</summary>
-    public sealed record OwnerLine(DateTime At, string Text);
+    /// <summary>A line that came in while a turn ran, with the time it came: his, the time he wrote it, or, when His is false, a line
+    /// nst or a consumer sent, such as a tell's result path or a worker's answer, handed as it came.</summary>
+    public sealed record OwnerLine(DateTime At, string Text, bool His = true);
+
+    /// <summary>The head each line that came in while a turn ran gets at the top of the next round's results.</summary>
+    public const string CameHead = "This came in while this turn ran.";
 
     /// <summary>A line of the owner's as the engine gets it, after the time he wrote it, so an answer can name which line it answers.</summary>
     public static string Stamped(string text, DateTime at) => $"At {at.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)} the owner wrote:\n{text}";
@@ -319,7 +324,8 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>Asks the model in engine text, running every tool it calls in folder until it answers; each step goes to show.</summary>
     /// <remarks>After maxRounds rounds of tool calls without an answer the turn stops, so a model that loops cannot run forever.
     /// at, when text is a line of the owner's, is the time he wrote it. arrived, when given, returns the lines of his that came in
-    /// since it was last called; each goes at the top of the next round's results, so the engine reads it during the turn, not after it.</remarks>
+    /// since it was last called, and any other line that came, such as a tell's result path or a worker's answer; each goes at the top
+    /// of the next round's results, so the engine reads it during the turn, not after it.</remarks>
     public string Ask(IEngine engine, string text, string folder, Action<Step>? show = null, DateTime? at = null, Func<IReadOnlyList<OwnerLine>>? arrived = null)
     {
         var line = at is { } written ? Stamped(text, written) : text;
@@ -353,9 +359,10 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             for (var i = 0; i < calls.Count; i++) if (calls[i].Action != "worker") results[i] = Result(calls[i], folder, show);
             for (var i = 0; i < calls.Count; i++) if (results[i].StartsWith($"RESULT {calls[i].Action} exit 0", StringComparison.Ordinal)) passed.Add(calls[i]);
             var back = string.Join("\n\n", results.Concat(unread.Select(u => $"RESULT refused\n{u}")));
-            // His lines that came in during the turn go first, so he is heard in the next round, not only after the turn ends.
-            if (arrived?.Invoke() is { Count: > 0 } his)
-                back = string.Join("\n\n", his.Select(h => "This came in while this turn ran.\n" + Drafted(h.Text, h.At) + Stamped(h.Text, h.At))) + "\n\n" + back;
+            // The lines that came in during the turn go first, his and any other such as a tell's result path or a worker's answer, so
+            // each is heard in the next round, not only after the turn ends; only his gets his time and the first pass of an episode.
+            if (arrived?.Invoke() is { Count: > 0 } came)
+                back = string.Join("\n\n", came.Select(h => CameHead + "\n" + (h.His ? Drafted(h.Text, h.At) + Stamped(h.Text, h.At) : h.Text))) + "\n\n" + back;
             // Every line of his not answered yet heads the results, so none is lost however it reached the engine, or failed to.
             if (Unanswered?.Invoke() is { Length: > 0 } open) back = open + "\n" + back;
             reply = engine.Turn(back, Seen());

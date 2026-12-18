@@ -274,7 +274,8 @@ public static partial class AgentSession
                 while (keys.ReadLine() is { } l) { var typed = Typed(l); Put((DateTime.Now, FromOwner(typed) ? Attachments.Brought(typed, DateTime.Now) : typed, null)); }
                 if (given is null) lines.CompleteAdding();
             }) { IsBackground = true };
-            // Messages taken during a turn that are not his wait here for turns of their own, since their answers go elsewhere.
+            // A window's line taken while a typed message's pasted lines were looked for waits here for the next take: the next turn,
+            // or the running producer turn's next round.
             var later = new Queue<(DateTime At, string Text, string? Re)>();
             // A message is its first line and the lines pasted with it; a window's message is whole as it came, and one taken while
             // the pasted lines were looked for waits for its own turn.
@@ -303,21 +304,22 @@ public static partial class AgentSession
             var pending = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
             // The window's lines handed to the running turn, which go back to the window's reading when it ends without their reply.
             var handed = new List<string>();
-            // The producer hears his lines in the middle of a turn: each is recorded as taken and handed to the running turn.
-            IReadOnlyList<Harness.OwnerLine> Arrived()
+            // The producer hears in the middle of a turn every line that came, his and any other, a skim or consumer main's tell, a
+            // worker's answer or an nst: line: each is recorded once as taken and handed to the running turn, so none waits for the turn
+            // to end. A line held in later goes first, and a window line whose reply was posted meanwhile ends here, as between turns.
+            IEnumerable<(DateTime At, string Text, string? Re)> Came()
             {
-                var his = new List<Harness.OwnerLine>();
-                while (lines.TryTake(out var first))
+                while (true)
                 {
-                    var (at, said, re) = Joined(first);
-                    if (said.Length == 0) continue;
-                    if (!FromOwner(said)) { later.Enqueue((at, said, re)); continue; }
-                    if (re is not null) handed.Add(re);
-                    record.Owner(said);
-                    his.Add(new(at, said));
+                    (DateTime At, string Text, string? Re) one;
+                    if (later.TryDequeue(out var held)) one = held;
+                    else if (lines.TryTake(out var first)) one = Joined(first);
+                    else yield break;
+                    if (one.Re is not null && given is not null && !Unanswered(given, one.Re)) { pending.TryRemove(one.Re, out _); continue; }
+                    yield return one;
                 }
-                return his;
             }
+            IReadOnlyList<Harness.OwnerLine> Arrived() => MidTurn(Came(), handed, record.Owner);
             reader.Start();
             // Text handed to this session whole, as an Orca tab's agent is handed its task, comes in as one message, line ends kept.
             if (inbox is not null)
@@ -596,6 +598,23 @@ public static partial class AgentSession
     /// <summary>Whether folder is a repository's own checkout and not a worktree of it: its root's .git is a folder.</summary>
     static bool OwnCheckout(string folder) =>
         OrcaPlaces.Checkout(folder) is { } main && OrcaPlaces.Same(main, folder) && Directory.Exists(Path.Combine(main, ".git"));
+
+    /// <summary>The lines a producer's running turn is handed from came, in the order they came: each line of his as he wrote it, and
+    /// each other line, a tell's result path, a consumer main's or a worker's nst: line, as the turn would be opened with it, a result
+    /// path with its document read from disk; none is put off to a turn of its own. Each is given to record once, and a window line's
+    /// id goes into handed, so its reply is looked for when the turn ends; an empty line is dropped.</summary>
+    public static IReadOnlyList<Harness.OwnerLine> MidTurn(IEnumerable<(DateTime At, string Text, string? Re)> came, List<string> handed, Action<string> record)
+    {
+        var taken = new List<Harness.OwnerLine>();
+        foreach (var (at, said, re) in came)
+        {
+            if (said.Length == 0) continue;
+            if (re is not null) handed.Add(re);
+            record(said);
+            taken.Add(FromOwner(said) ? new(at, said) : new(at, Tell.Handed(said), His: false));
+        }
+        return taken;
+    }
 
     /// <summary>Whether a message the producer took is the owner's, from chat, and not a line nst or a consumer sent it: an nst line or a report path.</summary>
     public static bool FromOwner(string text) => !text.StartsWith("nst: ", StringComparison.Ordinal) && !Tell.Report(text);
