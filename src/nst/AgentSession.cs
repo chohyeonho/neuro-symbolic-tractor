@@ -589,6 +589,28 @@ public static partial class AgentSession
             try { OrcaWorkerRecords.Sweep(orca, files, session, p => p == parent, p => p == parent ? deliver : null); }
             catch (Exception) { }
         }) { IsBackground = true, Name = "worker records" }.Start();
+        // A consumer main sweeps the finished worker worktrees every SweepMs as the producer does, on a thread of its own so no turn waits
+        // on it, so an ended order's worker worktree leaves Orca's list though no producer runs or the producer is an older nst; its notes
+        // come to it as the producer's come to the producer, a kept worktree's once, and the sweep lock keeps two sweeps from running at once.
+        if (own is null)
+            new Thread(() =>
+            {
+                string? said = null;
+                while (true)
+                {
+                    try
+                    {
+                        foreach (var note in OrcaWorkerRecords.Finished(orca, files, session)) deliver(note);
+                        said = null;
+                    }
+                    catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                    {
+                        if (e.Message != said) deliver("nst: this consumer main's worktree sweep failed: " + ChatWindow.Line(e.Message));
+                        said = e.Message;
+                    }
+                    Thread.Sleep(OrcaWorkerRecords.SweepMs);
+                }
+            }) { IsBackground = true, Name = "worktree sweep" }.Start();
         // The worker belongs to the order its worker call names, the first line of its task, when that order is handed to this main,
         // and to none otherwise, so that order's cancel or end ends the worker too and no other order's does.
         return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent,
