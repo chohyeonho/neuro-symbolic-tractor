@@ -542,7 +542,7 @@ public static class OrcaWorkerRecords
         return notes;
     }
 
-    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; worktrees under any other name, made by hand or by another tool, are never touched; prints a line per worktree removed and per one kept, with why", 3)]
+    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: a kept worktree's note is said again only when why it is kept changes, whichever sweep or nst process says it, as worktree-notes.json beside nst's state keeps the last note for each", 3)]
     public static int SweepOnce(TextWriter output)
     {
         var machine = Settings.Machine();
@@ -555,7 +555,7 @@ public static class OrcaWorkerRecords
             return 1;
         }
         foreach (var note in notes) output.WriteLine(note);
-        if (notes.Count == 0) output.WriteLine("worktree-sweep: no worktree named consumer-worker- under Orca's workspaces folder");
+        if (notes.Count == 0) output.WriteLine($"worktree-sweep: no worktree removed, and nothing new about one kept: the last note said for each kept worktree stands in {KeptNotes.FileIn(State(session))}");
         return 0;
     }
 }
