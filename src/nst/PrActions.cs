@@ -25,25 +25,78 @@ public static class PrActions
     static int Rounds => Settings.Positive("PrReviewRounds");
     static string Reviewer => Settings.Value("PrReviewer");
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry under 체크해야 진행되는 것 in his decision list with purpose, what the PR is for in one plain Korean sentence, and two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one; body, a file, is the PR body, else the purpose is, and an empty body leaves it out when list follows" + Decide.OtherList, 3)]
-    public static int DraftRequest(TextWriter output, string branch, string purpose, string body = "", string list = "")
+    /// <summary>The sections a PR body holds, each with the one line, in an HTML comment, that says what to write under it.</summary>
+    static readonly (string Heading, string Hint)[] Sections =
+    [
+        ("## 무엇을", "<!-- 이 브랜치가 바꾸는 것을 파일이나 동작별로 적습니다 -->"),
+        ("## 왜", "<!-- 왜 바꾸는지, 이 PR의 목적을 적습니다 -->"),
+        ("## 확인", "<!-- 읽는 사람이 확인하는 방법, 돌릴 시험이나 따라 할 단계를 적습니다 -->"),
+    ];
+
+    /// <summary>The body template draft-request writes when the body file is missing: the three sections, each with its hint.</summary>
+    public static string Template => string.Join("\n", Sections.Select(s => $"{s.Heading}\n{s.Hint}\n"));
+
+    /// <summary>An HTML comment, which GitHub does not show, so a hint left in a section fills nothing.</summary>
+    static readonly Regex Comment = new(@"<!--[\s\S]*?-->", RegexOptions.CultureInvariant);
+
+    /// <summary>The longest PR title draft-request takes, in characters.</summary>
+    const int TitleMost = 50;
+
+    /// <summary>Why title cannot stand as a PR title, in one line; null when it is a short Korean noun phrase.</summary>
+    public static string? TitleRefusal(string title)
+    {
+        if (title.Contains('\n') || title.Contains('\r')) return "title holds a line break: give one short line";
+        var t = title.Trim();
+        if (t.Length == 0) return "title is empty: give the PR title, a short noun phrase";
+        if (t.EndsWith('.') || t.EndsWith('。')) return $"title \"{t}\" ends in a period: a PR title is a short noun phrase, not a sentence";
+        if (!t.Any(c => c is >= '가' and <= '힣')) return $"title \"{t}\" holds no Korean: his decision list is read by him, so write the title in plain Korean";
+        if (t.Length > TitleMost) return $"title \"{t}\" is {t.Length} characters, over {TitleMost}: make it a short noun phrase";
+        return null;
+    }
+
+    /// <summary>Why the body text cannot go out as a PR body, in one line; null when each section has a line of its own words under
+    /// it and no bare #number stands outside a comment.</summary>
+    public static string? BodyRefusal(string text)
+    {
+        var lines = Comment.Replace(text.Replace("\r\n", "\n"), "").Split('\n');
+        foreach (var (heading, _) in Sections)
+        {
+            var at = Array.FindIndex(lines, l => l.Trim() == heading);
+            if (at < 0) return $"the body has no {heading} section";
+            var under = lines.Skip(at + 1).TakeWhile(l => !l.TrimStart().StartsWith("## ", StringComparison.Ordinal));
+            if (!under.Any(l => l.Trim().Length > 0)) return $"the {heading} section is empty";
+        }
+        return HashNumbers.Refusal("the body", string.Join('\n', lines));
+    }
+
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path: when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused" + Decide.OtherList, 3)]
+    public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
-        if (!purpose.Any(c => c is >= '가' and <= '힣')) { output.WriteLine("nst: purpose holds no Korean: his decision list is read by him, so write what the PR is for in one plain Korean sentence; nothing was written"); return 1; }
-        var bodyFile = body.Length == 0 ? "" : Path.GetFullPath(body);
-        if (bodyFile.Length > 0 && !File.Exists(bodyFile)) { output.WriteLine($"nst: there is no body file {bodyFile}; nothing was written"); return 1; }
+        if (TitleRefusal(title) is { } badTitle) { output.WriteLine($"nst: {badTitle}; nothing was written"); return 1; }
+        title = title.Trim();
+        if (body.Trim().Length == 0 || !Path.IsPathFullyQualified(body)) { output.WriteLine($"nst: body is \"{body}\": give the PR body file's full path; nothing was written"); return 1; }
+        var bodyFile = Path.GetFullPath(body);
+        if (!File.Exists(bodyFile))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(bodyFile)!);
+            File.WriteAllText(bodyFile, Template, new UTF8Encoding(false));
+            output.WriteLine($"nst: there was no body file, so nst wrote the template to {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, under its comment, then call draft-request again; nothing was written to the list");
+            return 1;
+        }
+        if (BodyRefusal(File.ReadAllText(bodyFile)) is { } badBody) { output.WriteLine($"nst: {badBody} in {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written"); return 1; }
         var repo = Repo();
-        // The PRs and issues the purpose names become links first, so a #number it names opens as one instead of being refused as a tag.
-        var linked = Linked(repo, purpose);
-        if (HashNumbers.Refusal("purpose", linked) is { } bare) { output.WriteLine($"nst: {bare}; nothing was written"); return 1; }
+        // The PRs and issues the title names become links first, so a #number it names opens as one instead of being refused as a tag.
+        var linked = Linked(repo, title);
+        if (HashNumbers.Refusal("title", linked) is { } bare) { output.WriteLine($"nst: {bare}; nothing was written"); return 1; }
         var (code, heads) = Git(["ls-remote", "--heads", "origin", branch]);
         if (code != 0 || heads.Trim().Length == 0) { output.WriteLine($"nst: origin of {repo} has no branch {branch}, so his tick could not open its draft; push it first; nothing was written"); return 1; }
         list = Decide.List(list);
         // The description is what he reads and clicks: the branch opens its compare view, the body file opens itself. The option
         // lines stay plain, as OpenOption reads them when settle carries his tick out.
         var compare = Target($"https://github.com/{repo}/compare/{Base}...{branch}");
-        var bodyLink = bodyFile.Length > 0 ? $"([PR 본문](<file:///{bodyFile.Replace('\\', '/')}>))" : "";
-        var entry = Decide.Ask(list, Asking + linked, $"{OpenWords}: {repo} {branch}{(bodyFile.Length > 0 ? " 본문 " + bodyFile : "")}", [KeepWords],
+        var bodyLink = $"([PR 본문](<file:///{bodyFile.Replace('\\', '/')}>))";
+        var entry = Decide.Ask(list, Asking + linked, $"{OpenWords}: {repo} {branch} 본문 {bodyFile}", [KeepWords],
             $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 draft PR을 체크하시면 엽니다{bodyLink}", DateTime.Now, "nst draft-request");
         output.WriteLine($"nst added to {list}:");
         foreach (var line in entry) output.WriteLine(line);
@@ -77,8 +130,9 @@ public static class PrActions
         var open = ticked.Select(t => OpenOption.Match(t.Trim())).FirstOrDefault(m => m.Success);
         if (open is null) return null;
         var (repo, branch, body) = (open.Groups["repo"].Value, open.Groups["branch"].Value, open.Groups["body"].Value.Trim());
-        // The title's links are for him in the list; the PR's title and body take their words only.
-        var purpose = Unlinked(title.StartsWith(Asking, StringComparison.Ordinal) ? title[Asking.Length..] : title);
+        // The entry's title is PR 초안 열기: and the PR title; its links are for him in the list, and the PR takes their words only.
+        // An old entry held the purpose there, with no body file, and that purpose is its title and its body still.
+        var purpose = Unlinked(title.StartsWith(Asking, StringComparison.Ordinal) ? title[Asking.Length..] : title).Trim();
         if (body.Length > 0 && !File.Exists(body)) return (false, $"its body file {body} is gone, so the draft of {branch} was not opened");
         try
         {
