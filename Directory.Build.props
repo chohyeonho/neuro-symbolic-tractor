@@ -48,6 +48,13 @@
     <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
          a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
     <NstSetting Include="EarlierChars" Value="120000" />
+    <!-- An agent session, producer, consumer or consumer main, whose process holds more than AgentRestartMB of private memory after
+         a full collection when a turn ends restarts itself on the same session, so a session of many hours gives its memory back;
+         2 GB is far above what one holds, about 300 MB, and leaves room for a hidden Unity editor of 8 GB. -->
+    <NstSetting Include="AgentRestartMB" Value="2048" />
+    <!-- The producer's recall of one line runs in an nst process of its own, ended past RecallChildTimeoutMs, two minutes; one
+         takes about 3 s. -->
+    <NstSetting Include="RecallChildTimeoutMs" Value="120000" />
     <!-- Each engine's claude reads nst's system prompt from a file here named by its session, since the prompt as one argument
          outgrows the 32767 characters of a Windows command line. -->
     <NstSetting Include="SystemPromptDir" Value="~/.nst/system-prompts" />

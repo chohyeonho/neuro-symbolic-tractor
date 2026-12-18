@@ -316,6 +316,23 @@ public sealed class WorkerGate
         return notes;
     }
 
+    /// <summary>The workers every repository's queue admitted whose worktree is made, with that worktree: each slot file of every gate whose
+    /// hiring process still runs. The editor start reads them, without the gates' mutexes, since a slot file is written whole by a move,
+    /// so it never refuses for memory the editor of a worker the queue already counted.</summary>
+    public static IReadOnlyList<(string Label, string Worktree)> Admitted()
+    {
+        var found = new List<(string, string)>();
+        var root = Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "worker-gate");
+        if (!Directory.Exists(root)) return found;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(root, "run-*.json", SearchOption.AllDirectories))
+                if (Read(file) is { Worktree.Length: > 0 } e && OrcaSeat.Runs(e.Pid, e.Started)) found.Add((e.Label, e.Worktree));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return found;
+    }
+
     /// <summary>Holds the repository's mutex, so two processes never admit a worker into the same free slot.</summary>
     Held Hold()
     {
@@ -440,14 +457,44 @@ public static class OrcaTitle
 
 public static partial class UnityActions
 {
+    /// <summary>What the worker queue and the editor start both count, read the same way for both: every hidden editor nst started that
+    /// runs, on any checkout, and the physical memory free now in MB, null when Windows does not say.</summary>
+    static (List<(int Pid, string Project)> Editors, ulong? Free) Budget() => (AllNstEditors(), FreeMb());
+
     /// <summary>How many hidden editors the workers of a repository may hold now: the free memory, with the memory the editors nst started
-    /// in worktrees already hold counted back, over what one editor needs, and at least one.</summary>
+    /// in worktrees already hold counted back, over what one editor needs, and at least one. A worker this admits holds its slot, which
+    /// <see cref="StartRoom"/> honours, so its editor is never refused for memory: when memory is short the worker waits in the queue.</summary>
     public static int EditorRoom(IReadOnlyList<string> worktrees)
     {
+        var (editors, free) = Budget();
         var trees = worktrees.Select(Norm).ToList();
-        var held = AllNstEditors().Count(e => trees.Any(t => Within(e.Project, t)));
-        var free = FreeMb() ?? 0;
-        return (int)Math.Max(1, (free + (ulong)held * NeededMb) / NeededMb);
+        var held = editors.Count(e => trees.Any(t => Within(e.Project, t)));
+        return (int)Math.Max(1, ((free ?? 0) + (ulong)held * NeededMb) / NeededMb);
+    }
+
+    /// <summary>Whether a hidden editor may start on project now, by the rule the worker queue shares, and the line saying why: it may when
+    /// no hidden editor nst started runs on any checkout, since at least one must always be able to run; when project lies in the worktree
+    /// of a worker a repository's queue admitted, since the queue counted that worker's editor against the free memory when it admitted
+    /// it; and else only when the free memory holds one editor, or Windows does not say how much is free.</summary>
+    public static (bool May, string Why) StartRoom(string project)
+    {
+        var at = Norm(project);
+        var (editors, free) = Budget();
+        var admitted = editors.Count == 0 ? null : WorkerGate.Admitted().Where(w => Within(at, Norm(w.Worktree))).Select(w => w.Label).FirstOrDefault();
+        return StartRule(at, editors.Count, admitted, free);
+    }
+
+    /// <summary>The rule of <see cref="StartRoom"/> on what it counted: project, how many hidden editors nst started run, the label of the
+    /// admitted worker whose worktree project lies in or null, and the free memory in MB or null when Windows does not say.</summary>
+    public static (bool May, string Why) StartRule(string project, int editors, string? admitted, ulong? free)
+    {
+        var said = free is { } mb ? $"{mb} MB of memory is free" : "the free memory could not be read";
+        if (editors == 0)
+            return (true, $"{said}, but no hidden editor nst started runs on any checkout, so this one starts whatever the free memory, since at least one must always be able to run");
+        if (admitted is not null)
+            return (true, $"{said}, but {project} lies in the worktree of the worker {admitted}, which the worker queue admitted with its editor counted, so its editor starts whatever the free memory");
+        if (free is not { } left || left >= NeededMb) return (true, $"{said}, enough for an editor start of about {NeededMb} MB");
+        return (false, $"only {left} MB of memory is free and an editor start needs about {NeededMb} MB; {editors} hidden editors nst started run and {project} is in no worktree of a worker the queue admitted, so no editor was started");
     }
 
     /// <summary>Ends the Unity helper processes that still run on folder once its editor closed, such as its asset import worker, shader
