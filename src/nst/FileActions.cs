@@ -21,8 +21,23 @@ public static class FileActions
     /// <summary>The places the actions may touch: the work roots and the current folder.</summary>
     public static IReadOnlyList<string> Places() => [.. WorkRoots.Read(), Environment.CurrentDirectory];
 
-    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; a file is never printed whole, so find the place with search first; a picture file (PNG, JPEG, GIF or WebP) comes to you as a picture, as look does", 6)]
-    public static int Read(TextWriter output, string file, string lines = "") => Part(output, Places(), file, lines, MaxLines, MaxChars);
+    /// <summary>The machine file key that lists the folders nst may only read: read, look and copy's from take them, nothing changes them.</summary>
+    public const string ReadOnlyKey = "ReadOnlyRoots";
+
+    /// <summary>The places nst may only read on this machine, of the user's home and the machine file the MachineFile setting names.</summary>
+    public static IReadOnlyList<string> ReadOnlyPlaces() => ReadOnlyPlaces(Settings.Home, Settings.Machine());
+
+    /// <summary>The places nst may only read: home's .codex/generated_images, where Codex saves the pictures its image_gen makes, so
+    /// a session sees and brings in a Codex picture with no hand moving it first, and each folder machine's ReadOnlyRoots names.</summary>
+    public static IReadOnlyList<string> ReadOnlyPlaces(string home, IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
+        [System.IO.Path.Combine(home, ".codex", "generated_images"),
+            .. (machine.TryGetValue(ReadOnlyKey, out var list) ? list : []).Where(r => r.Trim().Length > 0).Select(Settings.Full)];
+
+    /// <summary>The places a file may be read or looked at in, or copied from: those the actions may touch and those nst may only read.</summary>
+    public static IReadOnlyList<string> Readable() => [.. Places(), .. ReadOnlyPlaces()];
+
+    [NstAction("read", "print a text file's lines, numbered: lines is N-M, N- to the end, or N for line N with 10 lines around it, as a search hit; a file is never printed whole, so find the place with search first; a picture file (PNG, JPEG, GIF or WebP) comes to you as a picture, as look does; it reads the places nst may only read too, the user's home's .codex/generated_images where Codex saves its pictures and each folder the machine file's ReadOnlyRoots names", 6)]
+    public static int Read(TextWriter output, string file, string lines = "") => Part(output, Readable(), file, lines, MaxLines, MaxChars);
 
     /// <summary>Prints the lines of file that lines names, as ReadIn does; with no lines it refuses, naming how many lines the file has.</summary>
     /// <remarks>Nothing is read whole: a session finds the place with search, then reads only the lines it needs.</remarks>
@@ -46,8 +61,8 @@ public static class FileActions
     [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite; refused from or to a place inside a repository's .git folder or a worktree's .git file, naming the git action to use instead", 4)]
     public static int Move(TextWriter output, string from, string to, string overwrite = "") => MoveIn(output, Places(), from, to, overwrite);
 
-    [NstAction("copy", "copy a file byte for byte, text or binary, such as a font or a picture, leaving from as it is, and print the bytes copied and the first 12 hex digits of its SHA-256: to is the new file, or a folder to copy into, its folders made when missing; refused onto a file that exists unless overwrite is --overwrite; refused outside the places nst may touch, and from or to a place inside a repository's .git folder or a worktree's .git file, naming the git action to use instead; never copy from a clone into a repository without saying where it came from", 4)]
-    public static int Copy(TextWriter output, string from, string to, string overwrite = "") => CopyIn(output, Places(), from, to, overwrite);
+    [NstAction("copy", "copy a file byte for byte, text or binary, such as a font or a picture, leaving from as it is, and print the bytes copied and the first 12 hex digits of its SHA-256: to is the new file, or a folder to copy into, its folders made when missing; refused onto a file that exists unless overwrite is --overwrite; refused outside the places nst may touch, and from or to a place inside a repository's .git folder or a worktree's .git file, naming the git action to use instead; from may also lie in a place nst may only read, the user's home's .codex/generated_images where Codex saves its pictures or a folder the machine file's ReadOnlyRoots names, while to never may; never copy from a clone into a repository without saying where it came from", 4)]
+    public static int Copy(TextWriter output, string from, string to, string overwrite = "") => CopyIn(output, Places(), from, to, overwrite, ReadOnlyPlaces());
 
     /// <summary>Standard input as bytes, never decoded by the console's code page; refused when nothing is piped in, so nst never waits on a keyboard.</summary>
     static Stream StandardInput() => Console.IsInputRedirected
@@ -189,13 +204,15 @@ public static class FileActions
     }
 
     /// <summary>Copies the file from to to, or into to when it is a folder, byte for byte, making its folders; refused onto a file unless overwrite is --overwrite.</summary>
-    public static int CopyIn(TextWriter output, IReadOnlyList<string> places, string from, string to, string overwrite = "")
+    /// <remarks>from may lie in places or in readOnly, the places nst may only read; to only in places and never in readOnly.</remarks>
+    public static int CopyIn(TextWriter output, IReadOnlyList<string> places, string from, string to, string overwrite = "", IReadOnlyList<string>? readOnly = null)
     {
         if (overwrite is not ("" or "--overwrite")) throw new InvalidOperationException($"overwrite is --overwrite or left out, not '{overwrite}'");
-        var source = Changeable(places, from);
+        readOnly ??= [];
+        var source = OutsideGit(Place([.. places, .. readOnly], from));
         if (!File.Exists(source)) throw new InvalidOperationException($"{source} is not a file; nothing was copied");
-        var target = Changeable(places, to);
-        if (Directory.Exists(target)) target = Changeable(places, System.IO.Path.Combine(target, System.IO.Path.GetFileName(source)));
+        var target = Changeable(places, to, readOnly);
+        if (Directory.Exists(target)) target = Changeable(places, System.IO.Path.Combine(target, System.IO.Path.GetFileName(source)), readOnly);
         if (string.Equals(source, target, Comparison)) throw new InvalidOperationException($"{source} is the file itself; nothing was copied");
         if (File.Exists(target) && overwrite.Length == 0)
             throw new InvalidOperationException($"{target} already exists; nothing was copied; --overwrite replaces it");
@@ -257,9 +274,18 @@ public static class FileActions
     /// <summary>file as a full path that edit, write and move may change: as Place, and refused inside a repository's .git folder or on
     /// a worktree's .git file, in order that a repository changes only through git, never by its internal files written by hand, as
     /// order 62's consumer once wrote a bad sha into a ref.</summary>
-    public static string Changeable(IReadOnlyList<string> places, string file)
+    /// <remarks>A file in one of readOnly, the places nst may only read, ReadOnlyPlaces when left out, is refused first, naming that
+    /// place, even when it lies under a work root too, so a Codex picture or a folder named read-only is never changed or moved away.</remarks>
+    public static string Changeable(IReadOnlyList<string> places, string file, IReadOnlyList<string>? readOnly = null)
     {
-        var full = Place(places, file);
+        if (file.Trim().Length > 0 && (readOnly ?? ReadOnlyPlaces()).FirstOrDefault(r => Within([r], System.IO.Path.GetFullPath(file))) is { } only)
+            throw new InvalidOperationException($"{System.IO.Path.GetFullPath(file)} is in {System.IO.Path.GetFullPath(only)}, a place nst may only read: read, look and copy's from take it, and nothing changes, moves or writes there; nothing was changed");
+        return OutsideGit(Place(places, file));
+    }
+
+    /// <summary>full, refused inside a repository's .git folder or on a worktree's .git file.</summary>
+    static string OutsideGit(string full)
+    {
         var parts = full.Split([System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Any(p => string.Equals(p, ".git", Comparison)))
             throw new InvalidOperationException($"{full} is git's own file, inside .git; nothing was changed: change a repository through nst's git actions instead: branch, switch, commit, merge-ref, merge-abort, cherry-pick, cherry-pick-abort, fetch and push, and compare two commits with diff <from> <to>");

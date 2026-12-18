@@ -49,6 +49,11 @@ session's transcript. Without them it prints which key it lacks and exits.
 `nst install` and `nst up` first write into the machine file each key nst knows that the file lacks: `AgentSessionFolder`
 and `AgentTranscriptFolder`. A key the file has is kept as it is.
 
+`read`, `look` and `copy`'s source also take the places nst may only read: the user's home's `.codex/generated_images`,
+where Codex saves the pictures its image_gen makes, and each folder the machine file's `ReadOnlyRoots` names, a list of
+full paths (`"ReadOnlyRoots": ["<folder>"]`). `write`, `edit`, `move` (from and to), `copy`'s target and `download` refuse
+them, even one under a work root.
+
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
 the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
 the session. Without a terminal its JSON reply holds these as `wrote` and `restart`.
