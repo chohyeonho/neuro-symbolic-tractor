@@ -53,6 +53,9 @@
     <NstSetting Include="HerdrReleases" Value="https://github.com/herdrdev/herdr/releases/download" />
     <NstSetting Include="HerdrHome" Value="~/.nst/herdr" />
     <NstSetting Include="HerdrTimeoutMs" Value="15000" />
+    <!-- A consumer main whose agent stopped is started again before its next order is handed, and waited for this long to run;
+         only past it does that order fail, naming the revive. A cold nst agent with its engine starts in well under a minute. -->
+    <NstSetting Include="ConsumerMainReviveMs" Value="120000" />
     <!-- The chat window, nst chat. The longest message, in UTF-16 code units, keeps the herdr call that carries it under the
          32767 characters of a Windows command line even when quoting doubles it. A failed send is looked for in the transcript
          for ChatDeliveryMs before it is sent again, and after ChatSendTries failed sends the message is Unsent; an answer is waited

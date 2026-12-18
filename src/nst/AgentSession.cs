@@ -28,9 +28,9 @@ public sealed class SessionRecord
         System.IO.File.WriteAllText(Path.Combine(files.Sessions, $"{pid}.json"), new JsonObject { ["sessionId"] = Id, ["pid"] = pid, ["by"] = "nst agent" }.ToJsonString());
         transcript = Of(files, Id);
         Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
-        if (!resumed) System.IO.File.WriteAllText(transcript, "");
+        if (!resumed) TranscriptFile.Create(transcript);
         // A resumed transcript goes on from its last line, so its chain of lines stays whole.
-        else last = System.IO.File.ReadLines(transcript).Select(l => JsonNode.Parse(l)?["uuid"]?.GetValue<string>()).LastOrDefault(u => u is not null);
+        else last = TranscriptFile.Lines(transcript).Select(l => JsonNode.Parse(l)?["uuid"]?.GetValue<string>()).LastOrDefault(u => u is not null);
     }
 
     /// <summary>The transcript file of session id.</summary>
@@ -40,7 +40,7 @@ public sealed class SessionRecord
     public IReadOnlyList<(string Who, string Text)> Earlier()
     {
         var lines = new List<(string, string)>();
-        foreach (var raw in System.IO.File.ReadLines(transcript))
+        foreach (var raw in TranscriptFile.Lines(transcript))
         {
             if (JsonNode.Parse(raw)?["message"] is not JsonObject m) continue;
             var role = m["role"]?.GetValue<string>();
@@ -99,8 +99,23 @@ public sealed class SessionRecord
         line["uuid"] = uuid;
         line["parentUuid"] = last;
         last = uuid;
-        System.IO.File.AppendAllText(transcript, line.ToJsonString() + "\n", new UTF8Encoding(false));
+        // A line the transcript would not take waits here and goes in front of the next one, so the session never ends on a file
+        // another process holds and its chain of lines stays whole.
+        held.Append(line.ToJsonString()).Append('\n');
+        try
+        {
+            TranscriptFile.Append(transcript, held.ToString());
+            held.Clear();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            try { Console.Error.WriteLine($"nst: the transcript {transcript} took no line ({e.Message}); it is kept and written with the next one"); }
+            catch (IOException) { }
+        }
     }
+
+    /// <summary>The lines not yet written to the transcript, as when another process held it through every try.</summary>
+    readonly StringBuilder held = new();
 }
 
 /// <summary>An agent session nst runs in a pane: the owner's or the chat window's lines come in on the terminal, nst asks the engine and
