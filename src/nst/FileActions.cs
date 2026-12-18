@@ -46,6 +46,9 @@ public static class FileActions
     [NstAction("move", "move or rename a text file; refused onto a file that exists unless overwrite is --overwrite; refused from or to a place inside a repository's .git folder or a worktree's .git file, naming the git action to use instead", 4)]
     public static int Move(TextWriter output, string from, string to, string overwrite = "") => MoveIn(output, Places(), from, to, overwrite);
 
+    [NstAction("copy", "copy a file byte for byte, text or binary, such as a font or a picture, leaving from as it is, and print the bytes copied and the first 12 hex digits of its SHA-256: to is the new file, or a folder to copy into, its folders made when missing; refused onto a file that exists unless overwrite is --overwrite; refused outside the places nst may touch, and from or to a place inside a repository's .git folder or a worktree's .git file, naming the git action to use instead; never copy from a clone into a repository without saying where it came from", 4)]
+    public static int Copy(TextWriter output, string from, string to, string overwrite = "") => CopyIn(output, Places(), from, to, overwrite);
+
     /// <summary>Standard input as bytes, never decoded by the console's code page; refused when nothing is piped in, so nst never waits on a keyboard.</summary>
     static Stream StandardInput() => Console.IsInputRedirected
         ? Console.OpenStandardInput()
@@ -184,6 +187,27 @@ public static class FileActions
         output.WriteLine($"moved {source.Path} to {target}: {(count == 0 ? "an empty file" : count == 1 ? "line 1" : $"lines 1-{count}")}");
         return 0;
     }
+
+    /// <summary>Copies the file from to to, or into to when it is a folder, byte for byte, making its folders; refused onto a file unless overwrite is --overwrite.</summary>
+    public static int CopyIn(TextWriter output, IReadOnlyList<string> places, string from, string to, string overwrite = "")
+    {
+        if (overwrite is not ("" or "--overwrite")) throw new InvalidOperationException($"overwrite is --overwrite or left out, not '{overwrite}'");
+        var source = Changeable(places, from);
+        if (!File.Exists(source)) throw new InvalidOperationException($"{source} is not a file; nothing was copied");
+        var target = Changeable(places, to);
+        if (Directory.Exists(target)) target = Changeable(places, System.IO.Path.Combine(target, System.IO.Path.GetFileName(source)));
+        if (string.Equals(source, target, Comparison)) throw new InvalidOperationException($"{source} is the file itself; nothing was copied");
+        if (File.Exists(target) && overwrite.Length == 0)
+            throw new InvalidOperationException($"{target} already exists; nothing was copied; --overwrite replaces it");
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+        File.Copy(source, target, overwrite.Length > 0);
+        var bytes = File.ReadAllBytes(target);
+        output.WriteLine($"copied {source} to {target}: {bytes.Length} bytes, sha256 {Sha(bytes)}");
+        return 0;
+    }
+
+    /// <summary>The first 12 hex digits of the SHA-256 of bytes, lower case, enough to tell two files apart at a glance.</summary>
+    public static string Sha(byte[] bytes) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..12].ToLowerInvariant();
 
     /// <summary>Which lines of after differ from before: after's lines between the lines both begin and end with.</summary>
     static string Difference(string before, string after)
