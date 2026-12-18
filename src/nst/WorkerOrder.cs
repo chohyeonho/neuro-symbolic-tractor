@@ -159,21 +159,31 @@ public static partial class WorkerOrder
         return list;
     }
 
-    // The rule for what the Unity editor rewrote by itself, which an ended order's worktree drops while it moves every other file out:
-    // it holds only in a Unity project (one with ProjectSettings/ProjectVersion.txt); in any other repository every uncommitted file is
-    // a person's or an agent's and is moved. In a Unity project a file is the editor's own when
-    //  - it lies under a folder the editor writes for itself: Library/, Temp/, Logs/, UserSettings/, obj/, MemoryCaptures/ or
-    //    ProjectSettings/ (the editor re-saves its settings whenever it opens a project), new or changed alike;
-    //  - it is a .csproj, .sln or .slnx at the project's root, which the editor generates;
-    //  - it is Packages/packages-lock.json, changed and not new, which the package manager rewrites;
-    //  - it is a tracked serialized asset, changed and neither new, deleted nor renamed, of a kind the editor re-saves (.unity, .prefab,
-    //    .asset, which holds a TextMeshPro font's dynamic atlas too, .mat, .anim, .controller and the other kinds in Serialized), whose
-    //    file is still Unity YAML (it starts with %YAML), so what changed in it is serialized fields;
-    //  - it is a .meta file whose asset (its path less .meta), or a file under that asset when it is a folder, is not moved as a
-    //    person's file: a .meta goes with its asset, so a new script's .meta is moved with the script.
-    // Anything else, a new asset or script or any file a person or agent wrote, is moved. Every tracked change, the editor's too, is also
-    // kept as tracked.patch in the order's left folder, so a change taken wrongly for the editor's is still there to apply.
-    static readonly string[] EditorFolders = ["Library/", "Temp/", "Logs/", "UserSettings/", "obj/", "MemoryCaptures/", "ProjectSettings/"];
+    // The rule for an ended order's worktree, which holds only in a Unity project (one with ProjectSettings/ProjectVersion.txt); in any
+    // other repository every uncommitted file is a person's or an agent's and is moved. In a Unity project:
+    //  - a file under a folder the editor keeps for itself, Library/, Temp/, Logs/, UserSettings/ or obj/, is dropped, and nothing else is;
+    //  - a file the editor may have rewritten by itself is moved, keeping its path, under editor_rewrites/ of the left folder, apart from
+    //    the person's files, since it may be real work too, as a prefab whose m_Sprite a worker set or a ProjectSettings.asset a worker
+    //    changed (order 193: the sweep of 17:56 dropped such work). Such a file is
+    //    - one under MemoryCaptures/ or ProjectSettings/ (the editor re-saves its settings whenever it opens a project), new or changed;
+    //    - a .csproj, .sln or .slnx at the project's root, which the editor generates;
+    //    - Packages/packages-lock.json, changed and not new, which the package manager rewrites;
+    //    - a tracked serialized asset, changed and neither new, deleted nor renamed, of a kind the editor re-saves (.unity, .prefab,
+    //      .asset, which holds a TextMeshPro font's dynamic atlas too, .mat, .anim, .controller and the other kinds in Serialized), whose
+    //      file is still Unity YAML (it starts with %YAML), so what changed in it is serialized fields;
+    //    - a .meta file whose asset (its path less .meta), or a file under that asset when it is a folder, is not moved as a person's
+    //      file: a .meta goes with its asset, so a new script's .meta is moved with the script.
+    // Anything else, a new asset or script or any file a person or agent wrote, is moved to the left folder itself. Every tracked change
+    // is also kept as tracked.patch in the order's left folder, so each is there to apply as it was.
+    static readonly string[] DroppedFolders = ["Library/", "Temp/", "Logs/", "UserSettings/", "obj/"];
+
+    static readonly string[] EditorFolders = ["MemoryCaptures/", "ProjectSettings/"];
+
+    /// <summary>The folder, under a worktree's left folder, that the files the Unity editor may have rewritten by itself are moved into.</summary>
+    public const string RewritesFolder = "editor_rewrites";
+
+    /// <summary>Whether path p, relative to a Unity project, lies under a folder the editor keeps for itself, whose files are dropped.</summary>
+    public static bool Dropped(string p) => DroppedFolders.Any(f => p.StartsWith(f, StringComparison.OrdinalIgnoreCase));
 
     static readonly HashSet<string> Serialized = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -182,8 +192,8 @@ public static partial class WorkerOrder
         ".shadervariants", ".terrainlayer", ".mixer", ".renderTexture", ".cubemap", ".flare", ".brush", ".giparams",
     };
 
-    /// <summary>Whether e, an uncommitted file of the Unity project at folder that is no .meta, is what the editor rewrote by itself, by
-    /// the rule above.</summary>
+    /// <summary>Whether e, an uncommitted file of the Unity project at folder that is no .meta and lies under no dropped folder, is what
+    /// the editor may have rewritten by itself, by the rule above, and so goes under editor_rewrites/.</summary>
     public static bool EditorMade(string folder, Entry e)
     {
         var p = e.Path;
@@ -206,23 +216,28 @@ public static partial class WorkerOrder
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>Splits the uncommitted files of folder into the editor's own rewrites and every other file, by the rule above.</summary>
-    public static (List<string> Editor, List<string> Hand) Split(string folder, IReadOnlyList<Entry> entries)
+    /// <summary>Splits the uncommitted files of folder, by the rule above, into those under the editor's own folders, which are dropped,
+    /// those the editor may have rewritten by itself, which go under editor_rewrites/, and every other file.</summary>
+    public static (List<string> Dropped, List<string> Rewrites, List<string> Hand) Split(string folder, IReadOnlyList<Entry> entries)
     {
         var unity = WorkerGate.IsUnity(folder);
         static bool Meta(Entry e) => e.Path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase);
-        var hand = new HashSet<string>(entries.Where(e => !Meta(e) && !(unity && EditorMade(folder, e))).Select(e => e.Path), StringComparer.OrdinalIgnoreCase);
-        foreach (var e in entries.Where(Meta))
+        var dropped = new HashSet<string>(entries.Where(e => unity && Dropped(e.Path)).Select(e => e.Path), StringComparer.OrdinalIgnoreCase);
+        var hand = new HashSet<string>(entries.Where(e => !dropped.Contains(e.Path) && !Meta(e) && !(unity && EditorMade(folder, e))).Select(e => e.Path), StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries.Where(e => Meta(e) && !dropped.Contains(e.Path)))
         {
             var asset = e.Path[..^".meta".Length];
             if (!unity || hand.Any(h => h.Equals(asset, StringComparison.OrdinalIgnoreCase) || h.StartsWith(asset + "/", StringComparison.OrdinalIgnoreCase))) hand.Add(e.Path);
         }
-        return ([.. entries.Select(e => e.Path).Where(p => !hand.Contains(p)).Order(StringComparer.Ordinal)], [.. hand.Order(StringComparer.Ordinal)]);
+        return ([.. dropped.Order(StringComparer.Ordinal)],
+            [.. entries.Select(e => e.Path).Where(p => !hand.Contains(p) && !dropped.Contains(p)).Order(StringComparer.Ordinal)],
+            [.. hand.Order(StringComparer.Ordinal)]);
     }
 
     /// <summary>Clears the worker worktree folder of an order that ended: its hidden Unity editor and the processes it left close, its
-    /// empty shell tabs close, the editor's own rewrites are dropped, every other uncommitted file is copied under left/&lt;worktree name&gt;
-    /// keeping its relative path, with every tracked change as tracked.patch there, a HEAD no branch or remote holds gets a branch
+    /// empty shell tabs close, the files under the editor's own folders (Library, Temp, Logs, UserSettings, obj) are dropped, every other
+    /// uncommitted file is copied under left/&lt;worktree name&gt; keeping its relative path, the files the editor may have rewritten by
+    /// itself under its editor_rewrites/, with every tracked change as tracked.patch there, a HEAD no branch or remote holds gets a branch
     /// nst-left/&lt;worktree name&gt;, and the worktree is removed, keeping its branch. A worktree a tab still works in, or whose files
     /// could not be copied, stays. remove, when given, removes the cleared worktree instead of Orca, as git worktree remove does for one
     /// Orca does not list, returning null once removed, else why it stays. Returns whether it was removed and the line that names what
@@ -246,18 +261,23 @@ public static partial class WorkerOrder
         var notes = new List<string>();
         if (entries.Count > 0)
         {
-            var (editor, hand) = Split(folder, entries);
+            var (dropped, rewrites, hand) = Split(folder, entries);
             var to = Path.Combine(left, Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)));
+            var under = Path.Combine(to, RewritesFolder);
+            var copied = 0;
             try
             {
-                foreach (var p in hand)
+                bool Copy(string p, string root)
                 {
                     var from = Path.Combine(folder, p);
-                    if (!File.Exists(from)) continue;
-                    var into = Path.Combine(to, p);
+                    if (!File.Exists(from)) return false;
+                    var into = Path.Combine(root, p);
                     Directory.CreateDirectory(Path.GetDirectoryName(into)!);
                     File.Copy(from, into, overwrite: true);
+                    return true;
                 }
+                foreach (var p in hand) Copy(p, to);
+                foreach (var p in rewrites) if (Copy(p, under)) copied++;
                 if (entries.Any(e => e.Tracked))
                 {
                     var (dc, diff, _) = Proc.Run("git", ["-C", folder, "diff", "HEAD", "--binary"], folder, 60000);
@@ -271,10 +291,11 @@ public static partial class WorkerOrder
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return (false, $"copying its uncommitted files to {to} failed ({ChatWindow.Line(e.Message)}), so it stays: {string.Join(", ", hand)}");
+                return (false, $"copying its uncommitted files to {to} failed ({ChatWindow.Line(e.Message)}), so it stays: {string.Join(", ", hand.Concat(rewrites))}");
             }
             if (hand.Count > 0) notes.Add($"moved to {to}: {string.Join(", ", hand)}");
-            if (editor.Count > 0) notes.Add("dropped as the Unity editor's own rewrites: " + string.Join(", ", editor));
+            if (rewrites.Count > 0) notes.Add($"{copied} file{(copied == 1 ? "" : "s")} the Unity editor may have rewritten by itself moved to {under}: {string.Join(", ", rewrites)}");
+            if (dropped.Count > 0) notes.Add($"dropped {dropped.Count} file{(dropped.Count == 1 ? "" : "s")} under the Unity editor's own folders (Library, Temp, Logs, UserSettings, obj)");
             if (File.Exists(Path.Combine(to, "tracked.patch"))) notes.Add($"every tracked change kept as {Path.Combine(to, "tracked.patch")}");
         }
         // A HEAD that no branch or remote holds would be lost with the worktree, so it gets a branch first.
