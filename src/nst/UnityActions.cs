@@ -45,7 +45,7 @@ public static partial class UnityActions
 
     sealed record Server(int Pid, int Port, string Token);
 
-    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, only with about 8 GB of memory free, and when less is free the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, before the memory is checked again; one not ready within one call keeps starting, and the same call again waits on it", 8)]
+    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, and needs about 8 GB of memory free: when less is free the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, and the memory is checked again, yet the editor starts whatever the free memory when no hidden editor nst started runs on any checkout, since at least one must always be able to run, or when the checkout lies in the worktree of a worker the worker queue admitted, since the queue counted its editor already; else none starts, a line saying why; one not ready within one call keeps starting, and the same call again waits on it", 8)]
     public static int Editor(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-editor runs only on Windows, where the hidden editor starts"); return 1; }
@@ -56,7 +56,7 @@ public static partial class UnityActions
         return 0;
     }
 
-    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free; a run that outlasts one call keeps going, and the same call again reads it", 8)]
+    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
     public static int Test(TextWriter output, string checkout, string mode, string filter = "", string kind = "Assembly")
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-test runs only on Windows, where the hidden editor starts"); return 1; }
@@ -98,7 +98,7 @@ public static partial class UnityActions
         return Await(output, http, project, testMode, deadline);
     }
 
-    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free", 8)]
+    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does", 8)]
     public static int Recompile(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-recompile runs only on Windows, where the hidden editor starts"); return 1; }
@@ -351,14 +351,20 @@ public static partial class UnityActions
         if (!File.Exists(exe)) { output.WriteLine($"the editor {version} that {project} names is not installed: there is no {exe}"); return 0; }
         if (FreeMb() is { } free && free < NeededMb)
         {
-            output.WriteLine($"only {free} MB of memory is free and an editor start needs about {NeededMb} MB, so the idle hidden editors nst started are closed first");
-            // Memory an ended editor held comes back to the free list within a few seconds.
-            if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); free = FreeMb() ?? free; output.WriteLine($"{free} MB of memory is free now"); }
-            else output.WriteLine("no hidden editor nst started stands idle in a worktree no order or worker works in");
+            // With no hidden editor of nst's running there is none to close, and this first one starts whatever the free memory.
+            if (AllNstEditors().Count > 0)
+            {
+                output.WriteLine($"only {free} MB of memory is free and an editor start needs about {NeededMb} MB, so the idle hidden editors nst started are closed first");
+                // Memory an ended editor held comes back to the free list within a few seconds.
+                if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); free = FreeMb() ?? free; output.WriteLine($"{free} MB of memory is free now"); }
+                else output.WriteLine("no hidden editor nst started stands idle in a worktree no order or worker works in");
+            }
             if (free < NeededMb)
             {
-                output.WriteLine($"only {free} MB of memory is free and an editor start needs about {NeededMb} MB, so no editor was started");
-                return 0;
+                // The rule the worker queue shares: the first editor, and the editor of a worker the queue admitted, are never refused for memory.
+                var (may, why) = StartRoom(project);
+                output.WriteLine(why);
+                if (!may) return 0;
             }
         }
         var log = LogFile(project);
