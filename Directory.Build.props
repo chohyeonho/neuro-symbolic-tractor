@@ -49,6 +49,10 @@
          editor that is down; no worker holds one, since a worker starts no editor (order 225): 4.5 GB, skim's measurement of 2026-12-18 in DJ tmp/orders/nst-3f57ea23d5a1/170_cap_race.md
          (Unity 1.5, AssetImportWorker 0.9, Burst bcl 1.2, DataStore 0.3, ILPP 0.2 GB). -->
     <NstSetting Include="UnityEditorShareMB" Value="4608" />
+    <!-- A call in a repository's check queue whose turn on the check editor came and that no call runs now, or a result kept for its
+         owner, leaves the queue when its owner did not call again within CheckTurnUnreadMs, three minutes, so a busy or ended owner
+         never holds the turn (order 286); the machine file's CheckTurnUnreadMs, one number in a list, is used in its place when set. -->
+    <NstSetting Include="CheckTurnUnreadMs" Value="180000" />
     <!-- clone ends a git clone of an outside repository that outlasts CloneTimeoutMs, ten minutes, room for a shallow clone of a
          large Unity project. -->
     <NstSetting Include="CloneTimeoutMs" Value="600000" />

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -20,13 +21,21 @@ public static partial class UnityActions
 
     /// <summary>What a turn on the check editor runs through, so a turn can be tried without an editor: the queue's folder, the call's
     /// deadline, the editor's script eval (null when none is up), the package step (project, ask, started, deadline), and the compile,
-    /// which gives this compile's raw error lines, as CompileOn does.</summary>
+    /// which gives this compile's raw error lines, as CompileOn does; then, each left out by a turn tried without them: Owner, the nst
+    /// agent the call comes from, kept in its ticket (none when null); Runs, whether a process of that id started then still runs (every
+    /// one does when null); Now, the clock; Unread, how long a ticket whose turn came, or a result, waits for its owner's call (the
+    /// CheckTurnUnreadMs setting when null); and Self, the process that runs the turn now (this process when null).</summary>
     public sealed record CheckHooks(
         string Queue,
         DateTime Deadline,
         Func<Func<string, string?>?> Eval,
         Func<TextWriter, string, bool, DateTime, DateTime, int> Packages,
-        Func<TextWriter, string, DateTime, (int Code, List<string>? Errors)> Compile);
+        Func<TextWriter, string, DateTime, (int Code, List<string>? Errors)> Compile,
+        Func<(int Pid, DateTimeOffset Started)?>? Owner = null,
+        Func<int, DateTimeOffset, bool>? Runs = null,
+        Func<DateTimeOffset>? Now = null,
+        TimeSpan? Unread = null,
+        Func<(int Pid, DateTimeOffset Started)>? Self = null);
 
     /// <summary>The name of a repository's check worktree folder in its Orca workspace.</summary>
     const string CheckFolder = "editor";
@@ -119,11 +128,69 @@ public static partial class UnityActions
         return code != 0 ? [] : said.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Length > 3 ? l[3..].Trim() : l.Trim()).ToList();
     }
 
-    /// <summary>How long a ticket whose caller stopped calling keeps its place: the ticket with the turn, and a running batch, twice a call's
-    /// cap and five minutes, so a call still running keeps it, and a waiting one, a batch's member or a share not read yet an hour.</summary>
+    /// <summary>How long a running batch whose callers stopped calling keeps the turn: twice a call's cap and five minutes, so a call
+    /// still running it keeps it. A waiting ticket and a batch's member keep their place an hour.</summary>
     static TimeSpan StaleTurn() => TimeSpan.FromMilliseconds(2 * Settings.Positive("EngineToolTimeoutMs")) + TimeSpan.FromMinutes(5);
 
     static readonly TimeSpan StaleWait = TimeSpan.FromHours(1);
+
+    /// <summary>The setting, in the machine file or else Directory.Build.props, of how long a ticket whose turn came, or a result kept
+    /// for its owner, waits for its owner's call before it leaves the queue.</summary>
+    public const string UnreadSetting = "CheckTurnUnreadMs";
+
+    /// <summary>How long a ticket whose turn came and that no call runs now, or a result not read yet, waits for its owner's call: the
+    /// machine file's CheckTurnUnreadMs when it is a positive whole number, else the setting's own, three minutes. A ticket a call
+    /// runs now, its runner process alive, is kept however long that call takes.</summary>
+    static TimeSpan Unread()
+    {
+        try
+        {
+            if (Settings.Machine().TryGetValue(UnreadSetting, out var set) && set.Count > 0
+                && int.TryParse(set[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms > 0)
+                return TimeSpan.FromMilliseconds(ms);
+        }
+        catch (InvalidOperationException) { }
+        return TimeSpan.FromMilliseconds(Settings.Positive(UnreadSetting));
+    }
+
+    /// <summary>The nst agent a call comes from: this process when its command line names an agent, else the nearest process above it
+    /// that does, with when it started; null when there is none, as for a call typed by hand.</summary>
+    static (int Pid, DateTimeOffset Started)? CallerAgent()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            var ids = new List<long> { Environment.ProcessId };
+            ids.AddRange(ShellChildren.Above(ShellChildren.Snapshot(), Environment.ProcessId, ShellChildren.Born));
+            foreach (var id in ids)
+            {
+                var line = CommandLine((int)id);
+                if (!line.Contains("nst", StringComparison.OrdinalIgnoreCase) || !line.Contains(" agent ", StringComparison.OrdinalIgnoreCase)) continue;
+                using var process = Process.GetProcessById((int)id);
+                return ((int)id, new DateTimeOffset(process.StartTime));
+            }
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception) { }
+        return null;
+    }
+
+    /// <summary>This process and when it started, as the runner of a turn is kept in its ticket.</summary>
+    static (int Pid, DateTimeOffset Started) ThisProcess()
+    {
+        using var me = Process.GetCurrentProcess();
+        return (me.Id, new DateTimeOffset(me.StartTime));
+    }
+
+    /// <summary>The queue's log, one line per ticket or batch that left the queue without its owner reading it; no .json, so no ticket.</summary>
+    public static string QueueLog(string queue) => Path.Combine(queue, "queue.log");
+
+    static void Logged(string queue, DateTimeOffset now, string line)
+    {
+        try { File.AppendAllText(QueueLog(queue), $"{now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}", new UTF8Encoding(false)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    static string Minutes(TimeSpan span) => span.TotalSeconds < 120 ? $"{span.TotalSeconds:0} s" : $"{span.TotalMinutes:0.#} min";
 
     /// <summary>Runs one call of a worker on the repository's check editor in its turn, through the real editor, packages and compile.</summary>
     static int Turn(TextWriter output, CheckSpot spot, string action, string[] args, Func<TextWriter, string, DateTime, int>? run)
@@ -132,7 +199,7 @@ public static partial class UnityActions
         var hooks = new CheckHooks(Path.Combine(StateDir(), "unity-check", Key(spot.Main)), Deadline(),
             () => Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null,
             (o, project, ask, started, deadline) => Packages(o, project, PackagesState(project), ask, started, deadline, ResolveOn),
-            CompileOn);
+            CompileOn, CallerAgent, (pid, started) => OrcaSeat.Runs(pid, started));
         return TurnOn(output, spot, action, args, hooks, run);
     }
 
@@ -156,14 +223,23 @@ public static partial class UnityActions
         var batchFile = BatchFile(queue);
         string phase;
         JsonObject? batch = null;
+        var clock = hooks.Now ?? (() => DateTimeOffset.Now);
+        var runs = hooks.Runs ?? ((_, _) => true);
+        var self = hooks.Self ?? ThisProcess;
+        // Whether the process a ticket keeps under key, its owner or its runner, still runs; null when the ticket keeps none.
+        bool? Alive(JsonObject t, string key) =>
+            Int(t[key]) is > 0 and var pid && DateTimeOffset.TryParse(Text(t[key + "Started"]), out var born) ? runs(pid, born) : null;
         using (Hold(spot.Main))
         {
-            var now = DateTimeOffset.Now;
+            var now = clock();
+            var unread = hooks.Unread ?? Unread();
             var tickets = Tickets(queue);
             var running = ReadObject(batchFile);
             if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || now - ran > StaleTurn()))
             {
-                output.WriteLine($"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no call ran it since {ran:HH:mm:ss}, so its calls wait again");
+                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no call ran it since {ran:HH:mm:ss}, so its calls wait again";
+                output.WriteLine(line);
+                Logged(queue, now, line);
                 File.Delete(batchFile);
                 running = null;
             }
@@ -175,15 +251,42 @@ public static partial class UnityActions
                 if (state == "batched" && (running is null || Text(t["batch"]) != Text(running["id"]))) { Reset(t); state = "waiting"; File.WriteAllText(file, t.ToJsonString()); }
                 var front = state != "done" && active == 0;
                 if (state != "done") active++;
+                // The ticket with the turn, which no batch holds: when its turn came is kept once, so its owner has the whole time from then.
+                var turn = front && state != "batched";
+                if (turn && t["turnAt"] is null) { t["turnAt"] = now.ToString("o"); File.WriteAllText(file, t.ToJsonString()); }
                 if (string.Equals(file, mine, StringComparison.OrdinalIgnoreCase)) continue;
                 var touched = DateTimeOffset.TryParse(Text(t["touched"]), out var at) ? at : DateTimeOffset.MinValue;
-                // A ticket whose worktree is gone, as a worker's removed after its answer, has no one to call for it again.
+                if (turn && DateTimeOffset.TryParse(Text(t["turnAt"]), out var came) && came > touched) touched = came;
+                // A ticket whose worktree is gone, as a worker's removed after its answer, has no one to call for it again, and neither
+                // has one whose owner, the nst agent it came from, ended.
                 var gone = !Directory.Exists(Text(t["worker"]));
-                if (!gone && now - touched <= (front && state != "batched" ? StaleTurn() : StaleWait)) continue;
-                output.WriteLine($"the queued {Text(t["what"])} of {Text(t["worker"])} left the check queue: {(gone ? "its worktree is gone" : $"no call came for it since {touched:HH:mm:ss}")}");
+                var ended = !gone && Alive(t, "owner") == false;
+                // A turn a call runs now, its process alive, is kept however long since its ticket was last written.
+                var busy = turn && Alive(t, "runner") == true;
+                var limit = turn || state == "done" ? unread : StaleWait;
+                if (!gone && !ended && (busy || now - touched <= limit)) continue;
+                var why = gone ? "its worktree is gone"
+                    : ended ? $"its owner, the nst agent of pid {Int(t["owner"])}, ended"
+                    : state == "done" ? $"its result was not read within {Minutes(unread)}, since {touched:HH:mm:ss}"
+                    : turn ? $"its turn came and no call came for it within {Minutes(unread)}, since {touched:HH:mm:ss}; its owner's next call queues it again"
+                    : $"no call came for it since {touched:HH:mm:ss}";
+                var left = $"the queued {Text(t["what"])} of {Text(t["worker"])} left the check queue: {why}";
+                output.WriteLine(left);
+                Logged(queue, now, left);
                 File.Delete(file);
+                // The next ticket has the turn from now.
+                if (state != "done") active--;
             }
             tickets = tickets.Where(t => File.Exists(t.File)).ToList();
+            // A batch none of whose calls is left in the queue has no one to run it, so the turn goes on.
+            if (running is not null && !tickets.Any(t => Text(t.Ticket["phase"]) == "batched" && Text(t.Ticket["batch"]) == Text(running["id"])))
+            {
+                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: none of its calls is left in the queue";
+                output.WriteLine(line);
+                Logged(queue, now, line);
+                File.Delete(batchFile);
+                running = null;
+            }
             var own = tickets.FirstOrDefault(t => string.Equals(t.File, mine, StringComparison.OrdinalIgnoreCase)).Ticket;
             if (own is null)
             {
@@ -192,6 +295,8 @@ public static partial class UnityActions
             }
             if (Text(own["head"]) != head) { own["head"] = head; Reset(own); }
             own["touched"] = now.ToString("o");
+            // The nst agent the call comes from, so a ticket whose owner ended leaves the queue with the next call of any other.
+            if (hooks.Owner?.Invoke() is { } owner) { own["owner"] = owner.Pid; own["ownerStarted"] = owner.Started.ToString("o"); }
             // A call whose batch ended reads its own share of it, once.
             if (Text(own["phase"]) == "done")
             {
@@ -227,13 +332,34 @@ public static partial class UnityActions
             else if (action == "unity-recompile" && Text(own["phase"]) == "waiting" && own["alone"] is null)
                 batch = Gather(output, spot, queued, batchFile, now);
             phase = Text(own["phase"]);
+            if (batch is null)
+            {
+                var me = self();
+                // Another call of the same owner that runs this turn now keeps it; this one only reads it later.
+                if (Alive(own, "runner") == true && Int(own["runner"]) != me.Pid)
+                {
+                    output.WriteLine($"the turn on the check editor {spot.Project} is {spot.Worker}'s and another call of it runs {what} now; call {what} on {spot.Worker} again to read it");
+                    return 1;
+                }
+                // The process that runs the turn, so no other call takes the ticket for one its owner left while this call still runs.
+                own["runner"] = me.Pid;
+                own["runnerStarted"] = me.Started.ToString("o");
+                File.WriteAllText(mine, own.ToJsonString());
+            }
         }
         if (batch is not null) return DriveBatch(output, spot, action, args, hooks, run, what, batch);
+        try { return Go(); }
+        finally
+        {
+            // The call ended, so the ticket it leaves, when it kept its turn, waits for its owner's next call from now.
+            using (Hold(spot.Main))
+                if (ReadObject(mine) is { } t && t["runner"] is not null) { t.Remove("runner"); t.Remove("runnerStarted"); File.WriteAllText(mine, t.ToJsonString()); }
+        }
 
         void Mark(string to, Action<JsonObject>? more = null)
         {
             using (Hold(spot.Main))
-                if (File.Exists(mine) && JsonNode.Parse(File.ReadAllText(mine)) is JsonObject t) { t["phase"] = to; t["touched"] = DateTimeOffset.Now.ToString("o"); more?.Invoke(t); File.WriteAllText(mine, t.ToJsonString()); }
+                if (File.Exists(mine) && JsonNode.Parse(File.ReadAllText(mine)) is JsonObject t) { t["phase"] = to; t["touched"] = clock().ToString("o"); more?.Invoke(t); File.WriteAllText(mine, t.ToJsonString()); }
         }
         JsonObject? Ticket()
         {
@@ -254,6 +380,8 @@ public static partial class UnityActions
             return 1;
         }
 
+        int Go()
+        {
         output.WriteLine($"the turn on the check editor {spot.Project} is {spot.Worker}'s, for {what} on {head[..7]}");
         if (phase == "waiting" || !string.Equals(HeadOf(spot.Root), head, StringComparison.OrdinalIgnoreCase))
         {
@@ -297,6 +425,7 @@ public static partial class UnityActions
         if (result == Going) return Kept();
         if (resolveFailed) output.WriteLine($"the package resolve of {head[..7]} failed, as said above, so this call ends failed whatever its {(action == "unity-test" ? "tests" : "compile")} gave");
         return Done(resolveFailed ? 1 : result);
+        }
     }
 
     /// <summary>The queue's tickets, oldest first; a file that is no ticket is dropped.</summary>
