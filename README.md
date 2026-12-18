@@ -165,6 +165,24 @@ Each prints the last lines of what the program said that fit the output caps, si
 `nst commit-msg` passes every message. It stays only because a repository where an earlier nst installed its commit-msg
 hook still calls it on every commit; no model calls it.
 
+## The result of `unity-test`
+
+The editor keeps one status file per project, `Temp/pipeline_test_status.json`, which names no mode, filter, kind or commit.
+So `unity-test` ties a result to the run its call started: it keeps that run's mode, filter, kind, commit and start in
+`Temp/nst_test_run.json`, takes a `test run` the editor answered with success as started, and reads a finished status only
+when it was written after the request and neither it nor the request file names another mode, filter or kind. Nothing leans
+on what the editor's pipeline package does with the status file when it takes a run: it may delete it at once or leave the
+earlier run's until the new run ends, and either way the earlier run's result is never read. An editor that gives no answer
+to `test run`, or answers success false, is said so in one line and the call ends 1 at once. While no status written after
+the request has come, the call waits as on a running test; a run that outlasts one call is resumed only by a call with the
+same mode, filter, kind and commit, and when the editor wrote no result within 30 minutes of the run's start, the call ends 1
+with one line saying the editor took the run and wrote no result. The result line names the commit, when the run started and
+how many tests ran under the filter and kind:
+
+```
+EditMode on C:\work\game\editor at 7723ad6, run started 2026-12-19 04:31:07: 22 tests run under TestName TailGatherTests, 22 passed, 0 failed, 0 skipped, 0 inconclusive (completed)
+```
+
 ## Adding an action
 
 An action is one method, and nothing else is written by hand:
