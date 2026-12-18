@@ -53,6 +53,11 @@
          owner, leaves the queue when its owner did not call again within CheckTurnUnreadMs, three minutes, so a busy or ended owner
          never holds the turn (order 286); the machine file's CheckTurnUnreadMs, one number in a list, is used in its place when set. -->
     <NstSetting Include="CheckTurnUnreadMs" Value="180000" />
+    <!-- A call that waits on one compile request of an editor, a turn's or a batch's, and sees no sign of progress from it within
+         CompileStallMs, ten minutes, the tool's cap, neither a line of the request's compile nor of the editor's log, asks the
+         compile again once, and ends when that one goes the same way, so a request the editor lost never holds the check queue for
+         the 30 minutes a request is kept (order 286); the machine file's CompileStallMs, one number in a list, is used when set. -->
+    <NstSetting Include="CompileStallMs" Value="600000" />
     <!-- clone ends a git clone of an outside repository that outlasts CloneTimeoutMs, ten minutes, room for a shallow clone of a
          large Unity project. -->
     <NstSetting Include="CloneTimeoutMs" Value="600000" />

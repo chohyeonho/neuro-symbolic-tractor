@@ -219,7 +219,14 @@ public static partial class UnityActions
         var clock = hooks.Now ?? (() => DateTimeOffset.Now);
         void Save(Action<JsonObject>? more = null)
         {
-            using (Hold(spot.Main)) { more?.Invoke(batch); batch["touched"] = clock().ToString("o"); File.WriteAllText(batchFile, batch.ToJsonString()); }
+            // A batch released meanwhile, its file gone or another batch's, as unity-close releases it, is never written back.
+            using (Hold(spot.Main)) { more?.Invoke(batch); batch["touched"] = clock().ToString("o"); if (!Released()) File.WriteAllText(batchFile, batch.ToJsonString()); }
+        }
+        bool Released() => !File.Exists(batchFile) || ReadObject(batchFile) is { } kept && Text(kept["id"]) != id;
+        int? Let()
+        {
+            output.WriteLine($"the batch {Short(id)} was released while this call ran it, as unity-close releases it when it ends the check editor, so its calls wait again");
+            return null;
         }
         // The process that runs the batch now, kept in its file, so it holds the turn however long this go takes, and no longer once
         // this process is gone.
@@ -281,6 +288,7 @@ public static partial class UnityActions
             var started = ask ? DateTime.UtcNow : since.UtcDateTime;
             if (ask) Save(b => b["packagesStarted"] = DateTimeOffset.Now.ToString("o"));
             var packages = hooks.Packages(output, spot.Project, ask, started, hooks.Deadline);
+            if (Released()) return Let();
             if (packages == Going) return Kept();
             Save(b => { b["phase"] = "compile"; if (packages != 0) b["packagesFailed"] = true; });
         }
@@ -288,6 +296,7 @@ public static partial class UnityActions
         var compileSaid = new StringWriter();
         var compiled = hooks.Compile(compileSaid, spot.Project, hooks.Deadline);
         output.Write(compileSaid.ToString());
+        if (Released()) return Let();
         if (compiled.Code == Going) return Kept();
         if (compiled.Errors is not { } errors)
             foreach (var m in inBatch) shares[m.Ticket] = new(1, $"{said}, yet the check editor did not take the compile: {compileSaid.ToString().Trim()}", "failed");
@@ -349,7 +358,8 @@ public static partial class UnityActions
                 ["id"] = id, ["made"] = Text(batch["made"]), ["ended"] = now.ToString("o"), ["checkWorktree"] = spot.Root,
                 ["tipRef"] = Text(batch["tipRef"]), ["tip"] = Text(batch["tip"]), ["commit"] = Text(batch["commit"]), ["calls"] = record,
             }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-            File.Delete(BatchFile(hooks.Queue));
+            // The file of another batch, made after this one was released, stays.
+            if (!(ReadObject(BatchFile(hooks.Queue)) is { } kept && Text(kept["id"]) != id)) File.Delete(BatchFile(hooks.Queue));
             left = Waiting(hooks.Queue);
         }
         var counts = record.OfType<JsonObject>().GroupBy(r => Text(r["outcome"])).Select(g => $"{g.Count()} {g.Key}");

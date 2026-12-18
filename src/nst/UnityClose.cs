@@ -17,17 +17,69 @@ public static partial class UnityActions
     /// <summary>How long nst waits on the server's answer to the quit call.</summary>
     static readonly TimeSpan QuitAskTimeout = TimeSpan.FromSeconds(15);
 
-    [NstAction("unity-close", "end the hidden Unity editor nst started on a checkout, so its memory comes back: checkout is the Unity project's folder, a full path; its pipeline server is asked to quit first, and an editor not gone within UnityCloseWaitMs has its process ended; prints one line per step and the free memory after; an editor nst did not start is never touched, and when nst started none there that still runs it says so in one line and ends 0", 8)]
+    [NstAction("unity-close", "end the hidden Unity editor nst started on a checkout, so its memory comes back: checkout is the Unity project's folder, a full path; its pipeline server is asked to quit first, and an editor not gone within UnityCloseWaitMs has its process ended; prints one line per step and the free memory after; an editor nst did not start is never touched, and when nst started none there that still runs it says so in one line and ends 0; on a repository's resident check editor it first releases what runs on it, each with a line in the check queue's queue.log: a running batch's calls wait again and the batch leaves, and the compile request kept for the editor is forgotten, so the next call asks it again of the editor then up", 8)]
     public static int Close(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-close runs only on Windows, where the hidden editor starts"); return 1; }
         var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
         var pids = NstEditors(project);
         if (pids.Count == 0) { output.WriteLine($"nst started no editor on {project} that still runs, so there is nothing to close"); return 0; }
+        // A check editor that ends takes with it what ran on it, so its queue is released before it goes: no call then waits on a
+        // compile or a batch of an editor that is gone.
+        if (IsCheckProject(project) && MainOf(project) is { } main)
+        {
+            try
+            {
+                using (Hold(main))
+                    ReleaseCheck(output, Path.Combine(StateDir(), "unity-check", Key(main)), CompileState(project), DateTimeOffset.Now, "unity-close ended the check editor it ran on");
+            }
+            catch (InvalidOperationException e) { output.WriteLine($"the check queue of {main} was not released: {e.Message}"); }
+        }
         var ok = true;
         foreach (var pid in pids) ok &= Quit(output, project, pid);
         output.WriteLine(FreeLine());
         return ok ? 0 : 1;
+    }
+
+    /// <summary>Releases what runs on a check editor that ends, for why, each with a line in the queue's log: a running batch's
+    /// tickets wait again and its file leaves, the compile request kept in compileFile is forgotten, and the ticket with the turn asks
+    /// its package resolve again. The caller holds the queue's lock. A call still waiting on that compile sees its request gone and ends.</summary>
+    public static void ReleaseCheck(TextWriter output, string queue, string compileFile, DateTimeOffset now, string why)
+    {
+        var tickets = Directory.Exists(queue) ? Tickets(queue) : [];
+        var batchFile = BatchFile(queue);
+        if (File.Exists(batchFile))
+        {
+            var id = ReadObject(batchFile) is { } running ? Text(running["id"]) : "";
+            var back = 0;
+            foreach (var (file, t) in tickets.Where(t => Text(t.Ticket["phase"]) == "batched"))
+            {
+                Reset(t);
+                File.WriteAllText(file, t.ToJsonString());
+                back++;
+            }
+            File.Delete(batchFile);
+            var line = $"the batch {Short(id)} on the check editor left the check queue: {why}, so its {back} call{(back == 1 ? "" : "s")} still in the queue wait{(back == 1 ? "s" : "")} again";
+            output.WriteLine(line);
+            Logged(queue, now, line);
+        }
+        var head = tickets.FirstOrDefault(t => Text(t.Ticket["phase"]) != "done");
+        var whose = head.Ticket is { } first ? $"; {Text(first["what"])} of {Text(first["worker"])} is first in the queue" : "";
+        if (head.Ticket is { } turn && Text(turn["phase"]) == "packages" && turn["packagesStarted"] is not null)
+        {
+            turn.Remove("packagesStarted");
+            File.WriteAllText(head.File, turn.ToJsonString());
+            var line = $"the package resolve {Text(turn["what"])} of {Text(turn["worker"])} waited on was forgotten: {why}, so its next call asks it again";
+            output.WriteLine(line);
+            if (Directory.Exists(queue)) Logged(queue, now, line);
+        }
+        if (File.Exists(compileFile))
+        {
+            try { File.Delete(compileFile); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            var line = $"the compile request kept for the check editor was forgotten: {why}, so the next call asks it again of the editor then up{whose}";
+            output.WriteLine(line);
+            if (Directory.Exists(queue)) Logged(queue, now, line);
+        }
     }
 
     /// <summary>Closes every hidden editor nst started on folder or on a Unity project inside it, as unity-close does, before the
