@@ -228,7 +228,7 @@ public static class PrActions
         catch (InvalidOperationException e) { return (false, $"gh could not open the draft of {branch}: {ChatWindow.Line(e.Message)}"); }
     }
 
-    [NstAction("review", "ask the reviewer program for a review round of pull request pr of the current folder's repository and read it back: when the reviewer's last round read the PR's head, prints that round's findings with their comment ids and how each was answered; when a round is running, says so; else starts the next round on the head in a Herdr tab of its own, whose findings the next review call reads from GitHub before it closes the tab, at most three rounds per PR, after which a real fix goes through close and a new branch; the reviewer program and the reviewer account's gh config folder are the machine file's CodexProgram and ReviewerGhConfig, with no default, and review prints the line to add for one missing", 3)]
+    [NstAction("review", "ask the reviewer program for a review round of pull request pr of the current folder's repository and read it back: when the reviewer's last round read the PR's head, prints that round's findings with their comment ids and how each was answered; when a round is running, says so; else starts the next round on the head in a Herdr tab of its own, whose findings the next review call reads from GitHub before it closes the tab, at most three rounds per PR, after which a real fix goes through close and a new branch; the reviewer program and the reviewer account's gh config folder are the machine file's CodexProgram and ReviewerGhConfig, each used as it is when given; when one is missing it is looked for on this machine, CodexProgram as codex on PATH run as codex exec --dangerously-bypass-approvals-and-sandbox, ReviewerGhConfig as APPDATA's gh-trigri used only when gh api user under it prints the reviewer account's login, and review says what it found or looked for and prints the line to add for one still missing", 3)]
     public static int Review(TextWriter output, string pr)
     {
         if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
@@ -443,27 +443,86 @@ public static class PrActions
         """;
 
     /// <summary>The machine file keys of the reviewer program, its flags after it, and of the gh config folder logged in as the
-    /// reviewer account. Neither has a default, in order that no path of another machine is guessed: review names the line to add.</summary>
+    /// reviewer account. A key given is used as it is; a key missing is looked for on this machine only, as Found says, in order
+    /// that no other program or account is guessed: what is not found makes review name the line to add.</summary>
     public const string CodexKey = "CodexProgram", ReviewerKey = "ReviewerGhConfig";
 
-    /// <summary>The reviewer program and the reviewer account's gh config folder from the machine file, or null after printing the
-    /// line to add for each one missing, or why the folder given is not one.</summary>
+    /// <summary>The program looked for on PATH when the machine file names none, and the flags it runs a review round with by
+    /// itself: exec runs Codex non-interactively and ends with the round, and the bypass flag asks no approval and keeps no
+    /// sandbox, since the round's gh calls need the network and the reviewer's config folder outside the checkout; the brief
+    /// forbids it to change, commit or push anything.</summary>
+    public const string CodexName = "codex";
+    public static readonly string[] CodexFlags = ["exec", "--dangerously-bypass-approvals-and-sandbox"];
+
+    /// <summary>The gh config folder looked for under APPDATA when the machine file names none.</summary>
+    public const string ReviewerFolderName = "gh-trigri";
+
+    /// <summary>The reviewer setup, decided apart from the machine so a check answers for it: given, a machine file key's values or
+    /// null when it is missing; find, the full path of a program on PATH or null; appData, the APPDATA folder or null; exists,
+    /// whether a folder is there; login, the login gh prints for a config folder, or null when gh fails. A key given is used as it
+    /// is; CodexProgram missing takes codex found on PATH with CodexFlags; ReviewerGhConfig missing takes APPDATA's gh-trigri only
+    /// when its login is the reviewer's. Program or Config is null for what was neither given nor found, and Said holds a line for
+    /// each thing found or looked for in vain.</summary>
+    public static (IReadOnlyList<string>? Program, string? Config, List<string> Said) Choose(Func<string, IReadOnlyList<string>?> given,
+        Func<string, string?> find, string? appData, Func<string, bool> exists, Func<string, string?> login)
+    {
+        var said = new List<string>();
+        IReadOnlyList<string>? program = given(CodexKey) is { Count: > 0 } p && p[0].Trim().Length > 0 ? p : null;
+        if (program is null)
+        {
+            if (find(CodexName) is { } found)
+            {
+                program = [found, .. CodexFlags];
+                said.Add($"{CodexKey} is not in this machine's file, so nst runs {found} {string.Join(' ', CodexFlags)}, found on PATH");
+            }
+            else said.Add($"{CodexKey} is not in this machine's file, and nst found no {CodexName} on PATH (looked for {CodexName} with each PATHEXT ending)");
+        }
+        string? config = given(ReviewerKey) is { Count: 1 } c && c[0].Trim().Length > 0 ? c[0].Trim() : null;
+        if (config is null)
+        {
+            var folder = appData is { Length: > 0 } ? Path.Combine(appData, ReviewerFolderName) : null;
+            if (folder is null) said.Add($"{ReviewerKey} is not in this machine's file, and APPDATA is not set, so nst had no {ReviewerFolderName} folder to look at");
+            else if (!exists(folder)) said.Add($"{ReviewerKey} is not in this machine's file, and nst looked for {folder}, which is not a folder");
+            else if (login(folder) is var who && who != Reviewer)
+                said.Add($"{ReviewerKey} is not in this machine's file, and nst looked at {folder}, whose gh api user --jq .login {(who is null ? "failed" : $"printed {who}")}, not {Reviewer}, so it is not used");
+            else { config = folder; said.Add($"{ReviewerKey} is not in this machine's file, so nst uses {folder}, whose gh login is {Reviewer}"); }
+        }
+        return (program, config, said);
+    }
+
+    /// <summary>The login gh prints for the config folder, or null when gh fails.</summary>
+    static string? Login(string folder)
+    {
+        try
+        {
+            var (code, o, _) = Proc.Run("gh", ["api", "user", "--jq", ".login"], Environment.CurrentDirectory, Settings.Positive("EngineToolTimeoutMs"), new UTF8Encoding(false),
+                new Dictionary<string, string?> { ["GH_CONFIG_DIR"] = folder, ["GH_PAGER"] = "", ["NO_COLOR"] = "1" });
+            return code == 0 ? o.Trim() : null;
+        }
+        catch (InvalidOperationException) { return null; }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    /// <summary>The reviewer program and the reviewer account's gh config folder, from the machine file or found on this machine as
+    /// Choose finds them, or null after printing what was looked for and the line to add for each one still missing, or why the
+    /// folder given is not one.</summary>
     static (IReadOnlyList<string> Program, string Config)? ReviewerSetup(TextWriter output)
     {
         var machine = Settings.Machine();
+        var (program, config, said) = Choose(key => machine.TryGetValue(key, out var values) ? values : null, Find,
+            Environment.GetEnvironmentVariable("APPDATA"), Directory.Exists, Login);
         var add = new List<string>();
-        var hasProgram = machine.TryGetValue(CodexKey, out var program) && program.Count > 0 && program[0].Trim().Length > 0;
-        var hasConfig = machine.TryGetValue(ReviewerKey, out var config) && config.Count == 1 && config[0].Trim().Length > 0;
-        if (!hasProgram) add.Add($"\"{CodexKey}\": [\"<the reviewer program, such as codex>\", \"<each of its flags, one per element>\"]");
-        if (!hasConfig) add.Add($"\"{ReviewerKey}\": [\"<the full path of the gh config folder logged in as {Reviewer}>\"]");
+        if (program is null) add.Add($"\"{CodexKey}\": [\"<the reviewer program, such as codex>\", \"<each of its flags, one per element>\"]");
+        if (config is null) add.Add($"\"{ReviewerKey}\": [\"<the full path of the gh config folder logged in as {Reviewer}>\"]");
         var file = Settings.Full(Settings.Value("MachineFile"));
+        foreach (var line in said) output.WriteLine(line);
         if (add.Count > 0)
         {
             output.WriteLine($"nst started no review round: this machine's file ({file}) lacks {(add.Count == 1 ? "this line" : "these lines")}; add {(add.Count == 1 ? "it" : "them")} and call review again:");
             foreach (var line in add) output.WriteLine("  " + line);
             return null;
         }
-        var folder = Settings.Full(Environment.ExpandEnvironmentVariables(config![0].Trim()));
+        var folder = Settings.Full(Environment.ExpandEnvironmentVariables(config!));
         if (!Directory.Exists(folder)) { output.WriteLine($"nst started no review round: {ReviewerKey} in this machine's file ({file}) names {folder}, which is not a folder"); return null; }
         return (program!, folder);
     }
