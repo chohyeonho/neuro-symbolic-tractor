@@ -415,8 +415,7 @@ public static partial class AgentSession
                     // tab and the transcript, since what is for him goes by say.
                     if (role == AgentPanes.ProducerTab && given is not null)
                     {
-                        if (ReplyTo(given, re, handed) is { } to) { Replied(given, to, answer); screen.WriteLine(Note(answer)); }
-                        else screen.WriteLine(answer);
+                        screen.WriteLine(EndOfTurn(given, re, handed, answer) ? Note(answer) : answer);
                     }
                     // Without a window, the chat tab prints the answers to his own messages; an answer to any other line stays here.
                     else screen.WriteLine(answer);
@@ -500,6 +499,15 @@ public static partial class AgentSession
         for (var i = handed.Count - 1; i >= 0; i--)
             if (handed[i] != re && Unanswered(window, handed[i])) return handed[i];
         return null;
+    }
+
+    /// <summary>Posts a producer turn's end-of-turn text answer in window as the reply to the line of his ReplyTo names, and says
+    /// whether it posted it; with no such line nothing is posted, and the text stays in the tab and the transcript.</summary>
+    public static bool EndOfTurn(string window, string? re, IReadOnlyList<string> handed, string answer)
+    {
+        if (answer.Trim().Length == 0 || ReplyTo(window, re, handed) is not { } to) return false;
+        Replied(window, to, answer);
+        return true;
     }
 
     /// <summary>Whether role is a producer's worker in a tab of its own.</summary>
