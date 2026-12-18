@@ -292,6 +292,8 @@ public static class OrcaWorkerRecords
     public static IReadOnlyList<string> Sweep(IOrca orca, AgentFiles files, string session, Func<string, bool> whose, Func<string, Action<string>?> reach)
     {
         var notes = new List<string>();
+        // What the worker queue of an nst from before left goes on each sweep, so a worker still waiting in it is let go (order 225).
+        WorkerGate.Flush();
         foreach (var (found, taken, written) in All(session))
         {
             if (!whose(found.Parent)) continue;
