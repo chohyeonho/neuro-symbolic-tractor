@@ -69,7 +69,7 @@ public static partial class UnityActions
             var done = phase == "done";
             var worker = Text(t["worker"]);
             output.WriteLine($"{(done ? "result" : $"place {++place}")}: {Text(t["what"])} of {worker}");
-            output.WriteLine($"  ticket {Path.GetFileName(file)}, commit {Seven(Text(t["head"]))}, phase {(phase.Length > 0 ? phase : "none")}{(Text(t["batch"]).Length > 0 ? $", batch {Short(Text(t["batch"]))}" : "")}{(t["alone"] is not null ? ", runs alone" : "")}");
+            output.WriteLine($"  ticket {Path.GetFileName(file)}, commit {Seven(Text(t["head"]))}, phase {(phase.Length > 0 ? phase : "none")}{(Text(t["batch"]).Length > 0 ? $", batch {Short(Text(t["batch"]))}" : "")}{(t["alone"] is not null ? ", runs alone" : "")}{(t["spared"] is not null ? ", spared once from a failed batch" : "")}");
             output.WriteLine($"  came {When(t["made"], "at a time not kept")}; turn came {When(t["turnAt"], "not yet")}; last called {When(t["touched"], "at a time not kept")}");
             output.WriteLine($"  owner agent: {Lives(t, "owner")}; runner: {Lives(t, "runner")}; worktree {(Directory.Exists(worker) ? "there" : "gone")}");
             output.WriteLine(done ? $"  done: code {Int(t["code"])}, its result of {Text(t["said"]).Length} characters kept for its owner's next call" : "  not done");
@@ -82,11 +82,11 @@ public static partial class UnityActions
             output.WriteLine($"  made {When(batch["made"], "at a time not kept")}; last run {When(batch["touched"], "at a time not kept")}; runner: {Lives(batch, "runner")}{(batch["idle"] is not null ? "; no call runs it now" : "")}{(leased is null ? "" : leased() ? "; a process holds its lease, so a call runs it now" : "; no process holds its lease, so no call runs it now")}");
             // Each call with what the batch gave it so far, and a unity-test call with where its tests stand: before the compile
             // ends none has run, then they run one at a time in the order the calls came.
-            var (shares, alone, testing) = (KeptShares(batch), KeptAlone(batch), Text(batch["phase"]) == "tests");
-            var next = testing ? members.FirstOrDefault(m => m.IsTest && !shares.ContainsKey(m.Ticket) && !alone.ContainsKey(m.Ticket)) : null;
+            var (shares, alone, again, testing) = (KeptShares(batch), KeptAlone(batch), KeptAgain(batch), Text(batch["phase"]) == "tests");
+            var next = testing ? members.FirstOrDefault(m => m.IsTest && !shares.ContainsKey(m.Ticket) && !alone.ContainsKey(m.Ticket) && !again.ContainsKey(m.Ticket)) : null;
             foreach (var m in members)
             {
-                var stands = alone.ContainsKey(m.Ticket) ? "runs again alone" : shares.TryGetValue(m.Ticket, out var share) ? $"{share.Outcome}, code {share.Code}" : "";
+                var stands = alone.ContainsKey(m.Ticket) ? "runs again alone" : again.ContainsKey(m.Ticket) ? "waits again for the next batch" : shares.TryGetValue(m.Ticket, out var share) ? $"{share.Outcome}, code {share.Code}" : "";
                 var tests = !m.IsTest ? ""
                     : (batch["tests"] as JsonObject)?[m.Ticket] is { } ended ? $"tests {Text(ended)}"
                     : stands.Length > 0 ? "tests not run on the merged commit"

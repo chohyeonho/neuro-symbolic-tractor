@@ -377,9 +377,13 @@ public static partial class UnityActions
                 return 1;
             }
             // The call with the turn takes every call that waits with it into one batch, unity-test calls too, unless it was sent to
-            // run alone or is a unity-test this nst cannot run for another call.
-            else if (Text(own["phase"]) == "waiting" && own["alone"] is null && (action == "unity-recompile" || action == "unity-test" && hooks.Tests is not null))
-                batch = Gather(output, spot, queued, batchFile, now, self(), hooks.Tests is not null);
+            // run alone or is a unity-test this nst cannot run for another call; a call that runs on its own HEAD, as one sent to run
+            // alone, still takes the calls that wait on the same commit, so they share its one checkout and compile.
+            else if (Text(own["phase"]) == "waiting" && (action == "unity-recompile" || action == "unity-test" && hooks.Tests is not null))
+            {
+                if (own["alone"] is null) batch = Gather(output, spot, queued, batchFile, now, self(), hooks.Tests is not null);
+                batch ??= GatherOwn(output, queued, head, batchFile, now, self(), hooks.Tests is not null);
+            }
             phase = Text(own["phase"]);
             if (batch is null)
             {
@@ -493,11 +497,11 @@ public static partial class UnityActions
     /// <summary>How many calls wait in the queue, a share not read yet left out.</summary>
     static int Waiting(string queue) => Tickets(queue).Count(t => Text(t.Ticket["phase"]) != "done");
 
-    /// <summary>A ticket made to wait again from the start, as when its commit changed: no batch, share or run alone kept.</summary>
+    /// <summary>A ticket made to wait again from the start, as when its commit changed: no batch, share, run alone or spare kept.</summary>
     static void Reset(JsonObject ticket)
     {
         ticket["phase"] = "waiting";
-        foreach (var key in new[] { "batch", "said", "code", "alone", "note", "packagesStarted", "packagesFailed" }) ticket.Remove(key);
+        foreach (var key in new[] { "batch", "said", "code", "alone", "spared", "note", "packagesStarted", "packagesFailed" }) ticket.Remove(key);
     }
 
     /// <summary>A JSON object file, or null when it is missing or no object.</summary>
