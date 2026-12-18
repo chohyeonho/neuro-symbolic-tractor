@@ -943,6 +943,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         if (clock.GetUtcNow() - r.HandedAt >= TimeSpan.FromMilliseconds(limits.ResultMs))
         {
+            // A consumer that told its result and is still working was done by that tell, and its work goes on.
+            if (r.Report is { } told) { Told(r, told, $"was still working after {limits.ResultMs} ms"); return; }
             tabs.Close(Label(r));
             Fail(r, $"no result within {limits.ResultMs} ms of handing it to {Label(r)}, so its tab was closed");
         }
@@ -961,7 +963,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (task >= 0) r = Put(r with { Mark = entries[task].Position + 1 });
         // Read on from a task taken before the mark; one not taken yet, or taken only since entries were read, is read next step.
         else if (!link.After(0).Any(e => e.Role == "user" && e.Position < mark && ChatWindow.Same(e.Text, text))) return false;
-        string? told = null;
+        // A tell an earlier look saw is kept in the journal, so a mark moved past it, as by a guard line after it, or a handoff
+        // started again, never loses it.
+        var told = r.Report;
         foreach (var e in entries.Skip(task + 1))
         {
             if (e.Role == "denied")
@@ -969,9 +973,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 Show($"guard [{r.Id}]: {ChatWindow.Escaped(e.Text)}\n");
                 r = Put(r with { Mark = e.Position + 1 });
             }
+            // A consumer that told its result and went on to its next message keeps working on something else: that tell ended the order.
+            else if (e.Role == "user" && told is not null)
+            {
+                Told(r, told, "went on to its next message");
+                return true;
+            }
             else if (e.Role == "assistant")
             {
-                if (e.Told is { } line && Tell.Report(line) && Own(r, line)) told = line;
+                if (e.Told is { } line && Tell.Report(line) && Own(r, line) && line != r.Report) r = Put(r with { Report = told = line });
                 if (!e.EndsTurn) continue;
                 if (told is not null)
                 {
@@ -996,6 +1006,15 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return false;
     }
 
+    /// <summary>Ends r as Done by told, the result document its consumer sent the producer, when the turn of that tell is not read to
+    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its tab is left as it is, so a
+    /// consumer still working goes on and stays as the idle worker.</summary>
+    void Told(OrderRecord r, string told, string why)
+    {
+        r = Put(r with { State = OrderState.Done, Report = told, Result = $"{Label(r)} told {told} and then {why}, so that tell ended the order" });
+        End(r);
+    }
+
     /// <summary>Whether told, a path a consumer sent the producer, is order r's result document: the one nst named for it, or,
     /// for an order journaled before nst named one, any.</summary>
     static bool Own(OrderRecord r, string told) =>
@@ -1009,9 +1028,11 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>What a consumer that ended without a result document is sent back.</summary>
     public const string SendBack = "nst: your order is not done: no result document reached the producer. Write your result to a result document, send its full path and nothing else with TOOL {\"action\":\"tell\",\"args\":[\"producer\",\"<full path>\"]}, then end the turn.";
 
-    /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.</summary>
+    /// <summary>Fails r, whose consumer exited before its result, and closes its tab; it is not handed again, since the consumer may have changed the folder.
+    /// A consumer that told its result before it exited ended its order by that tell.</summary>
     void Exited(OrderRecord r)
     {
+        if (r.Report is { } told) { Told(r, told, "exited"); return; }
         tabs.Close(Label(r));
         Fail(r, $"{Label(r)} exited before its result; the order is not handed again, since the consumer may have changed the folder");
     }
