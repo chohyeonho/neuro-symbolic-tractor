@@ -669,6 +669,12 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
         {
             swept = DateTime.UtcNow;
             foreach (var note in sweep()) tell(note);
+            // Each Unity repository's resident check editor always runs: one that ended is started again here.
+            if (OperatingSystem.IsWindows())
+            {
+                try { foreach (var note in UnityActions.KeepCheckEditors()) tell(note); }
+                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { tell("nst: the check editors could not be kept running: " + ChatWindow.Line(e.Message)); }
+            }
         }
     }
 

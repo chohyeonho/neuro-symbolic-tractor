@@ -52,6 +52,8 @@ public static partial class UnityActions
         foreach (var (pid, other) in editors)
         {
             if (WorktreeOf(other) is not { } tree) continue;
+            // The repository's resident check editor is never closed for memory: it is the one that always runs.
+            if (IsCheckProject(other)) continue;
             if (busy.Any(b => Within(b, tree) || Within(tree, b))) continue;
             output.WriteLine($"memory is short, so the editor nst started on {other} (pid {pid}) is closed: its worktree {tree} has no working order or worker");
             if (Quit(output, other, pid)) closed++;
