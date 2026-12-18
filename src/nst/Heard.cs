@@ -66,7 +66,7 @@ public static class Heard
             last = name;
             if (!DateTime.TryParseExact((string?)m["at"], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)) continue;
             var message = new HisLines.Message(name, at, (string?)m["kind"] ?? "", (string?)m["who"] ?? "", (string?)m["to"], (string?)m["text"] ?? "", (string?)m["re"]);
-            if (message.His) came.Add(message);
+            if (message.His) came.Add(HisLines.Taken(message));
         }
         // A first call with nothing past begun still leaves a cursor, so the next call reads on from begun's place and not from a moved start.
         if (last.Length == 0) last = cut;

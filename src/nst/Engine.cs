@@ -91,6 +91,8 @@ public sealed class ClaudeEngine : IEngine
         // The system prompt goes in a file, since one argument holding it outgrows the 32767 characters of a Windows command line.
         prompt = PromptFile(Session, system);
         var args = Command(program, prompt, Session, holds);
+        // In an Orca terminal claude fires Orca's own status hooks, so Orca shows the tab working while a turn runs and done after it.
+        if (OrcaSeat.InOrca && OrcaHooks(Session) is { } hooks) args = [.. args, "--settings", hooks];
         var start = new ProcessStartInfo(program[0], args)
         {
             WorkingDirectory = folder,
@@ -106,6 +108,33 @@ public sealed class ClaudeEngine : IEngine
         catch (Win32Exception e) { throw new InvalidOperationException($"the engine {program[0]} cannot start: {e.Message}", e); }
         process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) lock (errors) errors.AppendLine(line); };
         process.BeginErrorReadLine();
+    }
+
+    /// <summary>A settings file holding only Orca's status hooks, the hook groups of the user's Claude settings whose command runs Orca's
+    /// orca-agent-hook, written under SystemPromptDir for session; null when that file holds none. claude starts with none of this
+    /// machine's settings, so without it Orca sees no turn begin or end and shows the tab idle while its agent works.</summary>
+    public static string? OrcaHooks(string session)
+    {
+        var user = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "settings.json");
+        JsonObject? all;
+        try { all = File.Exists(user) ? Settings.Json(File.ReadAllText(user))?["hooks"] as JsonObject : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        if (all is null) return null;
+        var kept = new JsonObject();
+        foreach (var (hookEvent, groups) in all)
+        {
+            var orca = new JsonArray();
+            foreach (var group in groups as JsonArray ?? [])
+                if (group?["hooks"] is JsonArray hooks && hooks.Any(h => h?["command"] is JsonValue c && c.TryGetValue<string>(out var s) && s.Contains("orca-agent-hook", StringComparison.OrdinalIgnoreCase)))
+                    orca.Add(group.DeepClone());
+            if (orca.Count > 0) kept[hookEvent] = orca;
+        }
+        if (kept.Count == 0) return null;
+        var folder = Settings.Full(Settings.Value("SystemPromptDir"));
+        Directory.CreateDirectory(folder);
+        var file = Path.Join(folder, session + ".orca-hooks.json");
+        File.WriteAllText(file, new JsonObject { ["hooks"] = kept }.ToJsonString(), new UTF8Encoding(false));
+        return file;
     }
 
     /// <summary>The file this engine's claude reads nst's system prompt from, under SystemPromptDir; removed once claude ended.</summary>

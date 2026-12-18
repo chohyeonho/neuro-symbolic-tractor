@@ -20,18 +20,39 @@ public sealed record AgentFiles(string Sessions, string Transcripts)
         return Settings.Full(folder[0]);
     }
 
-    /// <summary>The session id the agent process pid wrote in its record, or null when it has none that can be read.</summary>
+    /// <summary>The session id the agent process pid wrote in its record, or null when it has none that can be read, or the record
+    /// is an earlier process's: one that no running process pid holds, or one written before the process pid started.</summary>
+    /// <remarks>A tab nst closes ends its agent without a word, so its record stays; Windows then gives its pid to a new process,
+    /// such as the shell of the next consumer tab, and the dead session's record would name that tab's session, so the handoff
+    /// sent the task to the live agent and read the dead one's transcript for its result.</remarks>
     public string? Session(long pid)
     {
         var record = Path.Combine(Sessions, $"{pid}.json");
         try
         {
+            if (!System.IO.File.Exists(record) || !Holds(pid, System.IO.File.GetLastWriteTimeUtc(record))) return null;
             using var file = new FileStream(record, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(file, Encoding.UTF8);
             return Settings.Json(reader.ReadToEnd()) is JsonObject o && o["sessionId"] is JsonValue v && v.TryGetValue<string>(out var id)
                 && id.Length > 0 && id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? id : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    /// <summary>How long before its process's start a record may seem written, for the two clocks' rounding.</summary>
+    static readonly TimeSpan Rounding = TimeSpan.FromSeconds(1);
+
+    /// <summary>Whether a record written at written can be the one process pid wrote: pid runs and started no later than that, or
+    /// its start time cannot be read by this user.</summary>
+    static bool Holds(long pid, DateTime written)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            return process.StartTime.ToUniversalTime() - Rounding <= written;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return true; }
     }
 
     /// <summary>The transcript file of session id, in whichever subfolder of Transcripts holds it, or null while none does.</summary>
