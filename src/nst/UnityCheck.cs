@@ -26,7 +26,8 @@ public static partial class UnityActions
     /// one does when null); Now, the clock; Unread, how long a ticket whose turn came, or a result, waits for its owner's call (the
     /// CheckTurnUnreadMs setting when null); Self, the process that runs the turn now (this process when null); and Restart, which ends
     /// the check editor and starts it again when it gives no answer on the way out of play mode, returning what it did in one line
-    /// (no restart when null), with Sleep, the wait between two asks on that way (the thread's sleep when null).</summary>
+    /// (no restart when null), with Sleep, the wait between two asks on that way (the thread's sleep when null); and Leased, whether
+    /// a process holds the lease of the queue's batch now, so runs it (the lease itself is tried when null).</summary>
     public sealed record CheckHooks(
         string Queue,
         DateTime Deadline,
@@ -39,7 +40,8 @@ public static partial class UnityActions
         TimeSpan? Unread = null,
         Func<(int Pid, DateTimeOffset Started)>? Self = null,
         Func<string>? Restart = null,
-        Action<TimeSpan>? Sleep = null)
+        Action<TimeSpan>? Sleep = null,
+        Func<bool>? Leased = null)
     {
         /// <summary>The clock the way out of play mode is timed by, the hooks' own Now when given.</summary>
         public DateTime PlayClock() => Now is { } now ? now().UtcDateTime : DateTime.UtcNow;
@@ -139,12 +141,8 @@ public static partial class UnityActions
         return code != 0 ? [] : said.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Length > 3 ? l[3..].Trim() : l.Trim()).ToList();
     }
 
-    /// <summary>How long a running batch written before batches kept their runner keeps the turn once its callers stopped calling:
-    /// twice a call's cap and five minutes, so a call still running it keeps it. A batch that keeps its runner holds the turn while
-    /// that process lives, and once no process runs it only for Unread, as a ticket whose turn came. A waiting ticket and a batch's
-    /// member keep their place an hour.</summary>
-    static TimeSpan StaleTurn() => TimeSpan.FromMilliseconds(2 * Settings.Positive("EngineToolTimeoutMs")) + TimeSpan.FromMinutes(5);
-
+    /// <summary>How long a waiting ticket and a batch's member keep their place with no call: an hour. A batch holds the turn while a
+    /// process runs it, its runner alive or its lease held, and once none does only for Unread, as a ticket whose turn came.</summary>
     static readonly TimeSpan StaleWait = TimeSpan.FromHours(1);
 
     /// <summary>The setting, in the machine file or else Directory.Build.props, of how long a ticket whose turn came, or a result kept
@@ -264,13 +262,17 @@ public static partial class UnityActions
             var unread = hooks.Unread ?? Unread();
             var tickets = Tickets(queue);
             var running = ReadObject(batchFile);
-            // A batch a call runs now, its process alive, is kept however long; one no process runs waits for a call of its members as
-            // a ticket whose turn came does, and one written before a batch kept its runner keeps the turn as long as it did then.
+            // A batch a call runs now is kept however long: its runner process alive, or its lease held, which every nst holds while
+            // it runs a batch, one from before batches kept their runner too, so a batch whose file keeps no runner is told by the
+            // lease alone. One no process runs waits for a call of its members as a ticket whose turn came does, whatever its phase
+            // and whether or not its file keeps a runner; a member's call takes it over, in DriveBatch.
             var driven = running is null ? null : Alive(running, "runner");
-            var held = running is not null && (driven is not null || running["idle"] is not null) ? unread : StaleTurn();
+            var held = unread;
             // This call, when it is one of the batch's own, is the call that came for it.
             var member = running is not null && ReadObject(mine) is { } self0 && Text(self0["phase"]) == "batched" && Text(self0["batch"]) == Text(running["id"]);
-            if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || driven != true && !member && now - ran > held))
+            var ran = DateTimeOffset.MinValue;
+            if (running is not null && driven != true && !member && (!DateTimeOffset.TryParse(Text(running["touched"]), out ran) || now - ran > held)
+                && !(hooks.Leased ?? (() => DriveLease.Held(spot.Main)))())
             {
                 var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no process runs it and no call of its members came within {Minutes(held)}, since {ran:HH:mm:ss}, so its calls wait again";
                 output.WriteLine(line);

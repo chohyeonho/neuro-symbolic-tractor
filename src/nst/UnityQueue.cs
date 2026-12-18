@@ -11,7 +11,7 @@ public static partial class UnityActions
     /// <summary>How many of queue.log's last lines unity-queue prints.</summary>
     public const int QueueLogLines = 20;
 
-    [NstAction("unity-queue", "print the check queue of a Unity repository as it stands, changing nothing, since no agent can read nst's state folder by read: checkout is a folder of the repository, a full path, its own checkout, its check worktree or any worktree of it, a worker's too; prints the queue's folder, then each ticket oldest first, a waiting one with its place and a result kept unread as result: its call (the action and its args) and worktree, its ticket file, commit and phase, when it came, when its turn came, when it was last called, whether its owner nst agent and the process running it live, whether its worktree is still there, and whether it is done, with its code; then the batch running on the check editor, with its phase, times, runner and calls, or that none runs; then the last 20 lines of queue.log, the calls and batches that left the queue unread; it writes, drops and starts nothing, makes no check worktree and takes no turn", 8)]
+    [NstAction("unity-queue", "print the check queue of a Unity repository as it stands, changing nothing, since no agent can read nst's state folder by read: checkout is a folder of the repository, a full path, its own checkout, its check worktree or any worktree of it, a worker's too; prints the queue's folder, then each ticket oldest first, a waiting one with its place and a result kept unread as result: its call (the action and its args) and worktree, its ticket file, commit and phase, when it came, when its turn came, when it was last called, whether its owner nst agent and the process running it live, whether its worktree is still there, and whether it is done, with its code; then the batch running on the check editor, with its phase, times, runner, whether a process holds its lease and so runs it now, and calls, or that none runs; then the last 20 lines of queue.log, the calls and batches that left the queue unread; it writes, drops and starts nothing, makes no check worktree and takes no turn", 8)]
     public static int QueueShown(TextWriter output, string checkout)
     {
         var folder = Norm(checkout);
@@ -19,7 +19,7 @@ public static partial class UnityActions
         if (MainOf(folder) is not { } main) { output.WriteLine($"{folder} lies in no git repository nst can name the main checkout of, so it has no check queue"); return 1; }
         var queue = Path.Combine(StateDir(), "unity-check", Key(main));
         output.WriteLine($"the check queue of {main} is {queue}");
-        QueueReport(output, queue, DateTimeOffset.Now, (pid, started) => OrcaSeat.Runs(pid, started));
+        QueueReport(output, queue, DateTimeOffset.Now, (pid, started) => OrcaSeat.Runs(pid, started), () => DriveLease.Held(main));
         return 0;
     }
 
@@ -37,8 +37,9 @@ public static partial class UnityActions
     }
 
     /// <summary>Prints the queue folder's tickets, running batch and the last lines of its log, reading only: now is the clock the ages
-    /// are told against, and runs says whether a process of that id started then still runs (not told when null).</summary>
-    public static void QueueReport(TextWriter output, string queue, DateTimeOffset now, Func<int, DateTimeOffset, bool>? runs = null)
+    /// are told against, runs says whether a process of that id started then still runs (not told when null), and leased whether a
+    /// process holds the running batch's lease now, which every nst holds while it runs a batch (not told when null).</summary>
+    public static void QueueReport(TextWriter output, string queue, DateTimeOffset now, Func<int, DateTimeOffset, bool>? runs = null, Func<bool>? leased = null)
     {
         if (!Directory.Exists(queue)) { output.WriteLine($"there is no folder {queue} yet: no call has queued for this repository's check editor"); return; }
         var tickets = new List<(string File, JsonObject Ticket)>();
@@ -78,7 +79,7 @@ public static partial class UnityActions
         {
             var members = Members(batch);
             output.WriteLine($"batch {Short(Text(batch["id"]))} runs on the check editor: phase {Text(batch["phase"])}, {members.Count} call{(members.Count == 1 ? "" : "s")} on {Text(batch["tipRef"])} {Seven(Text(batch["tip"]))}{(Text(batch["commit"]).Length > 0 ? $", throwaway commit {Seven(Text(batch["commit"]))}" : "")}");
-            output.WriteLine($"  made {When(batch["made"], "at a time not kept")}; last run {When(batch["touched"], "at a time not kept")}; runner: {Lives(batch, "runner")}{(batch["idle"] is not null ? "; no call runs it now" : "")}");
+            output.WriteLine($"  made {When(batch["made"], "at a time not kept")}; last run {When(batch["touched"], "at a time not kept")}; runner: {Lives(batch, "runner")}{(batch["idle"] is not null ? "; no call runs it now" : "")}{(leased is null ? "" : leased() ? "; a process holds its lease, so a call runs it now" : "; no process holds its lease, so no call runs it now")}");
             foreach (var m in members) output.WriteLine($"  {m.What} of {m.Worker}, commit {Seven(m.Head)}, ticket {Path.GetFileName(m.Ticket)}");
         }
         var log = QueueLog(queue);
