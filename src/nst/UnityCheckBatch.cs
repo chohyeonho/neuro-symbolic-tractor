@@ -207,7 +207,7 @@ public static partial class UnityActions
         {
             var step = new StringWriter();
             var (commit, merged, conflicts) = ("", new List<string>(), new Dictionary<string, string>());
-            var code = EditModeThenCheckout(step, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, () =>
+            var code = EditModeThenCheckout(step, hooks.Eval(), hooks.PlayClock, hooks.PlaySleep, () =>
             {
                 var made = MergeBatch(step, spot.Root, tipRef, tip, members, out var c, out var m, out var f);
                 (commit, merged, conflicts) = (c, m, f);

@@ -26,7 +26,7 @@ public static partial class UnityActions
     /// one does when null); Now, the clock; Unread, how long a ticket whose turn came, or a result, waits for its owner's call (the
     /// CheckTurnUnreadMs setting when null); Self, the process that runs the turn now (this process when null); and Restart, which ends
     /// the check editor and starts it again when it gives no answer on the way out of play mode, returning what it did in one line
-    /// (no restart when null).</summary>
+    /// (no restart when null), with Sleep, the wait between two asks on that way (the thread's sleep when null).</summary>
     public sealed record CheckHooks(
         string Queue,
         DateTime Deadline,
@@ -38,7 +38,15 @@ public static partial class UnityActions
         Func<DateTimeOffset>? Now = null,
         TimeSpan? Unread = null,
         Func<(int Pid, DateTimeOffset Started)>? Self = null,
-        Func<string>? Restart = null);
+        Func<string>? Restart = null,
+        Action<TimeSpan>? Sleep = null)
+    {
+        /// <summary>The clock the way out of play mode is timed by, the hooks' own Now when given.</summary>
+        public DateTime PlayClock() => Now is { } now ? now().UtcDateTime : DateTime.UtcNow;
+
+        /// <summary>The wait between two asks on the way out of play mode, the thread's own sleep when none is given.</summary>
+        public void PlaySleep(TimeSpan span) { if (Sleep is { } sleep) sleep(span); else Thread.Sleep(span); }
+    }
 
     /// <summary>The name of a repository's check worktree folder in its Orca workspace.</summary>
     const string CheckFolder = "editor";
@@ -423,7 +431,7 @@ public static partial class UnityActions
             // An editor left in play mode takes no compile and runs no test, so it is brought into edit mode, its play mode start scene
             // cleared, before the commit changes; one that stays in play mode keeps its commit, and the turn is let go.
             // An editor that gives no answer on the way is restarted once, and the call goes on with the one started.
-            if (EditModeThenCheckout(output, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, CheckOut, hooks.Restart) != 0) return Done(1);
+            if (EditModeThenCheckout(output, hooks.Eval(), hooks.PlayClock, hooks.PlaySleep, CheckOut, hooks.Restart) != 0) return Done(1);
             phase = "packages";
             Mark(phase, t => { t.Remove("packagesStarted"); t.Remove("packagesFailed"); });
         }
