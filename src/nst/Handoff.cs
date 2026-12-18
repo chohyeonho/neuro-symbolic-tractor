@@ -334,7 +334,24 @@ public interface IConsumerTabs
 
     /// <summary>Closes the tab labeled label; a tab that is not open is no failure.</summary>
     void Close(string label);
+
+    /// <summary>The terminals open in folder, each with its handle and the agent it runs, empty for an empty shell; none where the
+    /// tabs cannot list a folder's terminals.</summary>
+    /// <remarks>An InvalidOperationException says the terminals could not be listed.</remarks>
+    IReadOnlyList<FolderTerminal> Terminals(string folder) => [];
+
+    /// <summary>Closes the terminal handle and its tab; one already gone is no failure.</summary>
+    void CloseTerminal(string handle) { }
+
+    /// <summary>Whether the tabs' host lists folder as a worktree of its own, so RemoveWorktree removes it there.</summary>
+    bool ListsWorktree(string folder) => false;
+
+    /// <summary>Removes the worktree folder through the tabs' host, keeping its branch; null once removed, else why it was kept.</summary>
+    string? RemoveWorktree(string folder) => $"the tabs remove no worktree, so {folder} stays";
 }
+
+/// <summary>One terminal open in a folder: its handle, and the agent it runs, empty when it is an empty shell.</summary>
+public sealed record FolderTerminal(string Handle, string Agent);
 
 /// <summary>The handoff: hands each journaled order to a consumer tab and prints, in the chat pane, that it was handed and how it ended.</summary>
 /// <remarks>One thread calls Step; the pane is written only from inside Step. installed, when given, says when nst was last installed, so an idle worker whose session started before it is not given an
@@ -806,7 +823,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     /// <summary>Where queued order r is to be worked, as the worker lifecycle keeps it, with r journaled there; null while it must wait.</summary>
-    /// <remarks>On a repository, the idle worker of the same repository takes it, in its tab and folder. A folder the producer named
+    /// <remarks>No order goes to an idle worker: a done order's worker is cleared away. A folder the producer named
     /// as a linked worktree is kept, and r waits while another consumer works there, so no worktree ever holds two working sessions.
     /// A repository's own checkout is no worker's folder: r gets a new worktree.
     /// A folder that is no repository is used as it is.</remarks>
@@ -819,27 +836,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         catch (InvalidOperationException) { return r; }
         if (repository is null) return r;
         bool Busy(string folder) => orders.Any(o => o.Id != r.Id && Same(o.Folder, folder) && o.State is OrderState.Handing or OrderState.Handed);
-        bool Ours(string folder) { try { return folders.Repository(folder) is { } other && Same(other, repository); } catch (InvalidOperationException) { return false; } }
-        // An idle worker whose tab was closed, by hand or by a restart, is idle no more; its worktree then goes like any other.
-        foreach (var gone in orders.Where(o => o.Idle && tabs.Find(Label(o)) is null).ToList())
-        {
-            Put(gone with { Idle = false });
-            Remove(Get(gone.Id));
-        }
-        var idle = orders.FirstOrDefault(o => o.Idle && o.Research == r.Research && (linked ? Same(o.Folder, r.Folder) : Ours(o.Folder)) && !Busy(o.Folder));
-        if (idle is not null)
-        {
-            Put(idle with { Idle = false });
-            // A session keeps the actions of the nst it started with, so a worker started before the last install could not run the
-            // actions that install added: its tab closes, its folder stays, and r opens a fresh tab there.
-            if (installed?.Invoke() is { } at && (idle.Opened is not { } opened || opened < at))
-            {
-                tabs.Close(Label(idle));
-                Show($"order [{r.Id}]: the idle worker {Label(idle)} started before the nst installed at {at.ToLocalTime():yyyy-MM-dd HH:mm:ss}, so its tab closed and a fresh one opens in {idle.Folder}\n");
-                return Put(r with { Folder = idle.Folder });
-            }
-            return Put(r with { Folder = idle.Folder, Tab = Label(idle), Opened = idle.Opened });
-        }
+        // No order goes to an idle worker any more: a done worker is cleared away, so each order gets a worktree of its own, but for
+        // a linked worktree the producer named, which is kept.
         if (linked)
         {
             if (!Busy(r.Folder)) return r;
@@ -1063,26 +1061,27 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (r.State == OrderState.Done) Release(r);
     }
 
-    /// <summary>Keeps the worker lifecycle once done order r ended: r's worker becomes the one idle worker, its tab left open for the
-    /// next order on its repository, and the worker idle before it closes together with its worktree, so what stays is the working
-    /// workers and one idle worker. A folder an older nst kept as an empty slot goes the same way.</summary>
+    /// <summary>Clears done order r's worker away: its tab and the empty shell tabs in its worktree close, and the worktree goes once
+    /// nothing in it is left, so Orca's sidebar holds only the workers that work. A worker an older nst kept as the idle one, or a
+    /// folder it kept as an empty slot, goes the same way the first time this runs.</summary>
     void Release(OrderRecord r)
     {
         if (folders is null) return;
-        var earlier = orders.Where(o => o.Idle && o.Id != r.Id).ToList();
-        Put(Get(r.Id) with { Idle = true });
-        Show($"order [{r.Id}]: {Label(r)} stays open as the idle worker, in {r.Folder}\n");
-        foreach (var o in earlier)
-        {
-            Put(o with { Idle = false });
-            if (Label(o) != Label(r)) tabs.Close(Label(o));
-            Remove(Get(o.Id));
-        }
-        foreach (var o in orders.Where(o => o.Slot).ToList())
-        {
-            Put(o with { Slot = false, EmptySince = null });
-            Remove(Get(o.Id));
-        }
+        foreach (var o in orders.Where(o => (o.Idle || o.Slot) && o.Id != r.Id).ToList())
+            Clear(Put(o with { Idle = false, Slot = false, EmptySince = null }));
+        Clear(Get(r.Id));
+    }
+
+    /// <summary>Closes o's tab, unless it is a consumer main's or o's folder is no linked worktree, and then removes the worktree as
+    /// Remove does; a folder another open order works in is left alone.</summary>
+    void Clear(OrderRecord o)
+    {
+        if (folders is null || OrcaChain.IsMain(Label(o))) return;
+        if (orders.Any(x => x.Id != o.Id && Same(x.Folder, o.Folder) && x.State is OrderState.Queued or OrderState.Handing or OrderState.Handed)) return;
+        try { if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return; }
+        catch (InvalidOperationException) { return; }
+        tabs.Close(Label(o));
+        Remove(o);
     }
 
     /// <summary>Removes o's worktree, whose worker's tab closed, and keeps its branch, when it is a linked worktree no other order's
@@ -1092,17 +1091,46 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     {
         if (folders is null || orders.Any(x => x.Id != o.Id && Same(x.Folder, o.Folder) && (x.Idle || x.State is OrderState.Queued or OrderState.Handing or OrderState.Handed))) return;
         string? kept = null;
+        var ahead = 0;
+        IReadOnlyList<string> dirty = [];
+        IReadOnlyList<string> agents = [];
         try
         {
             if (!Directory.Exists(o.Folder) || !folders.Linked(o.Folder)) return;
-            if (!folders.Clean(o.Folder)) kept = "it holds uncommitted changes";
-            else if (!folders.Pushed(o.Folder)) kept = "it holds commits missing from origin";
-            else if (folders.Release(o.Folder) is { Count: > 0 } files) kept = "it holds files not committed: " + string.Join(", ", files);
+            // An empty shell tab left in the worktree, such as the one Orca opens in a new worktree, holds no work and closes; a tab an
+            // agent runs in stays, and so does its worktree.
+            foreach (var t in tabs.Terminals(o.Folder).Where(t => t.Agent.Length == 0)) tabs.CloseTerminal(t.Handle);
+            agents = [.. tabs.Terminals(o.Folder).Where(t => t.Agent.Length > 0).Select(t => $"{t.Agent} ({t.Handle})")];
+            if (!folders.Clean(o.Folder)) { kept = "it holds uncommitted changes"; dirty = folders.Uncommitted(o.Folder); }
+            else if (agents.Count > 0) kept = "a tab with an agent is still open in it: " + string.Join(", ", agents);
+            else
+            {
+                // The branch stays, so a commit not on origin is kept by it and blocks nothing; the line says how many there are.
+                ahead = folders.Ahead(o.Folder);
+                kept = tabs.ListsWorktree(o.Folder) ? tabs.RemoveWorktree(o.Folder)
+                    : folders.Release(o.Folder) is { Count: > 0 } files ? "it holds files not committed: " + string.Join(", ", files) : null;
+            }
         }
         catch (InvalidOperationException e) { kept = ChatWindow.Line(e.Message); }
-        Show(kept is null
-            ? $"order [{o.Id}]: {Label(o)} closed and its worktree {o.Folder} was removed; a branch it had stays\n"
-            : $"nst: order {o.Id}: {Label(o)} closed; its worktree {o.Folder} stays: {kept}\n");
+        if (kept is null)
+        {
+            Show($"order [{o.Id}]: {Label(o)} closed and its worktree {o.Folder} was removed; its branch stays, holding {ahead} commit{(ahead == 1 ? "" : "s")} not on origin\n");
+            return;
+        }
+        Show($"nst: order {o.Id}: {Label(o)} closed; its worktree {o.Folder} stays: {kept}\n");
+        Left(o, dirty, agents);
+    }
+
+    /// <summary>Appends to o's result document a section naming the worktree that stayed, each uncommitted file in it and each tab
+    /// with an agent left in it, one a line, so the reader knows what is left to clear.</summary>
+    static void Left(OrderRecord o, IReadOnlyList<string> dirty, IReadOnlyList<string> agents)
+    {
+        if ((o.Report ?? o.Document) is not { Length: > 0 } document || !System.IO.File.Exists(document)) return;
+        var text = new StringBuilder("\n\n## 남은 worktree\n\n").Append(o.Folder).Append('\n');
+        foreach (var file in dirty) text.Append(file.Trim()).Append('\n');
+        foreach (var agent in agents) text.Append(agent).Append('\n');
+        try { System.IO.File.AppendAllText(document, text.ToString(), new UTF8Encoding(false)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Prints r's handed line once its task reached a consumer, unless it was printed.</summary>
@@ -1150,6 +1178,12 @@ public interface IWorkFolders
     /// <summary>Whether every commit folder's HEAD holds is on origin.</summary>
     bool Pushed(string folder);
 
+    /// <summary>The changes folder holds uncommitted, untracked files included, one git status --porcelain line each.</summary>
+    IReadOnlyList<string> Uncommitted(string folder) => Clean(folder) ? [] : ["uncommitted changes"];
+
+    /// <summary>How many commits folder's HEAD holds that are not on origin; at least 1 where only Pushed tells.</summary>
+    int Ahead(string folder) => Pushed(folder) ? 0 : 1;
+
     /// <summary>Makes a new worktree of the repository folder is in, detached at its checkout's HEAD, named after label, and returns its full path.</summary>
     string Add(string folder, string label);
 }
@@ -1175,6 +1209,21 @@ public sealed class GitWorkFolders(string? root = null) : IWorkFolders
     {
         var (code, said, error) = Proc.Run("git", ["-C", folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"], folder, 30000);
         return code == 0 ? said.Trim() == "0" : throw new InvalidOperationException($"git rev-list failed: {(said + error).Trim()}");
+    }
+
+    public IReadOnlyList<string> Uncommitted(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
+        return code == 0
+            ? [.. said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(l => l.Trim().Length > 0)]
+            : throw new InvalidOperationException($"git status failed: {(said + error).Trim()}");
+    }
+
+    public int Ahead(string folder)
+    {
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"], folder, 30000);
+        return code == 0 && int.TryParse(said.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n
+            : throw new InvalidOperationException($"git rev-list failed: {(said + error).Trim()}");
     }
 
     public string Add(string folder, string label)

@@ -278,6 +278,42 @@ public static class OrcaWorktrees
         catch (InvalidOperationException e) { return e.Message; }
     }
 
+    /// <summary>The terminals Orca lists in folder, each with its handle and its agentIdentity, empty for an empty shell.</summary>
+    public static IReadOnlyList<FolderTerminal> Terminals(IOrca orca, string folder) =>
+        [.. OrcaCli.Items(orca.Call("terminal", "list"), "terminals").Where(t => OrcaPlaces.Same(OrcaCli.Text(t, "worktreePath"), folder))
+            .Select(t => new FolderTerminal(OrcaCli.Text(t, "handle"), Identity(t["agentIdentity"])))];
+
+    /// <summary>An agentIdentity as text: empty when it is missing, null or an empty string, else its string or its JSON, so an
+    /// identity Orca gives as an object still counts as an agent.</summary>
+    static string Identity(JsonNode? node) =>
+        node is null ? "" : node is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : node.ToJsonString();
+
+    /// <summary>Closes the empty shell tabs in folder, leaving every tab an agent runs in.</summary>
+    public static void CloseShells(IOrca orca, string folder)
+    {
+        foreach (var t in Terminals(orca, folder).Where(t => t.Agent.Length == 0 && t.Handle.Length > 0))
+        {
+            try { orca.Call("terminal", "close", "--terminal", t.Handle, "--tab"); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    /// <summary>Clears a worker's worktree once its tab closed: the empty shell tabs in it close, and the worktree is removed when
+    /// git status --porcelain shows it clean; returns null once removed, else why it was kept, naming each uncommitted file.</summary>
+    public static string? Leave(IOrca orca, string folder)
+    {
+        try { CloseShells(orca, folder); }
+        catch (InvalidOperationException) { }
+        var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
+        if (code != 0) return $"git status failed: {ChatWindow.Line((said + error).Trim())}";
+        var files = said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        return files.Count > 0 ? "uncommitted " + string.Join(", ", files) : Remove(orca, folder);
+    }
+
+    /// <summary>Whether Orca lists folder as one of its worktrees.</summary>
+    public static bool Lists(IOrca orca, string folder) =>
+        OrcaCli.Items(orca.Call("worktree", "list"), "worktrees").Any(w => OrcaPlaces.Same(OrcaCli.Text(w, "path"), folder));
+
     /// <summary>The commit folder stands on.</summary>
     public static string Head(string folder)
     {
@@ -348,6 +384,18 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
         }
         Drop(label);
     }
+
+    public IReadOnlyList<FolderTerminal> Terminals(string folder) => OrcaWorktrees.Terminals(orca, folder);
+
+    public void CloseTerminal(string handle)
+    {
+        try { orca.Call("terminal", "close", "--terminal", handle, "--tab"); }
+        catch (InvalidOperationException) when (!Live().ContainsKey(handle)) { }
+    }
+
+    public bool ListsWorktree(string folder) => OrcaWorktrees.Lists(orca, folder);
+
+    public string? RemoveWorktree(string folder) => OrcaWorktrees.Remove(orca, folder);
 
     /// <summary>The last lines the tab labelled label shows, read from Orca, or null when no such tab is open.</summary>
     public string? Screen(string label)
@@ -424,7 +472,8 @@ public static class OrcaWorkers
         Run(tabs, OrcaPlaces.Of(orca, folder), Label("producer-worker"), task, research, resultMs, deliver, null);
 
     /// <summary>A consumer main's worker: a new worktree of folder's repository from the commit folder stands on, a child of the
-    /// repository's own checkout, with the worker's tab in it; the worktree is removed once the worker answered, unless Orca keeps it.</summary>
+    /// repository's own checkout, with the worker's tab in it; once the worker answered and its tab closed, the empty shell tabs in the
+    /// worktree close and the worktree is removed when git status shows it clean, else kept with its uncommitted files named.</summary>
     public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver)
     {
         var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
@@ -433,7 +482,7 @@ public static class OrcaWorkers
         var tree = OrcaWorktrees.Make(orca, main, label, start);
         var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
             + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
-        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Remove(orca, tree)); }
+        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Leave(orca, tree)); }
         catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
     }
 
