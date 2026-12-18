@@ -122,6 +122,7 @@ Each session writes `<AgentSessionFolder>/<pid>.json` naming it, and a transcrip
 `nst chat` and the handoff can follow it. In a Herdr pane it reports itself to Herdr, so that Herdr's `agent prompt`
 reaches it. `nst agent-ask <folder> <question>` asks one question through the same harness, and prints each tool call and
 the answer. `EngineMaxRounds` caps the tool rounds of one turn, and `EngineToolTimeoutMs` caps one tool call.
+A round whose every call was a `unity-test` or `unity-recompile` that only waited in the check queue is not counted, at most `EngineWaitRounds` such rounds a turn, and a turn that reaches the limit gets one last turn with no tools, its answer going out under one line saying it was cut at the limit, or that line with its last words when the last turn gives nothing.
 
 Install nst once, so that `nst` works in any new terminal:
 

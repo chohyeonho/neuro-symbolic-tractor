@@ -145,7 +145,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
         text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session opens already holding its output");
         text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path, in the places nst may touch or in one it may only read, the user's home's .codex/generated_images where Codex saves its pictures and each folder the machine file's ReadOnlyRoots names: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
-        text.AppendLine($"- worker <folder> <task> [research] [order]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus. A consumer main's workers start at once, as many as it hires, in a Unity repository too, each in its worktree and tab made with the call, with no queue and no share of memory held for them, since a worker starts no Unity editor of its own: since unity-test and unity-recompile from its worktree run on the repository's one resident check editor in turn, a call that waits returning its place at once. In Orca, once the worker's answer is delivered, nst ends its nst agent and the claude in its tab, even when they still run, and its tab closes; a worker in a worktree made for it, as a consumer main's is, has the hidden Unity editor nst started in that worktree closed and the empty shell tabs in that worktree close with its tab, and the worktree is removed when it is clean, else kept for the next worker of its order with its uncommitted files named in the answer line. order, the id of the order the task is for, keeps a consumer main's worker with that order: give it with each worker call of a consumer main, else the order is read from a task whose first line starts with order and the id, and only an order handed to that main counts, so a worker with none is kept with no order. A worker of an order whose earlier worker left its worktree, or whose folder is such a worktree with no tab working in it, works in that worktree instead of a new one, its task headed by the uncommitted files the earlier one left. Once the order ends, done, cancelled or handed again, each worktree of its workers is cleared even when it holds uncommitted files: the files under the Unity editor's own folders, Library, Temp, Logs, UserSettings and obj, are dropped, any other is moved under <id>_left beside the order's result document, the assets and settings the editor may have rewritten by itself under its editor_rewrites/ apart from the rest, with a patch of the tracked changes, all named under ## 남은 worktree there, and the worktree is removed, so none stays without a tab; a worker worktree with uncommitted work that no open order notes, no record names and no tab works in, and where no file changed for 30 minutes, as one left before workers kept their order, worktree-sweep clears the same way, its files going under Home's tmp/orders/<session>/swept_left. nst keeps a record of each such worker under its state, marked delivered once its answer is delivered, so a worker whose consumer main or producer restarted while it worked still has its answer delivered to that main's current tab and its tab and worktree cleared, as above, once its agent ends. A consumer main's worker is kept with the order its worker call named, and ends when that order ends, done, cancelled or handed again; a worker whose record names no order, as one hired under an nst from before workers kept their order, ends with an order too, done, cancelled or handed again, when its record's parent is the consumer main tab that order was handed to and it was hired after the order was handed and before it ended, yet only once its answer was delivered when another open order of that main had been handed before it was hired; any other such worker is cleared only once its own agent ends. To stop one hired worker at once, the tab that hired it or the producer calls worker-stop with its tab name, which leaves its order and that order's other workers as they are; order-cancel takes back a whole order with all its workers.");
+        text.AppendLine($"- worker <folder> <task> [research] [order]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus. A consumer main's workers start at once, as many as it hires, in a Unity repository too, each in its worktree and tab made with the call, with no queue and no share of memory held for them, since a worker starts no Unity editor of its own: since unity-test and unity-recompile from its worktree run on the repository's one resident check editor in turn, a call that waits returning its place at once. In Orca, once the worker's answer is delivered, nst ends its nst agent and the claude in its tab, even when they still run, and its tab closes; a worker in a worktree made for it, as a consumer main's is, has the hidden Unity editor nst started in that worktree closed and the empty shell tabs in that worktree close with its tab, and the worktree is removed when it is clean, else kept for the next worker of its order with its uncommitted files named in the answer line. order, the id of the order the task is for, keeps a consumer main's worker with that order: give it with each worker call of a consumer main, else the order is read from a task whose first line starts with order and the id, and only an order handed to that main counts, so a worker with none is kept with no order. A worker of an order whose earlier worker left its worktree, or whose folder is such a worktree with no tab working in it, works in that worktree instead of a new one, its task headed by the uncommitted files the earlier one left. Once the order ends, done, cancelled or handed again, each worktree of its workers is cleared even when it holds uncommitted files: the files under the Unity editor's own folders, Library, Temp, Logs, UserSettings and obj, are dropped, any other is moved under <id>_left beside the order's result document, the assets and settings the editor may have rewritten by itself under its editor_rewrites/ apart from the rest, with a patch of the tracked changes, all named under ## 남은 worktree there, and the worktree is removed, so none stays without a tab; a worker worktree with uncommitted work that no open order notes, no record names and no tab works in, and where no file changed for 30 minutes, as one left before workers kept their order, worktree-sweep clears the same way, its files going under Home's tmp/orders/<session>/swept_left. nst keeps a record of each such worker under its state, marked delivered once its answer is delivered, so a worker whose consumer main or producer restarted while it worked still has its answer delivered to that main's current tab and its tab and worktree cleared, as above, once its agent ends. A consumer main's worker is kept with the order its worker call named, and ends when that order ends, done, cancelled or handed again; a worker whose record names no order, as one hired under an nst from before workers kept their order, ends with an order too, done, cancelled or handed again, when its record's parent is the consumer main tab that order was handed to and it was hired after the order was handed and before it ended, yet only once its answer was delivered when another open order of that main had been handed before it was hired; any other such worker is cleared only once its own agent ends. To stop one hired worker at once, the tab that hired it or the producer calls worker-stop with its tab name, which leaves its order and that order's other workers as they are; order-cancel takes back a whole order with all its workers. A round of a turn whose every call was a unity-test or unity-recompile that only waited in the check queue is not counted toward the limit of tool-call rounds (EngineMaxRounds), at most EngineWaitRounds such rounds, and a worker that reaches the limit gets one last turn with no tools to answer what it did, what is committed and pushed and what is left, delivered under one line saying it was cut at the limit, or that line with its last words when the last turn gives nothing.");
         text.AppendLine();
         text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
         return text.ToString();
@@ -242,21 +242,21 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     }
 
     /// <summary>This harness with check as its turn check in place of its own.</summary>
-    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching, Hire = Hire };
+    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching, WaitRounds = WaitRounds, Hire = Hire };
 
     /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
     /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
     public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered, Hire = Hire };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, WaitRounds = WaitRounds, Ticks = Ticks, Unanswered = Unanswered, Hire = Hire };
 
     /// <summary>This harness, with its turn check, recall and ground, handing the engine what firstPass gives with each line of the owner's.</summary>
     public Harness Drafting(Func<string, string, DateTime, string> firstPass) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered, Hire = Hire };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching, WaitRounds = WaitRounds, Ticks = Ticks, Unanswered = Unanswered, Hire = Hire };
 
     /// <summary>This harness, with all it hands, handing the engine first at each turn's start what ticks gives: his ticks in the
     /// decision list that changed since the last turn, so they reach the engine with no one relaying them.</summary>
     public Harness Watching(Func<string> ticks) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = ticks, Unanswered = Unanswered, Hire = Hire };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, WaitRounds = WaitRounds, Ticks = ticks, Unanswered = Unanswered, Hire = Hire };
 
     /// <summary>What nst hands the engine first at each turn's start, whatever line begins it, such as the boxes of the decision
     /// list whose tick changed since the last turn; empty hands nothing.</summary>
@@ -265,7 +265,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness, with all it hands, putting what unanswered gives at the top of every round's results: the lines of his
     /// no answer has named yet, so a line he wrote is in front of the engine until it answers it, whatever happened to the line before.</summary>
     public Harness Hearing(Func<string> unanswered) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = unanswered, Hire = Hire };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, WaitRounds = WaitRounds, Ticks = Ticks, Unanswered = unanswered, Hire = Hire };
 
     /// <summary>What nst puts at the top of every round's results, such as the lines of his no answer has named yet; empty puts nothing.</summary>
     public Func<string>? Unanswered { get; init; }
@@ -273,7 +273,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness, with all it hands, opening each worker the model asks for through hire, given its folder, its task and
     /// whether it only researches, which returns the worker's answer, such as in an Orca tab of its own.</summary>
     public Harness Hiring(Func<string, string, bool, string> hire) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered, Hire = hire };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, WaitRounds = WaitRounds, Ticks = Ticks, Unanswered = Unanswered, Hire = hire };
 
     /// <summary>How this session's workers start when not inside it: given the folder, the task and whether the worker only researches, it
     /// returns the worker's answer; null runs each worker inside the session.</summary>
@@ -342,6 +342,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         var reply = engine.Turn(handed);
         var passed = new List<ToolCall>();
         var refused = 0;
+        // The rounds not counted so far, and the words of the model's last reply that held any beside its TOOL lines.
+        var waits = 0;
+        var words = Words(reply);
         for (var round = 0; round < maxRounds; round++)
         {
             var (calls, unread) = Calls(reply);
@@ -370,12 +373,49 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
                 back = string.Join("\n\n", came.Select(h => CameHead + "\n" + (h.His ? Drafted(h.Text, h.At) + Stamped(h.Text, h.At) : h.Text))) + "\n\n" + back;
             // Every line of his not answered yet heads the results, so none is lost however it reached the engine, or failed to.
             if (Unanswered?.Invoke() is { Length: > 0 } open) back = open + "\n" + back;
+            // A round whose every call was a unity-test or unity-recompile that came back waiting in the check queue is not counted, so
+            // waiting behind other workers on the one check editor does not use up the limit; at most WaitRounds such rounds in a
+            // turn, so a model cannot spin forever, and a round that made any other call, or held a line nst did not run, counts.
+            if (unread.Count == 0 && waits < WaitRounds && Enumerable.Range(0, calls.Count).All(i => QueueWait(calls[i], results[i]))) { waits++; round--; }
+            if (Words(reply) is { Length: > 0 } spoken) words = spoken;
             reply = engine.Turn(back, Seen());
         }
-        var stopped = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer.";
+        // At the limit the turn never ends with no answer: the model gets one last turn with no tools to say where it stands, and
+        // when that fails or gives nothing, the words of its last reply go out instead, each under one line saying it was cut.
+        if (Words(reply) is { Length: > 0 } unsaid) words = unsaid;
+        var cut = $"nst stopped the turn after {maxRounds} rounds of tool calls without an answer, cut at the limit";
+        string last;
+        try { last = Words(engine.Turn(LimitAsk)); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or TimeoutException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException) { last = ""; }
+        var stopped = last.Length > 0 ? $"{cut}; told to answer now with no tools, it said:\n{last}"
+            : words.Length > 0 ? $"{cut}; its last turn, with no tools, gave no answer, so these are its last words:\n{words}"
+            : $"{cut}; its last turn, with no tools, gave no answer, and it had said nothing beside its tool calls.";
         show?.Invoke(new(null, stopped));
         return stopped;
     }
+
+    /// <summary>What the model is told in its one last turn, with no tools, once a turn reached the limit of tool-call rounds.</summary>
+    public const string LimitAsk = "You reached the limit of tool-call rounds: answer now with what you did, what is committed and pushed, and what is left. Write no TOOL line: nst runs no more calls in this turn.";
+
+    /// <summary>How a line of the check queue starts that tells a unity-test or unity-recompile call it waits behind another: the
+    /// queue writes it with this and the harness reads a waiting call by it, so the two cannot drift apart.</summary>
+    public const string QueueWaitLead = "waiting in the check queue of ";
+
+    /// <summary>How many rounds of one turn go uncounted because every call in them only waited in the check queue; past it they count.</summary>
+    public int WaitRounds { get; init; } = Settings.Positive("EngineWaitRounds");
+
+    /// <summary>Whether block, the RESULT of call, is a unity-test or unity-recompile that only waits in the check queue: it ended 1
+    /// and a line of it starts with the queue's own QueueWaitLead.</summary>
+    public static bool QueueWait(ToolCall call, string block)
+    {
+        if (call.Action is not ("unity-test" or "unity-recompile")) return false;
+        var lines = block.ReplaceLineEndings("\n").Split('\n');
+        return lines[0] == $"RESULT {call.Action} exit 1" && lines.Skip(1).Any(l => l.StartsWith(QueueWaitLead, StringComparison.Ordinal));
+    }
+
+    /// <summary>The words of reply beside its TOOL lines, trimmed; empty when it held only calls.</summary>
+    static string Words(string reply) =>
+        string.Join("\n", reply.ReplaceLineEndings("\n").Split('\n').Where(l => !l.TrimStart().StartsWith("TOOL ", StringComparison.Ordinal))).Trim();
 
     /// <summary>The line a block of nst's own output starts with, after it ran a call or refused one.</summary>
     public const string ResultLead = "RESULT ";

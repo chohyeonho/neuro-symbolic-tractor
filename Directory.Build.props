@@ -28,6 +28,9 @@
     <NstSetting Include="MachineFile" Value="~/.nst/machine.json" />
     <!-- The harness: an agent session runs at most EngineMaxRounds rounds of tool calls in one turn, and one tool call at most EngineToolTimeoutMs. -->
     <NstSetting Include="EngineMaxRounds" Value="60" />
+    <!-- A round whose every call was a unity-test or unity-recompile that only waited in the check queue is not counted toward
+         EngineMaxRounds, at most EngineWaitRounds such rounds in one turn; past it they count as any round. -->
+    <NstSetting Include="EngineWaitRounds" Value="300" />
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
     <!-- nst engine-check ends a Claude Code run that outlasts EngineCheckTimeoutMs, well inside one tool call, so its output so far still comes back. -->
     <NstSetting Include="EngineCheckTimeoutMs" Value="300000" />
