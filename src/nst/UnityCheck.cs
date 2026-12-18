@@ -201,10 +201,19 @@ public static partial class UnityActions
         output.WriteLine($"the turn on the check editor {spot.Project} is {spot.Worker}'s, for {what} on {head[..7]}");
         if (phase == "waiting" || !string.Equals(HeadOf(spot.Root), head, StringComparison.OrdinalIgnoreCase))
         {
-            // The check worktree is nst's own: what an editor wrote there is dropped, so the worker's commit is checked as it is.
-            var (code, said, err) = Proc.Run("git", ["-C", spot.Root, "checkout", "--detach", "--force", head], spot.Root, 600000);
-            if (code != 0) { output.WriteLine($"git checkout of {head[..7]} in the check worktree {spot.Root} failed: {(err + " " + said).Trim()}"); return Done(1); }
-            output.WriteLine($"checked out {head[..7]} of {spot.Worker}, detached, in the check worktree {spot.Root}");
+            int CheckOut()
+            {
+                // The check worktree is nst's own: what an editor wrote there is dropped, so the worker's commit is checked as it is.
+                var (code, said, err) = Proc.Run("git", ["-C", spot.Root, "checkout", "--detach", "--force", head], spot.Root, 600000);
+                if (code != 0) { output.WriteLine($"git checkout of {head[..7]} in the check worktree {spot.Root} failed: {(err + " " + said).Trim()}"); return 1; }
+                output.WriteLine($"checked out {head[..7]} of {spot.Worker}, detached, in the check worktree {spot.Root}");
+                return 0;
+            }
+            // An editor left in play mode takes no compile and runs no test, so it is brought into edit mode, its play mode start scene
+            // cleared, before the commit changes; one that stays in play mode keeps its commit, and the turn is let go.
+            using var http = new HttpClient { Timeout = RequestTimeout };
+            Func<string, string?>? eval = Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null;
+            if (EditModeThenCheckout(output, eval, () => DateTime.UtcNow, Thread.Sleep, CheckOut) != 0) return Done(1);
             phase = "packages";
             Mark(phase, t => { t.Remove("packagesStarted"); t.Remove("packagesFailed"); });
         }

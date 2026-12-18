@@ -69,7 +69,7 @@ public static partial class UnityActions
             if (reply is null || reply["success"]?.GetValue<bool>() != true)
             {
                 File.Delete(file);
-                output.WriteLine($"the editor did not take the compile request: {(reply is null ? "no answer" : Said(reply))}");
+                output.WriteLine($"the editor did not take the compile request: {(reply is null ? "no answer" : Said(reply))}{PlayModeCause(http, project)}");
                 return 1;
             }
             output.WriteLine(EvalText(reply) == "clean"
