@@ -69,7 +69,7 @@ public static class PrActions
         return HashNumbers.Refusal("the body", string.Join('\n', lines));
     }
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path: when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused" + Decide.OtherList, 3)]
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path: when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused" + Decide.OtherList, 3)]
     public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
@@ -96,7 +96,27 @@ public static class PrActions
         // lines stay plain, as OpenOption reads them when settle carries his tick out.
         var compare = Target($"https://github.com/{repo}/compare/{Base}...{branch}");
         var bodyLink = $"([PR 본문](<file:///{bodyFile.Replace('\\', '/')}>))";
-        var entry = Decide.Ask(list, Asking + linked, $"{OpenWords}: {repo} {branch} 본문 {bodyFile}", [KeepWords],
+        var openOption = $"{OpenWords}: {repo} {branch} 본문 {bodyFile}";
+        if (Decide.ToolRepository(Environment.CurrentDirectory))
+        {
+            // A tool repository's work is carried out by recommendation: the draft opens now, by the same path his tick of open takes.
+            var tried = Opened(Asking + linked, [openOption]);
+            if (tried is not { Ok: true } opened)
+            {
+                output.WriteLine($"nst: this folder is a tool repository's, so the draft was to open at once, but {(tried is { } o ? o.Said : "its open option could not be read")}; nothing was written");
+                return 1;
+            }
+            output.WriteLine(opened.Said.Replace(" on his tick", ", since this folder is a tool repository's and its work is carried out by recommendation"));
+            try
+            {
+                var inner = Decide.Keep([new Decide.Decision(Asking + linked, openOption, [KeepWords], $"{repo}의 {branch}를 {Base}로 보내는 draft PR을 도구 저장소의 일이라 추천대로 바로 열었습니다")],
+                    DateTime.Now, Decide.WorkingDocument(), list, tool: true)[0];
+                output.WriteLine(inner.Said());
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: the draft opened, but it could not be recorded inner: " + ChatWindow.Line(e.Message)); return 1; }
+            return 0;
+        }
+        var entry = Decide.Ask(list, Asking + linked, openOption, [KeepWords],
             $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 draft PR을 체크하시면 엽니다{bodyLink}", DateTime.Now, "nst draft-request");
         output.WriteLine($"nst added to {list}:");
         foreach (var line in entry) output.WriteLine(line);
