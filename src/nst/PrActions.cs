@@ -134,7 +134,7 @@ public static class PrActions
         return null;
     }
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused" + Decide.OtherList, 3)]
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
     public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
@@ -159,12 +159,16 @@ public static class PrActions
         // The description is what he reads and clicks: the branch opens its compare view, the body file opens itself. The option
         // lines stay plain, as OpenOption reads them when settle carries his tick out.
         var compare = Target($"https://github.com/{repo}/compare/{Base}...{branch}");
-        var bodyLink = $"([PR 본문](<file:///{bodyFile.Replace('\\', '/')}>))";
+        // He reads the list in Obsidian, which opens no file:/// link and no backslash path, so a body in the list's own vault is
+        // named by a wiki link there, in the description and the open option alike, and Opened reads that link back to the file.
+        var wiki = WikiLink(bodyFile, list, BodyWords);
+        var bodyLink = wiki is not null ? $"({wiki})" : $"([{BodyWords}](<file:///{bodyFile.Replace('\\', '/')}>))";
         var openOption = $"{OpenWords}: {repo} {branch} 본문 {bodyFile}";
+        var listedOption = wiki is not null ? $"{OpenWords}: {repo} {branch} 본문 {wiki}" : openOption;
         if (Decide.ToolRepository(Environment.CurrentDirectory))
         {
             // A tool repository's work is carried out by recommendation: the draft opens now, by the same path his tick of open takes.
-            var tried = Opened(Asking + linked, [openOption]);
+            var tried = Opened(Asking + linked, [openOption], list);
             if (tried is not { Ok: true } opened)
             {
                 output.WriteLine($"nst: this folder is a tool repository's, so the draft was to open at once, but {(tried is { } o ? o.Said : "its open option could not be read")}; nothing was written");
@@ -180,7 +184,7 @@ public static class PrActions
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: the draft opened, but it could not be recorded inner: " + ChatWindow.Line(e.Message)); return 1; }
             return 0;
         }
-        var entry = Decide.Ask(list, Asking + linked, openOption, [KeepWords],
+        var entry = Decide.Ask(list, Asking + linked, listedOption, [KeepWords],
             $"{repo}의 [{branch}]({compare})를 {Base}로 보내는 draft PR을 체크하시면 엽니다{bodyLink}", DateTime.Now, "nst draft-request");
         output.WriteLine($"nst added to {list}:");
         foreach (var line in entry) output.WriteLine(line);
@@ -207,13 +211,63 @@ public static class PrActions
     /// <summary>An address as a Markdown link's target: in angle brackets when a space or a parenthesis in it would end the link.</summary>
     static string Target(string url) => url.Any(c => c is ' ' or '(' or ')') ? $"<{url}>" : url;
 
+    /// <summary>The words a draft request's link to its body shows.</summary>
+    const string BodyWords = "PR 본문";
+
+    /// <summary>The Obsidian vault file lies in: the nearest folder above it that holds a .obsidian folder, else the nearest folder
+    /// above it named .wiki, as Home's wiki is; null when neither is there.</summary>
+    public static string? Vault(string file)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(file));
+        for (var at = dir; at is not null; at = Path.GetDirectoryName(at))
+            if (Directory.Exists(Path.Combine(at, ".obsidian"))) return at;
+        for (var at = dir; at is not null; at = Path.GetDirectoryName(at))
+            if (Path.GetFileName(at).Equals(".wiki", StringComparison.OrdinalIgnoreCase)) return at;
+        return null;
+    }
+
+    /// <summary>The characters a wiki link's path cannot hold, since Obsidian reads them as the link's end, its words or a heading.</summary>
+    static readonly char[] Unlinkable = ['|', '[', ']', '#', '^'];
+
+    /// <summary>A wiki link to file showing words, its path from the vault of list with / between folders and a .md left off, so he
+    /// opens it from the list in Obsidian; null when file lies outside that vault, there is no vault, or its path holds a character
+    /// a wiki link cannot carry, | [ ] # or ^, where the caller keeps the file link it wrote before.</summary>
+    public static string? WikiLink(string file, string list, string words)
+    {
+        if (Vault(list) is not { } vault) return null;
+        var full = Path.GetFullPath(file);
+        var root = vault.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
+        var path = full[root.Length..].Replace('\\', '/');
+        if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) path = path[..^3];
+        if (path.Length == 0 || path.IndexOfAny(Unlinkable) >= 0) return null;
+        return $"[[{path}|{words}]]";
+    }
+
+    /// <summary>A wiki link, its path and its words.</summary>
+    static readonly Regex WikiLinked = new(@"^\[\[(?<path>[^\]|]+)(?:\|[^\]]*)?\]\]$", RegexOptions.CultureInvariant);
+
+    /// <summary>The body file an open option names: its full path as written, or, for a wiki link WikiLink wrote, the file it names
+    /// in the vault of list, the .md it left off put back unless only the name as written is there; empty when it names none.</summary>
+    public static string BodyFile(string named, string list)
+    {
+        named = named.Trim();
+        if (WikiLinked.Match(named) is not { Success: true } link) return named;
+        if (Vault(list) is not { } vault) return named;
+        var full = Path.GetFullPath(Path.Combine(vault, link.Groups["path"].Value.Trim().Replace('/', Path.DirectorySeparatorChar)));
+        return File.Exists(full + ".md") || !File.Exists(full) ? full + ".md" : full;
+    }
+
     /// <summary>What his tick did when a ticked option of a waiting entry is a draft request's open option: the draft opened, or why
     /// not; null when no ticked option is one, so the entry is any other waiting decision.</summary>
-    public static (bool Ok, string Said)? Opened(string title, IEnumerable<string> ticked)
+    /// <param name="list">The decision list the entry stands in, whose vault a wiki link in the open option is read against.</param>
+    public static (bool Ok, string Said)? Opened(string title, IEnumerable<string> ticked, string list)
     {
         var open = ticked.Select(t => OpenOption.Match(t.Trim())).FirstOrDefault(m => m.Success);
         if (open is null) return null;
-        var (repo, branch, body) = (open.Groups["repo"].Value, open.Groups["branch"].Value, open.Groups["body"].Value.Trim());
+        var (repo, branch) = (open.Groups["repo"].Value, open.Groups["branch"].Value);
+        // An open option names its body by a full path, as every entry before wiki links did, or by a wiki link into the list's vault.
+        var body = BodyFile(open.Groups["body"].Value, list);
         // The entry's title is PR 초안 열기: and the PR title; its links are for him in the list, and the PR takes their words only.
         // An old entry held the purpose there, with no body file, and that purpose is its title and its body still.
         var purpose = Unlinked(title.StartsWith(Asking, StringComparison.Ordinal) ? title[Asking.Length..] : title).Trim();
