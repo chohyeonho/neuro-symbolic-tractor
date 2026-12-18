@@ -420,6 +420,21 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
         return new OrcaAgent(place.Handle, place.Session, files);
     }
 
+    /// <summary>Whether Orca sees an agent in the tab labelled label itself: its terminal, as orca terminal list shows it, names an
+    /// agentIdentity. A session whose agent runs only in another tab leaves this false, so a reopen never takes that for its own.</summary>
+    public bool AgentIn(string label)
+    {
+        if (Kept().FirstOrDefault(p => p.Label == label) is not { Handle.Length: > 0 } place) return false;
+        var tab = OrcaCli.Items(orca.Call("terminal", "list"), "terminals").FirstOrDefault(t => OrcaCli.Text(t, "handle") == place.Handle);
+        return tab?["agentIdentity"] switch
+        {
+            null => false,
+            JsonValue v => !v.TryGetValue<string>(out var s) || s.Trim().Length > 0,
+            JsonObject o => o.Count > 0,
+            _ => true,
+        };
+    }
+
     public void Close(string label)
     {
         foreach (var place in Kept().Where(p => p.Label == label))
