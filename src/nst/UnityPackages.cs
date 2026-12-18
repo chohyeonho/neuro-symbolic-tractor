@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -33,17 +32,27 @@ public static partial class UnityActions
     /// <summary>The file keeping the package hashes of the commit the check editor on project last resolved.</summary>
     static string PackagesState(string project) => Path.Combine(StateDir(), "unity-check", Key(project) + ".packages");
 
-    /// <summary>The SHA-256 of a project's Packages/manifest.json and of its Packages/packages-lock.json, a missing file hashed as missing.</summary>
+    /// <summary>The git blob ids of Packages/manifest.json and Packages/packages-lock.json in the commit project has out, its HEAD, a file
+    /// the commit does not hold counted as missing. The blob and not the file on disk, since the Package Manager's resolve rewrites
+    /// packages-lock.json in the check worktree, and the same commit must give the same hashes every time it is checked out.</summary>
     public static (string Manifest, string Lock) PackagesHash(string project)
     {
-        static string Of(string file) => File.Exists(file) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))) : "missing";
-        return (Of(Path.Combine(project, "Packages", "manifest.json")), Of(Path.Combine(project, "Packages", "packages-lock.json")));
+        string Of(string path)
+        {
+            var (code, said, _) = Proc.Run("git", ["rev-parse", "--verify", "--quiet", $"HEAD:./Packages/{path}"], project, RepoActions.TimeoutMs, new UTF8Encoding(false));
+            var id = said.Trim();
+            return code == 0 && id.Length > 0 ? id : "missing";
+        }
+        return (Of("manifest.json"), Of("packages-lock.json"));
     }
 
     /// <summary>Why the packages of project must be resolved again against the hashes state keeps, or null when both files are the same.</summary>
-    public static string? PackagesChange(string project, string state)
+    public static string? PackagesChange(string project, string state) => PackagesChange(PackagesHash(project), state);
+
+    /// <summary>Why packages with hashes must be resolved again against the hashes state keeps, or null when both are the same.</summary>
+    static string? PackagesChange((string Manifest, string Lock) hashes, string state)
     {
-        var (manifest, lockFile) = PackagesHash(project);
+        var (manifest, lockFile) = hashes;
         var kept = File.Exists(state) ? File.ReadAllLines(state) : [];
         string Kept(string name) => kept.FirstOrDefault(l => l.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..].Trim() ?? "";
         var (before, beforeLock) = (Kept("manifest"), Kept("lock"));
@@ -53,10 +62,10 @@ public static partial class UnityActions
         return null;
     }
 
-    /// <summary>Keeps the hashes of project's package files in state, as the ones the check editor resolved.</summary>
-    static void PackagesKept(string project, string state)
+    /// <summary>Keeps hashes, the package blobs of the commit taken before its resolve, in state, as the ones the check editor resolved.</summary>
+    static void PackagesKept((string Manifest, string Lock) hashes, string state)
     {
-        var (manifest, lockFile) = PackagesHash(project);
+        var (manifest, lockFile) = hashes;
         Directory.CreateDirectory(Path.GetDirectoryName(state)!);
         File.WriteAllLines(state, [$"manifest={manifest}", $"lock={lockFile}"]);
     }
@@ -67,7 +76,8 @@ public static partial class UnityActions
     public static int Packages(TextWriter output, string project, string state, bool ask, DateTime started, DateTime deadline,
         Func<TextWriter, string, bool, DateTime, DateTime, int> resolve)
     {
-        if (PackagesChange(project, state) is not { } why)
+        var hashes = PackagesHash(project);
+        if (PackagesChange(hashes, state) is not { } why)
         {
             output.WriteLine("packages: manifest.json and packages-lock.json are the same as the last checked commit's, so they were not resolved again");
             return 0;
@@ -78,7 +88,7 @@ public static partial class UnityActions
         var took = Math.Max(0, (int)(DateTime.UtcNow - started).TotalSeconds);
         if (code == 0)
         {
-            PackagesKept(project, state);
+            PackagesKept(hashes, state);
             output.WriteLine($"packages: {why}, resolved in {took}s");
             return 0;
         }
