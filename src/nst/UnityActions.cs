@@ -26,9 +26,6 @@ public static partial class UnityActions
     /// <summary>The desktop the editor is created on, which no one sees, so it never takes the focus from his windows.</summary>
     const string HiddenDesktop = "nst_unity_hidden";
 
-    /// <summary>The free memory an editor start needs: the editor and its first import measured about 7.3 GB.</summary>
-    const ulong NeededMb = 8192;
-
     /// <summary>How many of the log's last lines an editor that ended early shows, enough for the lines before it stopped.</summary>
     const int LastLines = 30;
 
@@ -45,7 +42,7 @@ public static partial class UnityActions
 
     sealed record Server(int Pid, int Port, string Token);
 
-    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, no editor starts there: it answers that the repository's resident check editor is used, in the check worktree (the editor folder of the repository's Orca workspace, which nst makes from the repository's own checkout when it is missing and no sweep removes), and starts or waits on that editor instead; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, and needs about 8 GB of memory free: when less is free the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, and the memory is checked again, yet the editor starts whatever the free memory when no hidden editor nst started runs on any checkout, since at least one must always be able to run, or when the checkout lies in the worktree of a worker the worker queue admitted, since the queue counted its editor already; else none starts, a line saying why; one not ready within one call keeps starting, and the same call again waits on it", 8)]
+    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, no editor starts there: it answers that the repository's resident check editor is used, in the check worktree (the editor folder of the repository's Orca workspace, which nst makes from the repository's own checkout when it is missing and no sweep removes), and starts or waits on that editor instead; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, and takes one share of memory, the UnityEditorShareMB setting, about 4.5 GB: when the free memory and what the hidden editors nst started hold, the resident check editor among them, leave no share beside those editors and the ones promised to workers the worker queue admitted, the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, and the memory is checked again, yet the editor starts whatever the free memory when no hidden editor nst started runs on any checkout, since at least one must always be able to run, when it is the repository's resident check editor, which always runs, or when the checkout lies in the worktree of a worker the worker queue admitted, since the queue counted its editor already; else none starts, a line saying why; one not ready within one call keeps starting, and the same call again waits on it", 8)]
     public static int Editor(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-editor runs only on Windows, where the hidden editor starts"); return 1; }
@@ -374,24 +371,22 @@ public static partial class UnityActions
         desktop = IntPtr.Zero;
         var exe = Path.Combine(HubEditors, version, "Editor", "Unity.exe");
         if (!File.Exists(exe)) { output.WriteLine($"the editor {version} that {project} names is not installed: there is no {exe}"); return 0; }
-        if (FreeMb() is { } free && free < NeededMb)
+        // The rule the worker queue shares: the first editor, and the editor of a worker the queue admitted, are never refused for memory;
+        // any other starts only into a share no running editor and no admitted worker holds. A refusal closes the idle editors first,
+        // which only happens when one runs, so the first editor never closes anything.
+        var (may, why) = StartRoom(project);
+        if (may) output.WriteLine(why);
+        else
         {
-            // With no hidden editor of nst's running there is none to close, and this first one starts whatever the free memory.
-            if (AllNstEditors().Count > 0)
+            // The repository's resident check editor is the one that must always run, so it starts whatever the memory and closes nothing.
+            if (IsCheckProject(project)) output.WriteLine($"{why}, yet {project} is the repository's resident check editor, which always runs, so it starts");
+            else
             {
-                output.WriteLine($"only {free} MB of memory is free and an editor start needs about {NeededMb} MB, so the idle hidden editors nst started are closed first");
+                output.WriteLine($"{why}; the idle hidden editors nst started are closed first");
                 // Memory an ended editor held comes back to the free list within a few seconds.
-                if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); free = FreeMb() ?? free; output.WriteLine($"{free} MB of memory is free now"); }
+                if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); (may, why) = StartRoom(project); output.WriteLine(why); }
                 else output.WriteLine("no hidden editor nst started stands idle in a worktree no order or worker works in");
-            }
-            if (free < NeededMb)
-            {
-                // The rule the worker queue shares: the first editor, and the editor of a worker the queue admitted, are never refused for memory.
-                var (may, why) = StartRoom(project);
-                // The repository's resident check editor is the one that must always run, so it starts whatever the memory.
-                if (!may && IsCheckProject(project)) { may = true; why = $"only {free} MB of memory is free, yet {project} is the repository's resident check editor, which always runs, so it starts"; }
-                output.WriteLine(why);
-                if (!may) return 0;
+                if (!may) { output.WriteLine("so no editor was started"); return 0; }
             }
         }
         var log = LogFile(project);
