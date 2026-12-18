@@ -76,9 +76,15 @@ public static class PrActions
     /// <summary>The folder a repository's PR bodies are read from, since he reads them there, null when none is known: the machine
     /// file's PrBodyFolders line for repo, by owner/name or by name, else output/explanations of the one wiki folder under Home's
     /// .wiki whose name is the repository's name with each - and _ as a space, letters of either case, as before-2026-jam's is
-    /// .wiki/before 2026 jam.</summary>
-    public static string? ReadingPlace(string home, string? repo, IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    /// .wiki/before 2026 jam, else output/explanations of the one folder right under Home's .wiki whose _index.md names the
+    /// repository by a repo: line of its front matter, as .wiki/게임잼 does with repo: before-2026-jam.</summary>
+    public static string? ReadingPlace(string home, string? repo, IReadOnlyDictionary<string, IReadOnlyList<string>> machine) => ReadingPlace(home, repo, machine, out _);
+
+    /// <summary>ReadingPlace, with ambiguous set to the one line that refuses when more than one wiki folder's _index.md names the
+    /// repository by its repo: line, the place then null.</summary>
+    public static string? ReadingPlace(string home, string? repo, IReadOnlyDictionary<string, IReadOnlyList<string>> machine, out string? ambiguous)
     {
+        ambiguous = null;
         if (repo is not { Length: > 0 }) return null;
         var name = repo[(repo.LastIndexOf('/') + 1)..];
         if (machine.TryGetValue(BodyFoldersKey, out var lines))
@@ -93,7 +99,35 @@ public static class PrActions
         var wiki = Path.Combine(home, ".wiki");
         if (!Directory.Exists(wiki)) return null;
         var found = Directory.GetDirectories(wiki).Where(d => WikiName(Path.GetFileName(d)) == WikiName(name)).ToList();
-        return found.Count == 1 ? Path.Combine(found[0], "output", "explanations") : null;
+        if (found.Count == 1) return Path.Combine(found[0], "output", "explanations");
+        // A wiki folder named as people call it, such as 게임잼, names its repository in its _index.md instead.
+        var named = Directory.GetDirectories(wiki).Where(d => IndexRepos(Path.Combine(d, IndexFile)).Any(r => r.Equals(name, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (named.Count > 1)
+        {
+            ambiguous = $"more than one wiki folder under {wiki} names {name} by a repo: line in its {IndexFile}: {string.Join(", ", named.Select(Path.GetFileName))}; leave the line in one of them, or add a line {name}=<folder> to {BodyFoldersKey} in the machine file";
+            return null;
+        }
+        return named.Count == 1 ? Path.Combine(named[0], "output", "explanations") : null;
+    }
+
+    /// <summary>The file in a wiki folder whose front matter may name the folder's repository by a repo: line.</summary>
+    public const string IndexFile = "_index.md";
+
+    /// <summary>The repository names the repo: lines of file's front matter, the lines between its first two --- lines, give, each by
+    /// its name alone when written as owner/name and with any quotes around it taken off; none when the file or its front matter is missing.</summary>
+    static IEnumerable<string> IndexRepos(string file)
+    {
+        if (!File.Exists(file)) yield break;
+        var lines = File.ReadAllLines(file);
+        if (lines.Length == 0 || lines[0].Trim().TrimStart('\uFEFF') != "---") yield break;
+        foreach (var line in lines.Skip(1))
+        {
+            if (line.Trim() == "---") yield break;
+            var at = line.IndexOf(':');
+            if (at <= 0 || !line[..at].Trim().Equals("repo", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = line[(at + 1)..].Trim().Trim('"', '\'').Trim();
+            if (value.Length > 0) yield return value[(value.LastIndexOf('/') + 1)..];
+        }
     }
 
     /// <summary>A name as the wiki's folder names are compared: each - and _ a space, in lower case.</summary>
@@ -118,11 +152,12 @@ public static class PrActions
     {
         if (InTmp(bodyFile, home))
         {
-            var place = ReadingPlace(home, repo, machine);
+            var place = ReadingPlace(home, repo, machine, out var ambiguous);
             var name = repo is { Length: > 0 } r ? r[(r.LastIndexOf('/') + 1)..] : "<repository>";
+            if (ambiguous is not null) return $"nst: the body {bodyFile} is in a tmp folder, which the work throws away, while the owner reads PR bodies, and {ambiguous}, then call draft-request again with a body there; nothing was written";
             return place is not null
                 ? $"nst: the body {bodyFile} is in a tmp folder, which the work throws away, while the owner reads PR bodies; write it in {name}'s reading place, as {Path.Combine(place, Path.GetFileName(bodyFile))}, then call draft-request again; nothing was written"
-                : $"nst: the body {bodyFile} is in a tmp folder, which the work throws away, while the owner reads PR bodies, and no reading place of {name} is known: add a line {name}=<folder> to {BodyFoldersKey} in the machine file, or make its wiki folder under {Path.Combine(home, ".wiki")}, then call draft-request again with a body there; nothing was written";
+                : $"nst: the body {bodyFile} is in a tmp folder, which the work throws away, while the owner reads PR bodies, and no reading place of {name} is known: add a line {name}=<folder> to {BodyFoldersKey} in the machine file, or make its wiki folder under {Path.Combine(home, ".wiki")}, or put a line repo: {name} in the front matter of the {IndexFile} of its wiki folder there, then call draft-request again with a body there; nothing was written";
         }
         if (!File.Exists(bodyFile))
         {
@@ -134,7 +169,7 @@ public static class PrActions
         return null;
     }
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space, else of the one folder there whose _index.md front matter has a line repo: and its name, more than one such folder refused by name; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused; the entry names the body by an Obsidian wiki link, [[its path from the vault, no .md|PR 본문]], when it lies in the list's vault (the nearest folder above the list holding .obsidian, else the .wiki holding it) and its path holds none of | [ ] # ^, else by a file link as before, and settle reads either back to the file" + Decide.OtherList, 3)]
     public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
