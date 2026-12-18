@@ -50,8 +50,30 @@ public static class MachineSetup
     /// C:/Users/robor/.claude. A folder whose repository's main checkout, the git common dir's parent, is one of them, so any
     /// worktree of it too, is a tool repository's: decide, decided, ask, order, say and draft-request keep the decisions that come
     /// from it inner and out of his decision list, since that work is carried out by recommendation without asking him.</summary>
-    /// <remarks>The owner writes it; nst gives it no default, and a file without it keeps every decision routed by its changes.</remarks>
+    /// <remarks>Complete, run by nst install and nst up, writes it only when the key is missing: the main checkout of the nst
+    /// repository this nst was built from, then ~/.claude (ToolDefault). A key that is there, even an empty list, is the owner's
+    /// and never written over, so he changes it by editing it; a test home's machine file gets the same on its first run.</remarks>
     public const string ToolRepositoriesKey = "ToolRepositories";
+
+    /// <summary>What ToolRepositories gets when it is missing: the main checkout, the git common dir's parent, of the nst repository
+    /// this nst was built from, found from the NstProject setting the build bakes in, else of cwd (the current folder when null)
+    /// when that checkout holds src/nst/nst.csproj, so a game repository such as Home is never taken for nst's; then ~/.claude.
+    /// Null when no nst checkout is found, as when the worktree it was built in is gone, so the key stays missing for the next run.</summary>
+    public static IReadOnlyList<string>? ToolDefault(string? cwd = null)
+    {
+        static string? Nst(string folder)
+        {
+            try
+            {
+                if (!Directory.Exists(folder) || OrcaPlaces.Checkout(folder) is not { } main) return null;
+                return File.Exists(Path.Combine(main, "src", "nst", "nst.csproj")) ? Path.GetFullPath(main) : null;
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception) { return null; }
+        }
+        var project = Settings.Find("NstProject") is { Length: > 0 } p ? Path.GetDirectoryName(Path.GetFullPath(p)) : null;
+        var nst = (project is null ? null : Nst(project)) ?? Nst(Path.GetFullPath(cwd ?? Environment.CurrentDirectory));
+        return nst is null ? null : [nst, "~/.claude"];
+    }
 
     /// <summary>The key of the folder builds and other products go to.</summary>
     public const string OutputKey = "Output";
@@ -81,6 +103,9 @@ public static class MachineSetup
         // Home first: Output and WorkRoots default to places under the Home the file holds, or the one given now.
         var home = machine.TryGetValue(HomeKey, out var set) && set.Count == 1 ? Settings.Full(set[0]) : Path.GetFullPath(cwd ?? Environment.CurrentDirectory);
         var defaulted = Defaults(home).Where(d => !machine.TryGetValue(d.Key, out var v) || v.Count == 0).ToList();
+        // ToolRepositories only when the key is missing: an empty list there is his choice of none, and stays.
+        if (!machine.ContainsKey(ToolRepositoriesKey) && ToolDefault(cwd) is { } tools)
+            defaulted.Add((ToolRepositoriesKey, tools, "the main checkout of the nst repository this nst was built from, and ~/.claude"));
         added.AddRange(defaulted.Select(d => (d.Key, d.Value)));
         lines.AddRange(Owned.Where(o => !machine.TryGetValue(o.Key, out var v) || v.Count == 0).Select(o => o.Line));
         if (added.Count > 0)
