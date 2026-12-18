@@ -42,6 +42,9 @@
     <!-- unity-close, and the clearing of a finished worktree, give a hidden editor asked to quit through its pipeline server this
          long to end before its process is ended: an editor closes in seconds, and 60 s leaves room for one saving a large Library. -->
     <NstSetting Include="UnityCloseWaitMs" Value="60000" />
+    <!-- clone ends a git clone of an outside repository that outlasts CloneTimeoutMs, ten minutes, room for a shallow clone of a
+         large Unity project. -->
+    <NstSetting Include="CloneTimeoutMs" Value="600000" />
     <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
          a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
     <NstSetting Include="EarlierChars" Value="120000" />
