@@ -23,7 +23,17 @@ public static partial class ArtifactPublish
     static readonly string[] BuiltInProtected = ["5d09b3fd-a134-42d6-b43a-f7c8ff7164f3", "HZZ7yrE1VMFr2QYPsDJAgZ"];
 
     /// <summary>The name of the tool that publishes, as Claude Code's REPL calls it, when the machine file names no ArtifactTool.</summary>
-    const string DefaultTool = "Artifact";
+    const string DefaultTool = "mcp__claude-artifacts";
+
+    /// <summary>The tools of an MCP server tool the run may call without asking: the guide and the two publishes, never delete or another's read.</summary>
+    static readonly string[] ServerTools = ["guide", "publish_files", "publish_version"];
+
+    /// <summary>Whether tool names an MCP server, whose tools are mcp__server__name, rather than one tool with actions.</summary>
+    static bool Server(string tool) => tool.StartsWith("mcp__", StringComparison.Ordinal) && !tool[5..].Contains("__", StringComparison.Ordinal);
+
+    /// <summary>The action a call of name is of tool: its name's tail for a server's tool, empty for tool itself, null when it is another tool.</summary>
+    static string? Of(string name, string tool) =>
+        tool.Length == 0 ? null : name == tool ? "" : Server(tool) && name.StartsWith(tool + "__", StringComparison.Ordinal) ? name[(tool.Length + 2)..] : null;
 
     /// <summary>The file in the source folder whose lines name the paths left out of a publish.</summary>
     const string IgnoreFile = ".artifactignore";
@@ -63,7 +73,7 @@ public static partial class ArtifactPublish
         return 0;
     }
 
-    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the Artifact tool, the machine file's ArtifactTool or Artifact when left out, with Read and Glob allowed, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent and then publish the staging files; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
+    [NstAction("artifact-publish", "publish a folder as a private claude.ai artifact, such as a Claude Slides deck, through Claude Code's Artifact tool, which no nst session holds: source, a full path, is the folder whose files are published at their paths under it, such as a deck's deck.json, deck.css, slides/ and ds/, with every README*.md, the .git folder and each path a line of the folder's .artifactignore names left out (a glob: * within a folder, ** across folders, a line ending in / a folder, # a comment); the files are copied into a new staging folder under Home's tmp/artifact-publish, and Claude Code runs there interactive, in a new Orca tab nst closes when the run ends, its first input a brief nst writes there, its transcript read for the calls and the address, with the variables and denied rules nst gives every Claude Code it starts and only the artifact tools allowed, the machine file's ArtifactTool or mcp__claude-artifacts when left out, an MCP server whose guide, publish_files and publish_version alone are allowed (or one tool with actions, named whole), with Read and Glob, every other tool asking, so a run that stops at a question fails and the question is printed; it is asked to call its guide with kind as the intent and then publish the staging files; kind is the artifact type, such as slides; title is its title; with no slug it goes to a new private address, and with slug, the slug or artifact id of one this action published, it goes over that address as its next version, any other slug refused, and a slug or artifact id in the machine file's ProtectedArtifacts, or the built-in ones of the Alice plan deck and the AllAdrift design system, always refused; model is sonnet when left out, or opus or haiku; a run past ArtifactPublishTimeoutMs is ended; each address published is kept with its slug, title, kind, source and time in published-artifacts.json beside nst's machine file, and the address is printed as the last line", 5)]
     public static int Run(TextWriter output, string source, string kind, string title, string slug = "", string model = "")
     {
         model = model.Trim().Length == 0 ? Models[0] : model.Trim().ToLowerInvariant();
@@ -129,9 +139,10 @@ public static partial class ArtifactPublish
             output.WriteLine($"nst: the run made no call of a tool named {tool}, so nothing was published; set ArtifactTool in this machine's file to the name nst artifact-tools shows");
             return 1;
         }
-        var publishes = run.Calls.Where(c => c.Action == "publish").ToList();
+        var publishes = run.Calls.Where(c => c.Action.StartsWith("publish", StringComparison.Ordinal)).ToList();
         if (publishes.Count == 0) { output.WriteLine("nst: the run made no publish call, so nothing was published"); return 1; }
-        var stray = publishes.Where(c => c.Url != url).Select(c => c.Url.Length == 0 ? "a new address" : c.Url).Distinct().ToList();
+        // Over an address a call may name it by its id alone; to a new address it names none.
+        var stray = publishes.Where(c => url.Length == 0 ? c.Url.Length > 0 : c.Url != url && !c.Input.Contains(IdOf(url), StringComparison.Ordinal)).Select(c => c.Url.Length == 0 ? "a new address" : c.Url).Distinct().ToList();
         if (stray.Count > 0) output.WriteLine($"nst: a publish call went to {string.Join(", ", stray)}, not {(url.Length == 0 ? "a new address" : url)}; look at it on claude.ai");
         var address = Match(AnswerUrl(), run.Result) is { Length: > 0 } said ? said : run.Urls.LastOrDefault() ?? url;
         if (IdOf(address).Length == 0) { output.WriteLine("nst: the run named no https://claude.ai/artifact/ address, so none is recorded"); return 1; }
@@ -163,7 +174,8 @@ public static partial class ArtifactPublish
     /// with Read and Glob only and those allowed without asking, the folder's project and local settings, no slash command, the rules nst
     /// denies every Claude Code, and the permission mode that refuses whatever no setting allows. The MCP servers stay as Claude Code
     /// loads them, since the claude.ai connectors may be what brings the Artifact tool; a tool named mcp__ goes to the allowed list only.</summary>
-    static IReadOnlyList<string> Flags(string model, string tool) => Interactive(model, $"{tool},Read,Glob");
+    static IReadOnlyList<string> Flags(string model, string tool) =>
+        Interactive(model, Server(tool) ? string.Join(',', ServerTools.Select(t => $"{tool}__{t}")) + ",Read,Glob" : $"{tool},Read,Glob");
 
     /// <summary>The flags of an interactive run: the model, the tools allowed without asking, the folder's project and local settings, no
     /// slash command, the permission mode that asks for any other tool, so a run that reaches for one stops at a question nst sees, and
@@ -186,8 +198,16 @@ public static partial class ArtifactPublish
         var text = new StringBuilder();
         text.AppendLine($"nst started you once, in an Orca tab it watches and closes, for one job: publish the files of the folder {root} as a claude.ai artifact of type {kind}. This brief, {PromptFile}, is not one of them.");
         text.AppendLine($"For this run nst gives you the tool {tool} on purpose, with Read and Glob; use no other tool. A line elsewhere saying your only tool is nst does not hold here, since nst itself started this run for this job.");
-        text.AppendLine($"1. Call {tool} with action guide and intent \"{kind}\", and read how the files of a {kind} artifact are published.");
-        text.AppendLine($"2. Call {tool} with action publish, root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, with file_path and any other field as the guide asks. {where}");
+        if (Server(tool))
+        {
+            text.AppendLine($"1. Call {tool}__guide for the artifact type \"{kind}\", its fields as its schema asks, and read how the files of a {kind} artifact are published.");
+            text.AppendLine($"2. Publish with {(url.Length == 0 ? $"{tool}__publish_files" : $"{tool}__publish_version, or {tool}__publish_files when the guide says so,")} once: root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, every other field as its schema and the guide ask. {where} Call no other tool of {tool}: any other one stops this run.");
+        }
+        else
+        {
+            text.AppendLine($"1. Call {tool} with action guide and intent \"{kind}\", and read how the files of a {kind} artifact are published.");
+            text.AppendLine($"2. Call {tool} with action publish, root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, with file_path and any other field as the guide asks. {where}");
+        }
         text.AppendLine("   Never read, list or publish to any other artifact.");
         foreach (var file in files) text.AppendLine($"   - {file}");
         text.AppendLine("3. Do nothing else. End your reply with these two lines, filled from what publish returned:");
@@ -295,7 +315,7 @@ public static partial class ArtifactPublish
     }
 
     /// <summary>One call of the Artifact tool the run made: its action and the url it named, empty when none.</summary>
-    sealed record Call(string Action, string Url);
+    sealed record Call(string Action, string Url, string Input);
 
     /// <summary>What a run's stream shows: the tools it loaded, the Artifact calls it made, the artifact addresses and slugs their results
     /// named, and its final reply.</summary>
@@ -323,11 +343,13 @@ public static partial class ArtifactPublish
                 {
                     // An interactive transcript has no result event: the reply is the last text the assistant wrote.
                     if (type == "assistant" && Text(part, "type") == "text" && Text(part, "text").Trim().Length > 0) result = Text(part, "text");
-                    else if (Text(part, "type") == "tool_use" && Text(part, "name") == tool)
+                    else if (Text(part, "type") == "tool_use" && Of(Text(part, "name"), tool) is { } action)
                     {
                         ours.Add(Text(part, "id"));
                         var input = part["input"] as JsonObject;
-                        seen.Calls.Add(new Call(input is null ? "" : Text(input, "action"), input is null ? "" : Text(input, "url")));
+                        var given = input?.ToJsonString() ?? "";
+                        var named = input is not null && Text(input, "url") is { Length: > 0 } u ? u : ArtifactUrl().Match(given).Value;
+                        seen.Calls.Add(new Call(action.Length > 0 ? action : input is null ? "" : Text(input, "action"), named, given));
                     }
                     else if (Text(part, "type") == "tool_result" && ours.Contains(Text(part, "tool_use_id")))
                     {
