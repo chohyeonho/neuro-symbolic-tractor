@@ -46,6 +46,13 @@ public static class MachineSetup
     /// <summary>The key of the owner's home repository, the one folder every agent starts in and reaches other projects from.</summary>
     public const string HomeKey = "Home";
 
+    /// <summary>The key of the tool repositories: a list of full paths, each a tool repository's own checkout, such as nst's,
+    /// C:/Users/robor/.claude. A folder whose repository's main checkout, the git common dir's parent, is one of them, so any
+    /// worktree of it too, is a tool repository's: decide, decided, ask, order, say and draft-request keep the decisions that come
+    /// from it inner and out of his decision list, since that work is carried out by recommendation without asking him.</summary>
+    /// <remarks>The owner writes it; nst gives it no default, and a file without it keeps every decision routed by its changes.</remarks>
+    public const string ToolRepositoriesKey = "ToolRepositories";
+
     /// <summary>The key of the folder builds and other products go to.</summary>
     public const string OutputKey = "Output";
 

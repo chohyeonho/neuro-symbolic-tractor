@@ -67,21 +67,23 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
     /// <summary>Whether the producer said its consumer only researches, so the consumer runs SonnetProgram.</summary>
     public bool Research { get; init; }
 
-    /// <summary>The label of the tab its consumer works in when it took over the idle worker of an earlier order; null for a tab of
-    /// its own, consumer-id.</summary>
+    /// <summary>The label of the tab its consumer works in when, in an older journal, it took over the idle worker of an earlier
+    /// order; null for a tab of its own, consumer-id, which every order nst journals now gets.</summary>
     public string? Tab { get; init; }
 
-    /// <summary>When the tab its consumer works in opened, and with it the consumer's nst agent session; an order that took over an
-    /// idle worker carries that worker's time. Null for an order journaled before nst kept it.</summary>
+    /// <summary>When the tab its consumer works in opened, and with it the consumer's nst agent session; an order of an older journal
+    /// that took over an idle worker carries that worker's time. Null for an order journaled before nst kept it.</summary>
     public DateTimeOffset? Opened { get; init; }
 
-    /// <summary>Whether its worker is the one idle worker: the order is done, and its tab stays open for the next order on its repository.</summary>
+    /// <summary>Whether an older nst kept its worker as the one idle worker; read only from older journals, since no worker is kept
+    /// idle now, and cleared, with its worker cleared away, on the first Release.</summary>
     public bool Idle { get; init; }
 
-    /// <summary>Whether an older nst kept its folder as an empty slot; the next order that ends removes that worktree.</summary>
+    /// <summary>Whether an older nst kept its folder as an empty slot; read only from older journals, and cleared, with its worktree
+    /// removed, on the first Release.</summary>
     public bool Slot { get; init; }
 
-    /// <summary>When an older nst made its folder an empty slot.</summary>
+    /// <summary>When an older nst made its folder an empty slot; read only from older journals, and cleared with Slot on the first Release.</summary>
     public DateTimeOffset? EmptySince { get; init; }
 
     /// <summary>What a cancelled order's consumer had done when order-cancel ended it: the commits it made, on which branch, which
@@ -354,10 +356,8 @@ public interface IConsumerTabs
 public sealed record FolderTerminal(string Handle, string Agent);
 
 /// <summary>The handoff: hands each journaled order to a consumer tab and prints, in the chat pane, that it was handed and how it ended.</summary>
-/// <remarks>One thread calls Step; the pane is written only from inside Step. installed, when given, says when nst was last installed, so an idle worker whose session started before it is not given an
-/// order: a session keeps the actions of the nst it started with.</remarks>
-public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock, IWorkFolders? folders = null,
-    Func<DateTimeOffset?>? installed = null)
+/// <remarks>One thread calls Step; the pane is written only from inside Step.</remarks>
+public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal journal, HandoffLimits limits, TimeProvider clock, IWorkFolders? folders = null)
 {
     /// <summary>The pane closed, so nothing more can be shown.</summary>
     sealed class PaneClosed(IOException e) : Exception(e.Message, e);
@@ -380,7 +380,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// <summary>Null on Windows; elsewhere, why the handoff does not run.</summary>
     public static string? Unsupported() => OperatingSystem.IsWindows() ? null : "the handoff runs on Windows only";
 
-    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout the order goes to the idle worker of that repository, else to a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done its worker stays as the one idle worker and the one idle before it closes together with its worktree, which nst removes once it holds no uncommitted change, no commit missing from origin and no other order's worker, else keeps and says why, so what stays is the working workers and one idle worker", 3)]
+    [NstAction("order", "journal a work order for a consumer agent working in folder, a full path; nst writes its task from " + OrderShape.Inputs + "; " + Decide.DecidedInput + ", where the folder a decision comes from is the order's folder, and the task tells the consumer of them; the consumer can do only what nst's actions allow; research, as --research, when the consumer only researches and changes nothing, so it runs SonnetProgram, while any other runs AgentProgram; the chat tab's handoff hands it on; nst names the order's result document itself, Home's tmp/orders/<session>/<id>_result.md, unique per session and id, makes its folder and puts its path last in the task, so no consumer writes over another order's result: a result path written in fixes or done is not needed, and nst's own is used still; the order is done once its consumer tells that path; print its id, its result document and the decision list entries it wrote as JSON. Launch every worker through order, so nst keeps its lifecycle: on a repository's own checkout each order gets a new worktree, and a worktree you name is kept, with never two working sessions in one; when an order is done nst closes its consumer tab and the empty shell tabs on its worktree, and removes the worktree once it holds no uncommitted change, leaving its branch, else keeps it and writes what stays into the result document under ## 남은 worktree; a repository's consumer main tab never closes", 3)]
     public static int Order(TextWriter output, string folder, string purpose, string fixes, string done, string decided, string research = "")
     {
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
@@ -393,7 +393,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             // and the entries are in his list before the order goes out.
             var decisions = Decide.Parse(decided);
             var task = OrderShape.Task(purpose, fixes, done);
-            if (Decide.Told(decisions) is { Length: > 0 } told) task += "\n" + told;
+            // An order in a tool repository's folder keeps every decision inner, whatever its changes say.
+            var tool = Decide.ToolRepository(folder);
+            if (Decide.Told(decisions, tool) is { Length: > 0 } told) task += "\n" + told;
             var home = AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory);
             var session = AgentPanes.SessionName(home);
             var max = HandoffLimits.Configured().TaskMax;
@@ -404,10 +406,10 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             // The decisions he sees are in his list before the order goes out; the inner ones go into its own result document,
             // which is named only once the journal gives the order its id.
             var at = DateTime.Now;
-            var shown = Decide.Keep([.. decisions.Where(d => !Decide.Inner(d))], at);
+            var shown = tool ? [] : Decide.Keep([.. decisions.Where(d => !Decide.Inner(d))], at);
             var record = new OrderJournal(OrderJournal.Of(session)).Add(order, n => OrderShape.Document(home, session, n));
             (id, document) = (record.Id, record.Document!);
-            kept = [.. shown, .. Decide.Keep([.. decisions.Where(Decide.Inner)], at, document)];
+            kept = [.. shown, .. Decide.Keep([.. decisions.Where(d => tool || Decide.Inner(d))], at, document, tool: tool)];
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         Reply.Write(output, new JsonObject
@@ -480,7 +482,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             if (Holding(output, here, id, session) is not { } held) return 1;
             label = Label(n, held.Earlier, held.Own);
         }
-        // An order that took over the idle worker works in that worker's tab.
+        // An order of an older journal that took over an idle worker works in that worker's tab.
         else if (long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var own)
             && new OrderJournal(OrderJournal.Of(here)).Records().FirstOrDefault(r => r.Id == own) is { Tab: { } took })
             label = took;
@@ -855,7 +857,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
 
     static bool Same(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Opens a fresh tab for r's try, or finds the idle worker's tab r took over, and sends it the task; a tab that fails to open spends the try.</summary>
+    /// <summary>Opens a fresh tab for r's try, or finds the tab an older journal's r took over from an idle worker, and sends it the task; a tab that fails to open spends the try.</summary>
     void Open(OrderRecord r)
     {
         IConsumerLink link;
@@ -867,7 +869,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             Spend(r, e.Message);
             return;
         }
-        // The time its session started, so a later order can tell whether this worker holds the installed nst's actions.
+        // The time its session started, kept in the journal with the order.
         Send(Put(r with { Opened = clock.GetUtcNow() }), link);
     }
 
@@ -1012,8 +1014,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     /// <summary>Ends r as Done by told, the result document its consumer sent the producer, when the turn of that tell is not read to
-    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its tab is left as it is, so a
-    /// consumer still working goes on and stays as the idle worker.</summary>
+    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its worker is then cleared away
+    /// by Release, as any done order's is.</summary>
     void Told(OrderRecord r, string told, string why)
     {
         r = Put(r with { State = OrderState.Done, Report = told, Result = $"{Label(r)} told {told} and then {why}, so that tell ended the order" });
@@ -1450,7 +1452,7 @@ public sealed class HandoffLoop(Func<Handoff> make, IChatPane pane, int stepMs)
         var (orders, limits) = (new OrderJournal(OrderJournal.Of(session)), HandoffLimits.Configured());
         var startMs = Settings.Positive("HerdrTimeoutMs");
         return new(() => new Handoff(pane, new HerdrConsumerTabs(herdr, session, AgentPanes.AgentLaunch(machine, consumer: true), AgentPanes.AgentLaunch(machine, research: true), files, startMs), orders, limits, TimeProvider.System,
-            new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null), NstInstall.InstalledAt), pane, StepMs);
+            new GitWorkFolders(machine.TryGetValue(WorktreeRootKey, out var root) && root.Count == 1 ? Settings.Full(root[0]) : null)), pane, StepMs);
     }
 
     public void Start()

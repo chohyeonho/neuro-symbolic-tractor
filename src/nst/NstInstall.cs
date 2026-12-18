@@ -29,9 +29,6 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         return File.Exists(exe) ? exe : null;
     }
 
-    /// <summary>When the installed nst was installed, as install stamps its exe, or null when none is installed.</summary>
-    public static DateTimeOffset? InstalledAt() => Installed() is { } exe ? new DateTimeOffset(File.GetLastWriteTimeUtc(exe), TimeSpan.Zero) : null;
-
     /// <summary>The POSIX shell line that puts bin first on PATH, for a shell profile, with bin single-quoted whatever it holds.</summary>
     public static string ExportLine(string bin) => $"export PATH='{bin.Replace("'", "'\\''")}':\"$PATH\"";
 
