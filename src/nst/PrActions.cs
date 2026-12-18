@@ -52,12 +52,13 @@ public static class PrActions
 
     /// <summary>Why the body text cannot go out as a PR body, in one line; null when each section has a line of its own words under
     /// it and no bare #number stands outside a comment.</summary>
-    public static string? BodyRefusal(string text)
+    /// <param name="opening">Whether a missing top line refuses; false before the stranger's read, which writes one.</param>
+    public static string? BodyRefusal(string text, bool opening = true)
     {
         var lines = Comment.Replace(text.Replace("\r\n", "\n"), "").Split('\n');
         // The top is what he reads first: what he opens now and what he then sees, above the first section, a # title not counted.
         var top = lines.TakeWhile(l => l.Trim() != Sections[0]);
-        if (!top.Any(l => l.Trim().TrimStart('>').Trim().Length > 0 && !l.TrimStart().StartsWith('#'))) return $"the body's top, above {Sections[0]}, has no line saying what he opens now and what he then sees";
+        if (opening && !top.Any(l => l.Trim().TrimStart('>').Trim().Length > 0 && !l.TrimStart().StartsWith('#'))) return $"the body's top, above {Sections[0]}, has no line saying what he opens now and what he then sees";
         foreach (var heading in Sections)
         {
             var at = Array.FindIndex(lines, l => l.Trim() == heading);
@@ -190,7 +191,8 @@ public static class PrActions
             File.WriteAllText(bodyFile, Template, new UTF8Encoding(false));
             return $"nst: there was no body file, so nst wrote the template to {bodyFile}: fill its top line, what he opens now and what he then sees, and each section, ## 무엇을, ## 왜 and ## 확인, under its comment, then call draft-request again; nothing was written to the list";
         }
-        if (BodyRefusal(File.ReadAllText(bodyFile)) is { } badBody) return $"nst: {badBody} in {bodyFile}: fill its top line and each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written";
+        // An explanation body's missing top line is left to the stranger's read, which BodyRead runs next and then checks in full.
+        if (BodyRefusal(File.ReadAllText(bodyFile), opening: !DocumentForm.IsExplanation(bodyFile)) is { } badBody) return $"nst: {badBody} in {bodyFile}: fill its top line and each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written";
         return null;
     }
 
@@ -200,8 +202,16 @@ public static class PrActions
     public static string? BodyRead(TextWriter output, string bodyFile, StrangerRead.Reader read, string marks)
     {
         if (!DocumentForm.IsExplanation(bodyFile)) return null;
-        foreach (var line in StrangerRead.Before(bodyFile, report: false, read, marks)) output.WriteLine(line);
-        return BodyRefusal(File.ReadAllText(bodyFile)) is { } broke
+        var said = StrangerRead.Before(bodyFile, report: false, read, marks, out var failed);
+        foreach (var line in said) output.WriteLine(line);
+        var left = File.ReadAllText(bodyFile);
+        // A missing top line refuses only when the read ran: a body whose read failed goes out with it, said in one line.
+        if (failed && BodyRefusal(left, opening: false) is null && BodyRefusal(left) is { } held)
+        {
+            output.WriteLine($"nst: the stranger's read did not run to its end, so {bodyFile} goes out with what the read would have fixed still in it: {held}");
+            return null;
+        }
+        return BodyRefusal(left) is { } broke
             ? $"nst: after the stranger's read, {broke} in {bodyFile}: fill its top line and each section, ## 무엇을, ## 왜 and ## 확인, then call again; nothing was written"
             : null;
     }
