@@ -551,19 +551,17 @@ public static class OrcaWorkers
     {
         var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
         var label = Label(OrcaWorkerRecords.WorkerLead[..^1]);
-        // The commit is the one folder stands on when the worker is asked for, though a queued worker's worktree is made later.
+        // The commit is the one folder stands on when the worker is asked for.
         var start = OrcaWorktrees.Head(folder);
-        // A Unity repository's workers wait in its gate, before their worktree and tab are made, while the hidden editors they may start
-        // would need more memory than is free; the gate's slot frees once the worker's worktree was cleared.
-        var gate = WorkerGate.Of(orca, main);
-        string Launch()
+        // Every worker starts at once, a Unity repository's too, since a worker starts no Unity editor: its checks run on the
+        // repository's resident check editor in turn (order 225). What the worker queue of an nst from before left is cleared first.
+        WorkerGate.Flush();
         {
             // An earlier worker of the same order that left its worktree with uncommitted files, or a worker worktree the main named
             // that no tab works in, is worked in again instead of a new one, so no worktree stays behind without a tab.
             var again = WorkerOrder.Reusable(orca, session, order, folder);
             var tree = again ?? OrcaWorktrees.Make(orca, main, label, start);
             if (again is not null) WorkerOrder.Forget(session, again);
-            gate?.Made(label, tree);
             string told;
             if (again is not null)
             {
@@ -577,19 +575,15 @@ public static class OrcaWorkers
                 + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
             string? Cleared()
             {
-                try
+                // A worktree kept with uncommitted files is noted with its order, so the order's next worker works there and the
+                // order's end clears it.
+                var why = OrcaWorktrees.Leave(orca, tree);
+                if (why is not null && order > 0)
                 {
-                    // A worktree kept with uncommitted files is noted with its order, so the order's next worker works there and the
-                    // order's end clears it.
-                    var why = OrcaWorktrees.Leave(orca, tree);
-                    if (why is not null && order > 0)
-                    {
-                        WorkerOrder.Keep(session, order, tree);
-                        why += $"; the next worker of order {order} works there, and it is cleared when that order ends";
-                    }
-                    return why;
+                    WorkerOrder.Keep(session, order, tree);
+                    why += $"; the next worker of order {order} works there, and it is cleared when that order ends";
                 }
-                finally { gate?.Release(label); }
+                return why;
             }
             try { return Run(tabs, tree, label, told, research, resultMs, deliver, Cleared, session, parent, tree, order); }
             catch (InvalidOperationException)
@@ -599,7 +593,6 @@ public static class OrcaWorkers
                 throw;
             }
         }
-        return gate is null ? Launch() : gate.Enter(label, Launch, deliver, order);
     }
 
     /// <summary>Opens the worker tab label in place, hands it task, and returns what the caller's worker call answers; after the answer,
