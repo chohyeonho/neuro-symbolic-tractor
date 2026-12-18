@@ -22,12 +22,34 @@ public static partial class UnityActions
     /// <summary>Asks the editor to import what changed on disk on its next update, which reloads the domain with the packages resolved.</summary>
     const string RefreshCode = "UnityEditor.EditorApplication.delayCall += () => UnityEditor.AssetDatabase.Refresh(); return \"refreshing\";";
 
-    /// <summary>Prints busy or idle on its first line, then a line per registered package: its name, version and package id, tab apart.</summary>
+    /// <summary>Prints busy or idle on its first line, then a line per registered package: its name, version, package id and source, tab apart.</summary>
     const string PackageStateCode =
         "var said = new System.Text.StringBuilder(); " +
         "said.Append(UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating ? \"busy\" : \"idle\").Append('\\n'); " +
-        "foreach (var p in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()) said.Append(p.name).Append('\\t').Append(p.version).Append('\\t').Append(p.packageId).Append('\\n'); " +
+        "foreach (var p in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()) said.Append(p.name).Append('\\t').Append(p.version).Append('\\t').Append(p.packageId).Append('\\t').Append(p.source.ToString()).Append('\\n'); " +
         "return said.ToString();";
+
+    /// <summary>The SessionState key the Client.List request of a failed resolve writes its answer under, which a domain reload keeps.</summary>
+    const string ListKey = "nst.packages.list";
+
+    /// <summary>Starts UnityEditor.PackageManager.Client.List of the project's own packages, offline, and once it completes writes into
+    /// SessionState either error, its errorCode and message, or ok and a line per package error, name, errorCode and message, tab apart.</summary>
+    const string ListCode =
+        "var r = UnityEditor.PackageManager.Client.List(true, false); " +
+        "UnityEditor.SessionState.SetString(\"" + ListKey + "\", \"pending\"); " +
+        "UnityEditor.EditorApplication.CallbackFunction f = null; " +
+        "f = () => { if (!r.IsCompleted) return; UnityEditor.EditorApplication.update -= f; var s = new System.Text.StringBuilder(); " +
+        "if (r.Status == UnityEditor.PackageManager.StatusCode.Failure) s.Append(\"error\\t\").Append(r.Error == null ? \"\\t\" : r.Error.errorCode.ToString() + \"\\t\" + (r.Error.message ?? \"\").Replace(\"\\r\", \" \").Replace(\"\\n\", \" \")); " +
+        "else { s.Append(\"ok\"); foreach (var p in r.Result) if (p.errors != null) foreach (var e in p.errors) s.Append('\\n').Append(p.name).Append('\\t').Append(e.errorCode.ToString()).Append('\\t').Append((e.message ?? \"\").Replace(\"\\r\", \" \").Replace(\"\\n\", \" \")); } " +
+        "UnityEditor.SessionState.SetString(\"" + ListKey + "\", s.ToString()); }; " +
+        "UnityEditor.EditorApplication.update += f; return \"listing\";";
+
+    /// <summary>Reads what the Client.List request of ListCode wrote, pending while it runs.</summary>
+    const string ListReadCode = "return UnityEditor.SessionState.GetString(\"" + ListKey + "\", \"pending\");";
+
+    /// <summary>The file keeping the editor log's length and the time when this project's resolve was asked, so a later call of the same
+    /// resolve reads only the log written since.</summary>
+    static string ResolveMark(string project) => Path.Combine(StateDir(), "unity-check", Key(project) + ".resolve");
 
     /// <summary>The file keeping the package hashes of the commit the check editor on project last resolved.</summary>
     static string PackagesState(string project) => Path.Combine(StateDir(), "unity-check", Key(project) + ".packages");
@@ -149,11 +171,16 @@ public static partial class UnityActions
                 return 1;
             }
             output.WriteLine($"asked the editor on {project} to resolve its packages with UnityEditor.PackageManager.Client.Resolve()");
+            var log = LogFile(project);
+            Directory.CreateDirectory(Path.GetDirectoryName(ResolveMark(project))!);
+            File.WriteAllText(ResolveMark(project), $"{(File.Exists(log) ? new FileInfo(log).Length : 0)}\n");
+            if (OlderThanNst(server.Pid) is { } older) output.WriteLine(older);
         }
         var wanted = ManifestDependencies(project);
         var refreshed = false;
         var quiet = 0;
         List<string> missing = [];
+        List<(string Name, string Version, string Id, string Source)> registered = [];
         while (true)
         {
             // Client.Resolve and Refresh hold the editor's main thread, and a changed package reloads the domain, so an eval meanwhile
@@ -161,7 +188,8 @@ public static partial class UnityActions
             Thread.Sleep(3000);
             if (Up(project) is { } now && PackageState(http, now) is { } state)
             {
-                missing = Unresolved(wanted, state.Registered);
+                missing = Unresolved(wanted, state.Registered.Select(r => (r.Name, r.Version, r.Id)));
+                registered = state.Registered;
                 quiet = !state.Busy && missing.Count == 0 ? quiet + 1 : 0;
                 if (quiet >= 2)
                 {
@@ -170,6 +198,7 @@ public static partial class UnityActions
                     if (reply is null || reply["success"]?.GetValue<bool>() != true)
                     {
                         output.WriteLine($"package resolve failed: the editor did not take UnityEditor.AssetDatabase.Refresh() after the resolve: {(reply is null ? "no answer" : Said(reply))}");
+                        Diagnose(output, http, project, wanted, registered, started);
                         return 1;
                     }
                     output.WriteLine("every package the manifest names is registered; asked UnityEditor.AssetDatabase.Refresh(), so the domain reloads with them before the compile");
@@ -180,6 +209,7 @@ public static partial class UnityActions
             if (DateTime.UtcNow - started > PackageResolveLimit)
             {
                 output.WriteLine($"package resolve failed: not done within {PackageResolveLimit.TotalMinutes:0} minutes{(missing.Count > 0 ? $"; not registered as the manifest names them: {string.Join(", ", missing.Take(10))}" : "; the editor stayed busy")}");
+                Diagnose(output, http, project, wanted, registered, started);
                 return 1;
             }
             if (DateTime.UtcNow > deadline)
@@ -191,15 +221,105 @@ public static partial class UnityActions
     }
 
     /// <summary>Whether the editor is busy and the packages it has registered, read by script eval, or null when it gives no answer.</summary>
-    static (bool Busy, List<(string Name, string Version, string Id)> Registered)? PackageState(HttpClient http, Server server)
+    static (bool Busy, List<(string Name, string Version, string Id, string Source)> Registered)? PackageState(HttpClient http, Server server)
     {
         var reply = Exec(http, server, "script eval", new JsonObject { ["code"] = PackageStateCode, ["timeout"] = 20 });
         if (reply is null || reply["success"]?.GetValue<bool>() != true) return null;
-        var said = EvalText(reply).Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        return ParsePackageState(EvalText(reply));
+    }
+
+    /// <summary>Reads PackageStateCode's text: busy or idle, then name, version, package id and source per line, the source empty when
+    /// the line has none; null when the first line is neither busy nor idle.</summary>
+    public static (bool Busy, List<(string Name, string Version, string Id, string Source)> Registered)? ParsePackageState(string text)
+    {
+        var said = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         if (said.Count == 0 || said[0] is not ("busy" or "idle")) return null;
-        var registered = said.Skip(1).Select(l => l.Split('\t')).Where(p => p.Length >= 3).Select(p => (p[0], p[1], p[2])).ToList();
+        var registered = said.Skip(1).Select(l => l.Split('\t')).Where(p => p.Length >= 3).Select(p => (p[0], p[1], p[2], p.Length >= 4 ? p[3] : "")).ToList();
         return (said[0] == "busy", registered);
     }
+
+    /// <summary>A line saying the editor pid keeps the environment it started with, when it started before this nst was installed, so
+    /// git on PATH, GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never reach it only once it starts again; null when it started after.</summary>
+    static string? OlderThanNst(int pid)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            var installed = Environment.ProcessPath is { } exe ? File.GetLastWriteTime(exe) : DateTime.MinValue;
+            return process.StartTime < installed
+                ? $"the editor (pid {pid}) started {process.StartTime:yyyy-MM-dd HH:mm:ss}, before this nst was installed at {installed:yyyy-MM-dd HH:mm:ss}, so it keeps the environment it started with; git on PATH, GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never reach it from its next start, and nst does not close it for that"
+                : null;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    /// <summary>After a failed resolve, prints what Unity said: Client.List's error, waited on for at most half a minute, the Package
+    /// Manager and git lines its log gained since the resolve was asked, and how the manifest's packages stand registered.</summary>
+    static void Diagnose(TextWriter output, HttpClient http, string project, IReadOnlyDictionary<string, string> wanted,
+        IReadOnlyList<(string Name, string Version, string Id, string Source)> registered, DateTime started)
+    {
+        string? list = null;
+        if (Up(project) is { } server && Exec(http, server, "script eval", new JsonObject { ["code"] = ListCode, ["timeout"] = 20 }) is { } asked
+            && asked["success"]?.GetValue<bool>() == true)
+            for (var i = 0; i < 10; i++)
+            {
+                Thread.Sleep(3000);
+                if (Up(project) is { } now && Exec(http, now, "script eval", new JsonObject { ["code"] = ListReadCode, ["timeout"] = 20 }) is { } read
+                    && read["success"]?.GetValue<bool>() == true && EvalText(read) is { } text && text != "pending") { list = text; break; }
+            }
+        var mark = ResolveMark(project);
+        long offset = File.Exists(mark) && long.TryParse(File.ReadLines(mark).FirstOrDefault()?.Trim(), out var o) ? o : 0;
+        var log = LogFile(project);
+        IEnumerable<string> since = File.Exists(log) ? LogSince(log, offset) : [];
+        foreach (var line in Diagnosis(wanted, registered, list, since, DateTime.UtcNow - started, log))
+            output.WriteLine(line);
+    }
+
+    /// <summary>The diagnosis lines of a failed resolve: how long it took, Client.List's answer (list, null when it gave none), each manifest
+    /// package that is a git URL, a path or not registered with how it stands registered, and the Package Manager and git lines of since,
+    /// the editor log written since the resolve was asked, the last 40 of them.</summary>
+    public static List<string> Diagnosis(IReadOnlyDictionary<string, string> wanted, IEnumerable<(string Name, string Version, string Id, string Source)> registered,
+        string? list, IEnumerable<string> since, TimeSpan took, string log)
+    {
+        var lines = new List<string> { $"package resolve diagnosis, {Math.Max(0, (int)took.TotalSeconds)}s after the resolve was asked:" };
+        var said = list?.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        if (said is null || said.Count == 0) lines.Add("  UnityEditor.PackageManager.Client.List gave no answer within half a minute");
+        else if (said[0].StartsWith("error", StringComparison.Ordinal) && said[0].Split('\t') is var e)
+            lines.Add($"  UnityEditor.PackageManager.Client.List failed: errorCode {(e.Length > 1 && e[1].Length > 0 ? e[1] : "(none)")}, message {(e.Length > 2 && e[2].Length > 0 ? e[2] : "(none)")}");
+        else
+        {
+            var errors = said.Skip(1).Select(l => l.Split('\t')).Where(p => p.Length >= 3).ToList();
+            lines.Add(errors.Count == 0 ? "  UnityEditor.PackageManager.Client.List succeeded with no package error" : "  UnityEditor.PackageManager.Client.List succeeded with package errors:");
+            lines.AddRange(errors.Select(p => $"    {p[0]}: errorCode {p[1]}, message {p[2]}"));
+        }
+        var have = registered.GroupBy(r => r.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var (name, value) in wanted)
+        {
+            if (name.StartsWith("com.unity.modules.", StringComparison.Ordinal)) continue;
+            var plain = value.Length > 0 && char.IsDigit(value[0]);
+            if (have.TryGetValue(name, out var got))
+            {
+                if (!plain) lines.Add($"  {name} (manifest {value}): registered as packageId {got.Id}, source {(got.Source.Length > 0 ? got.Source : "(not given)")}, version {got.Version}");
+            }
+            else lines.Add($"  {name} (manifest {value}): no registered package has this name");
+        }
+        var pm = since.Select(l => l.TrimEnd('\r')).Where(PackageLogLine).ToList();
+        if (pm.Count == 0) lines.Add($"  the editor log {log} gained no Package Manager or git line since the resolve was asked");
+        else
+        {
+            lines.Add($"  the Package Manager and git lines the editor log {log} gained since the resolve was asked{(pm.Count > 40 ? $", the last 40 of {pm.Count}" : "")}:");
+            lines.AddRange(pm.TakeLast(40).Select(l => "    " + l.Trim()));
+        }
+        return lines;
+    }
+
+    /// <summary>Whether an editor log line is the Package Manager's or a git error's: one naming [Package Manager], the resolve error, or
+    /// git with an error, fatal, failed, not found or credential word.</summary>
+    public static bool PackageLogLine(string line) =>
+        line.Contains("[Package Manager]", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("An error occurred while resolving packages", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("git", StringComparison.OrdinalIgnoreCase)
+            && new[] { "error", "fatal", "failed", "not found", "credential", "executable" }.Any(w => line.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The text an eval returned: the result itself when it is a string, else its value, result or output field.</summary>
     static string EvalText(JsonNode reply) => reply["result"] switch
