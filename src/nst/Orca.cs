@@ -323,13 +323,16 @@ public static class OrcaWorktrees
         {
             try { UnityActions.CloseIn(TextWriter.Null, folder); }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+            // and so do the Unity helper processes it leaves running on the worktree, which hold its files as long as they run.
+            try { UnityActions.EndLeftovers(TextWriter.Null, folder); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
         }
         try { CloseShells(orca, folder); }
         catch (InvalidOperationException) { }
         var (code, said, error) = Proc.Run("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], folder, 30000);
         if (code != 0) return $"git status failed: {ChatWindow.Line((said + error).Trim())}";
         var files = said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
-        return files.Count > 0 ? "uncommitted " + string.Join(", ", files) : Remove(orca, folder);
+        return files.Count > 0 ? "uncommitted " + string.Join(", ", files) : WorktreeClearing.Remove(orca, folder);
     }
 
     /// <summary>Whether Orca lists folder as one of its worktrees.</summary>
@@ -542,16 +545,61 @@ public static class OrcaWorkers
     /// <summary>A consumer main's worker: a new worktree of folder's repository from the commit folder stands on, a child of the
     /// repository's own checkout, with the worker's tab in it; once the worker answered and its tab closed, the empty shell tabs in the
     /// worktree close and the worktree is removed when git status shows it clean, else kept with its uncommitted files named.</summary>
-    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, string session, string parent)
+    /// <remarks>order is the order the main works on when it hires the worker, 0 when none is known, kept with the worker so the order's
+    /// cancel or end ends it.</remarks>
+    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, string session, string parent, long order = 0)
     {
         var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
         var label = Label(OrcaWorkerRecords.WorkerLead[..^1]);
+        // The commit is the one folder stands on when the worker is asked for, though a queued worker's worktree is made later.
         var start = OrcaWorktrees.Head(folder);
-        var tree = OrcaWorktrees.Make(orca, main, label, start);
-        var told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
-            + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
-        try { return Run(tabs, tree, label, told, research, resultMs, deliver, () => OrcaWorktrees.Leave(orca, tree), session, parent, tree); }
-        catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
+        // A Unity repository's workers wait in its gate, before their worktree and tab are made, while the hidden editors they may start
+        // would need more memory than is free; the gate's slot frees once the worker's worktree was cleared.
+        var gate = WorkerGate.Of(orca, main);
+        string Launch()
+        {
+            // An earlier worker of the same order that left its worktree with uncommitted files, or a worker worktree the main named
+            // that no tab works in, is worked in again instead of a new one, so no worktree stays behind without a tab.
+            var again = WorkerOrder.Reusable(orca, session, order, folder);
+            var tree = again ?? OrcaWorktrees.Make(orca, main, label, start);
+            if (again is not null) WorkerOrder.Forget(session, again);
+            gate?.Made(label, tree);
+            string told;
+            if (again is not null)
+            {
+                var left = WorkerOrder.Status(again) ?? [];
+                var head = OrcaWorktrees.Head(again);
+                told = "Uncommitted files the earlier worker left in this worktree:\n" + (left.Count == 0 ? "none\n" : string.Concat(left.Select(e => $"- {e.Code.Trim()} {e.Path}\n")))
+                    + $"\nYour folder is {tree}, the worktree an earlier worker{(order > 0 ? $" of order {order}" : "")} left, at {head[..Math.Min(7, head.Length)]} of {main}, worked in again for this task: carry on from those files. "
+                    + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
+            }
+            else told = $"Your folder is {tree}, a worktree of its own made for this task from {start[..Math.Min(7, start.Length)]} of {main}. "
+                + "Commit and push what you change there before you answer, since the worktree is removed after your answer; your answer goes to the consumer main that handed you this task.\n\n" + task;
+            string? Cleared()
+            {
+                try
+                {
+                    // A worktree kept with uncommitted files is noted with its order, so the order's next worker works there and the
+                    // order's end clears it.
+                    var why = OrcaWorktrees.Leave(orca, tree);
+                    if (why is not null && order > 0)
+                    {
+                        WorkerOrder.Keep(session, order, tree);
+                        why += $"; the next worker of order {order} works there, and it is cleared when that order ends";
+                    }
+                    return why;
+                }
+                finally { gate?.Release(label); }
+            }
+            try { return Run(tabs, tree, label, told, research, resultMs, deliver, Cleared, session, parent, tree, order); }
+            catch (InvalidOperationException)
+            {
+                if (again is null) OrcaWorktrees.Remove(orca, tree);
+                else WorkerOrder.Keep(session, order, tree);
+                throw;
+            }
+        }
+        return gate is null ? Launch() : gate.Enter(label, Launch, deliver, order);
     }
 
     /// <summary>Opens the worker tab label in place, hands it task, and returns what the caller's worker call answers; after the answer,
@@ -559,10 +607,10 @@ public static class OrcaWorkers
     /// session for parent, the label of the main that hires it, is written before the tab opens and dropped once the line is delivered,
     /// so a sweep delivers the line and clears the tab when this process ends first.</summary>
     static string Run(OrcaTabs tabs, string place, string label, string task, bool research, int resultMs, Action<string> deliver, Func<string?>? after,
-        string session, string parent, string? tree)
+        string session, string parent, string? tree, long order = 0)
     {
         var id = Guid.NewGuid().ToString();
-        var record = OrcaWorkerRecords.New(label, id, tree, task, parent);
+        var record = OrcaWorkerRecords.New(label, id, tree, task, parent, order);
         var kept = OrcaWorkerRecords.Put(session, record);
         OrcaAgent agent;
         try { agent = tabs.Start(place, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, id); }
@@ -582,6 +630,8 @@ public static class OrcaWorkers
             catch (Exception e) { line = $"nst: the worker in the {label} tab gave no answer to its task ({e.Message}):\n{task}"; }
             // A sweep that took the record first delivers the line and clears the tab itself.
             if (kept && !OrcaWorkerRecords.Claim(session, label)) return;
+            // The tab closes once the worker answered even while its claude still runs: its nst agent and the claude under it end first.
+            try { OrcaWorkerRecords.EndAgent(id); } catch (Exception) { }
             try { tabs.Close(label); } catch (Exception) { }
             try { if (after?.Invoke() is { } left) line += $"\n\nIts worktree {place} was kept: {left}"; } catch (Exception) { }
             deliver(line);
@@ -595,7 +645,7 @@ public static class OrcaWorkers
 /// <summary>The producer main's side of the sessions in Orca: each journaled order goes to the consumer main of the order's repository,
 /// opened under the repository's own checkout when none is up, and the order is done when that main tells the producer the order's
 /// result document.</summary>
-public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries, Func<IReadOnlyList<string>>? sweep = null)
+public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries, Func<IReadOnlyList<string>>? sweep = null, string? session = null)
 {
     /// <summary>When the worker records were last swept.</summary>
     DateTime swept = DateTime.MinValue;
@@ -650,6 +700,12 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
         {
             swept = DateTime.UtcNow;
             foreach (var note in sweep()) tell(note);
+            // Each Unity repository's resident check editor always runs: one that ended is started again here.
+            if (OperatingSystem.IsWindows())
+            {
+                try { foreach (var note in UnityActions.KeepCheckEditors()) tell(note); }
+                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { tell("nst: the check editors could not be kept running: " + ChatWindow.Line(e.Message)); }
+            }
         }
     }
 
@@ -759,6 +815,23 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
             try { text = System.IO.File.ReadAllText(line).ReplaceLineEndings("\n").Trim(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { text = "(nst could not read it: " + e.Message + ")"; }
             journal.Put(r with { State = OrderState.Done, Report = line, Result = text.Length > 4000 ? text[..4000] + " ..." : text, Reported = true });
+            // The worktrees its workers left go on the chain's next step, a second from now, not SweepMs later.
+            swept = DateTime.MinValue;
+            // A worker the main hired for the order and that still runs ends with it, on a thread of its own, so the inbox goes on.
+            if (session is { } of)
+            {
+                var done = r with { Report = line };
+                new Thread(() =>
+                {
+                    try
+                    {
+                        var kept = new List<(string Tree, string Why)>();
+                        foreach (var note in OrcaWorkerRecords.EndOrder(orca, of, done.Id, kept)) tell($"nst: order {done.Id} is done, so nst ended {note}");
+                        OrcaWorkerRecords.LeftWorkers(done, kept);
+                    }
+                    catch (Exception) { }
+                }) { IsBackground = true, Name = $"order {done.Id} workers" }.Start();
+            }
         }
     }
 }

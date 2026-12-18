@@ -58,9 +58,11 @@ public static class Settings
 
     /// <summary>The user's home folder: the test home when NST_TEST_HOME names one; else on Windows USERPROFILE when set, as HOME is
     /// elsewhere, since .NET takes the Windows one from the registry; so whoever starts nst, a test among them, can give it a home of its own.</summary>
-    public static string Home => Environment.GetEnvironmentVariable(TestHomeVariable) is { Length: > 0 } test
-        ? Path.GetFullPath(test)
-        : OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("USERPROFILE") is { Length: > 0 } profile
-            ? profile
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    public static string Home => Environment.GetEnvironmentVariable(TestHomeVariable) is { Length: > 0 } test ? Path.GetFullPath(test) : OwnHome;
+
+    /// <summary>The user's own home folder, past any test home: on Windows USERPROFILE when set, else the one .NET finds, so what is
+    /// his alone, such as his decision list, is known as his even under a test home.</summary>
+    public static string OwnHome => OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("USERPROFILE") is { Length: > 0 } profile
+        ? profile
+        : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 }

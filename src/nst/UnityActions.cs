@@ -26,9 +26,6 @@ public static partial class UnityActions
     /// <summary>The desktop the editor is created on, which no one sees, so it never takes the focus from his windows.</summary>
     const string HiddenDesktop = "nst_unity_hidden";
 
-    /// <summary>The free memory an editor start needs: the editor and its first import measured about 7.3 GB.</summary>
-    const ulong NeededMb = 8192;
-
     /// <summary>How many of the log's last lines an editor that ended early shows, enough for the lines before it stopped.</summary>
     const int LastLines = 30;
 
@@ -45,18 +42,23 @@ public static partial class UnityActions
 
     sealed record Server(int Pid, int Port, string Token);
 
-    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, only with about 8 GB of memory free, and when less is free the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, before the memory is checked again; one not ready within one call keeps starting, and the same call again waits on it", 8)]
+    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, no editor starts there: it answers that the repository's resident check editor is used, in the check worktree (the editor folder of the repository's Orca workspace, which nst makes from the repository's own checkout when it is missing and no sweep removes), and starts or waits on that editor instead; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, and takes one share of memory, the UnityEditorShareMB setting, about 4.5 GB: when the free memory and what the hidden editors nst started hold, the resident check editor among them, leave no share beside those editors and the ones promised to workers the worker queue admitted, the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, and the memory is checked again, yet the editor starts whatever the free memory when no hidden editor nst started runs on any checkout, since at least one must always be able to run, when it is the repository's resident check editor, which always runs, or when the checkout lies in the worktree of a worker the worker queue admitted, since the queue counted its editor already; else none starts, a line saying why; one not ready within one call keeps starting, and the same call again waits on it", 8)]
     public static int Editor(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-editor runs only on Windows, where the hidden editor starts"); return 1; }
         var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
+        if (CheckPlace(output, project) is { } check)
+        {
+            output.WriteLine($"{project} is a worker's worktree, which starts no editor of its own: its checks use the repository's check editor on {check.Project}, through unity-test and unity-recompile called on this worktree, one at a time");
+            project = check.Project;
+        }
         using var http = new HttpClient { Timeout = RequestTimeout };
         if (Open(output, http, project, "unity-editor", Deadline()) is not { } server) return 1;
         output.WriteLine($"the editor on {project} is ready: pid {server.Pid}, port {server.Port}");
         return 0;
     }
 
-    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free; a run that outlasts one call keeps going, and the same call again reads it", 8)]
+    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; on a linked worktree of a Unity repository, as a worker's, the run goes to the repository's one resident check editor: the worktree's HEAD commit is checked out, detached, in the check worktree, its packages resolved again by the check editor's Package Manager first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, a line saying whether they were and a failed resolve told as package resolve failed apart from the compile, its scripts compiled, and the tests run there, one call at a time in the repository's queue, nothing of the worktree committed or stashed and an uncommitted change named; a call behind another returns at once with its place, and the same call again runs or reads it in its turn, so commit first and go on meanwhile; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
     public static int Test(TextWriter output, string checkout, string mode, string filter = "", string kind = "Assembly")
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-test runs only on Windows, where the hidden editor starts"); return 1; }
@@ -77,10 +79,24 @@ public static partial class UnityActions
         };
         if (filterType.Length == 0) { output.WriteLine($"kind is Assembly, Category or TestName, not {kind}"); return 1; }
         filter = filter.Trim();
+        // From a worker's worktree the run goes to the repository's resident check editor, in its turn.
+        if (CheckPlace(output, project) is { } check)
+            return Turn(output, check, "unity-test", [testMode, filter, filterType], (o, p, d) => TestOn(o, p, testMode, serverMode, filter, filterType, d));
+        return Final(TestOn(output, project, testMode, serverMode, filter, filterType, Deadline()));
+    }
+
+    /// <summary>A call's code as it ends: 2, a run still going at the deadline, is 1 for the caller.</summary>
+    static int Final(int code) => code == Going ? 1 : code;
+
+    /// <summary>The code a run on the editor still going at the call's deadline ends with, so the check queue keeps its turn.</summary>
+    const int Going = 2;
+
+    /// <summary>Runs the tests on project's editor until they end or the deadline comes, starting the editor when it is not up.</summary>
+    static int TestOn(TextWriter output, string project, string testMode, string serverMode, string filter, string filterType, DateTime deadline)
+    {
         var what = filter.Length == 0 ? $"every {testMode} test" : $"the {testMode} tests whose {filterType} names {filter}";
-        var deadline = Deadline();
         using var http = new HttpClient { Timeout = RequestTimeout };
-        if (Open(output, http, project, "unity-test", deadline) is not { } server) return 1;
+        if (Open(output, http, project, "unity-test", deadline) is not { } server) return Held(project) || Up(project) is not null ? Going : 1;
 
         if (Running(http, server, project, testMode, filter, filterType)) output.WriteLine($"a run of {what} is already going in this editor; reading it");
         else
@@ -98,14 +114,20 @@ public static partial class UnityActions
         return Await(output, http, project, testMode, deadline);
     }
 
-    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free", 8)]
+    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, the compile runs on the repository's one resident check editor, on the worktree's HEAD commit checked out detached in the check worktree, its packages resolved again first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, as unity-test's are, one call at a time in the queue unity-test shares, a call behind another returning at once with its place, as unity-test's does; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs or the checkout is the worktree of a worker the worker queue admitted, as unity-editor's does", 8)]
     public static int Recompile(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-recompile runs only on Windows, where the hidden editor starts"); return 1; }
         var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
-        var deadline = Deadline();
+        if (CheckPlace(output, project) is { } check) return Turn(output, check, "unity-recompile", [], RecompileOn);
+        return Final(RecompileOn(output, project, Deadline()));
+    }
+
+    /// <summary>Compiles project's scripts on its editor until the compile ends or the deadline comes, starting the editor when it is not up.</summary>
+    static int RecompileOn(TextWriter output, string project, DateTime deadline)
+    {
         using var http = new HttpClient { Timeout = RequestTimeout };
-        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return 1;
+        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return Held(project) || Up(project) is not null ? Going : 1;
         var reply = Exec(http, server, "script recompile", new JsonObject());
         var first = Text(reply?["result"]?["status"]);
         if (first == "up_to_date") { output.WriteLine($"the scripts of {project} were already compiled; nothing needed compiling"); return 0; }
@@ -140,7 +162,7 @@ public static partial class UnityActions
             if (DateTime.UtcNow > deadline)
             {
                 output.WriteLine($"the compile of {project} is still going in the editor; call unity-recompile again with the same checkout to read it");
-                return 1;
+                return Going;
             }
         }
     }
@@ -186,7 +208,7 @@ public static partial class UnityActions
             if (DateTime.UtcNow > deadline)
             {
                 output.WriteLine($"the {testMode} run is still going in the editor; call unity-test again with the same checkout and mode to read it");
-                return 1;
+                return Going;
             }
             Thread.Sleep(3000);
         }
@@ -349,16 +371,22 @@ public static partial class UnityActions
         desktop = IntPtr.Zero;
         var exe = Path.Combine(HubEditors, version, "Editor", "Unity.exe");
         if (!File.Exists(exe)) { output.WriteLine($"the editor {version} that {project} names is not installed: there is no {exe}"); return 0; }
-        if (FreeMb() is { } free && free < NeededMb)
+        // The rule the worker queue shares: the first editor, and the editor of a worker the queue admitted, are never refused for memory;
+        // any other starts only into a share no running editor and no admitted worker holds. A refusal closes the idle editors first,
+        // which only happens when one runs, so the first editor never closes anything.
+        var (may, why) = StartRoom(project);
+        if (may) output.WriteLine(why);
+        else
         {
-            output.WriteLine($"only {free} MB of memory is free and an editor start needs about {NeededMb} MB, so the idle hidden editors nst started are closed first");
-            // Memory an ended editor held comes back to the free list within a few seconds.
-            if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); free = FreeMb() ?? free; output.WriteLine($"{free} MB of memory is free now"); }
-            else output.WriteLine("no hidden editor nst started stands idle in a worktree no order or worker works in");
-            if (free < NeededMb)
+            // The repository's resident check editor is the one that must always run, so it starts whatever the memory and closes nothing.
+            if (IsCheckProject(project)) output.WriteLine($"{why}, yet {project} is the repository's resident check editor, which always runs, so it starts");
+            else
             {
-                output.WriteLine($"only {free} MB of memory is free and an editor start needs about {NeededMb} MB, so no editor was started");
-                return 0;
+                output.WriteLine($"{why}; the idle hidden editors nst started are closed first");
+                // Memory an ended editor held comes back to the free list within a few seconds.
+                if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); (may, why) = StartRoom(project); output.WriteLine(why); }
+                else output.WriteLine("no hidden editor nst started stands idle in a worktree no order or worker works in");
+                if (!may) { output.WriteLine("so no editor was started"); return 0; }
             }
         }
         var log = LogFile(project);
