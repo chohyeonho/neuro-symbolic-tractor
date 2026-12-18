@@ -54,6 +54,12 @@ where Codex saves the pictures its image_gen makes, and each folder the machine 
 full paths (`"ReadOnlyRoots": ["<folder>"]`). `write`, `edit`, `move` (from and to), `copy`'s target and `download` refuse
 them, even one under a work root.
 
+`draft-request` refuses a PR body in a tmp folder, the home's `tmp` or any folder named `tmp` on its path, since the owner
+reads it, and names the same file in the repository's reading place: the folder the machine file's `PrBodyFolders` line
+for it gives, a list of `repository=folder` lines with the repository by its name or owner/name
+(`"PrBodyFolders": ["<repository>=<folder>"]`), else `output/explanations` of the one wiki folder under the home's `.wiki`
+whose name is the repository's with each `-` and `_` as a space, either case.
+
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
 the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
 the session. Without a terminal its JSON reply holds these as `wrote` and `restart`.
