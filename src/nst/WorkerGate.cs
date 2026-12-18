@@ -442,42 +442,71 @@ public static class WorktreeClearing
 /// once it sees the claude inside, so the tab of the producer main read as its opening words. The producer's tab is titled
 /// producer-main, as a repository's consumer main's is consumer-main-repository, and any other agent's keeps the title it was opened
 /// with, as its worker label; nst puts it back whenever Orca changed it.</summary>
+/// <remarks>Orca's rename alone does not hold on every tab (order 170, checked 2026-12-18 with orca terminal list and show): on a tab
+/// with no title of its own, such as the one skim's switch runs the producer in, the title orca terminal list and the sidebar show
+/// is the console title the tab's programs set, and the claude nst starts as the engine shares this process's console and sets it to
+/// claude, while the rename lands only in what orca terminal show reports. So a title given, the producer's, is also held as this
+/// console's title. Any other agent's tab keeps only the rename, since nst reads the agentIdentity Orca takes from that console title
+/// to know an agent runs in a consumer's tab.</remarks>
 public static class OrcaTitle
 {
     /// <summary>The title of the producer main's tab.</summary>
     public const string ProducerMain = "producer-main";
 
-    /// <summary>How often the tab's title is looked at.</summary>
-    const int LookMs = 5000;
+    /// <summary>How often the console title is looked at.</summary>
+    const int ConsoleMs = 1000;
+
+    /// <summary>How often the tab's title is looked at in Orca, in console looks.</summary>
+    const int OrcaEvery = 5;
 
     /// <summary>Starts keeping the title of this process's Orca tab: title, or, when null, the title the tab holds now, before the agent
     /// starts; nothing outside Orca.</summary>
     public static void Keep(string? title)
     {
         if (Environment.GetEnvironmentVariable(OrcaSeat.HandleVariable) is not { Length: > 0 } handle) return;
+        // A title given is this console's title from the start, before the engine first sets its own.
+        if (title is not null) HoldConsole(title);
         new Thread(() =>
         {
-            IOrca orca;
+            // The console title is held even when Orca's CLI cannot be reached; only the rename needs it.
+            IOrca? orca;
             try { orca = OrcaCli.Of(Settings.Machine()); }
-            catch (Exception) { return; }
+            catch (Exception) { orca = null; }
+            if (orca is null && title is null) return;
             var kept = title;
-            while (true)
+            for (var look = 0; ; look++)
             {
-                try
+                if (title is not null) HoldConsole(title);
+                if (orca is not null && look % OrcaEvery == 0)
                 {
-                    var now = OrcaCli.Items(orca.Call("terminal", "list"), "terminals").FirstOrDefault(t => OrcaCli.Text(t, "handle") == handle) is { } tab
-                        ? OrcaCli.Text(tab, "title") : null;
-                    // A tab Orca no longer lists has nothing to keep.
-                    if (now is null) return;
-                    kept ??= now.Length > 0 && now != "claude" ? now : null;
-                    if (kept is null) return;
-                    if (now != kept) orca.Call("terminal", "rename", "--terminal", handle, "--title", kept);
+                    try
+                    {
+                        var now = OrcaCli.Items(orca.Call("terminal", "list"), "terminals").FirstOrDefault(t => OrcaCli.Text(t, "handle") == handle) is { } tab
+                            ? OrcaCli.Text(tab, "title") : null;
+                        // A tab Orca no longer lists has nothing to keep.
+                        if (now is null) return;
+                        kept ??= now.Length > 0 && now != "claude" ? now : null;
+                        if (kept is null) return;
+                        if (now != kept) orca.Call("terminal", "rename", "--terminal", handle, "--title", kept);
+                    }
+                    // A look that failed is tried again; nothing here may end the agent's process.
+                    catch (Exception) { }
                 }
-                // A look that failed is tried again; nothing here may end the agent's process.
-                catch (Exception) { }
-                Thread.Sleep(LookMs);
+                Thread.Sleep(ConsoleMs);
             }
         }) { IsBackground = true, Name = "tab title" }.Start();
+    }
+
+    /// <summary>Sets this process's console title to title when a program sharing the console, as the engine's claude, changed it.</summary>
+    static void HoldConsole(string title)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            if (Console.Title != title) Console.Title = title;
+        }
+        // A process with no console of its own has no title to hold.
+        catch (Exception e) when (e is IOException or InvalidOperationException or PlatformNotSupportedException or UnauthorizedAccessException) { }
     }
 }
 
