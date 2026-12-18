@@ -52,7 +52,8 @@ public static partial class UnityActions
     /// integration tip: marks their tickets as its members and writes the batch file; null when no batch is made.</summary>
     static JsonObject? Gather(TextWriter output, CheckSpot spot, List<(string File, JsonObject Ticket)> queued, string batchFile, DateTimeOffset now)
     {
-        var gathered = queued.Where(t => Text(t.Ticket["what"]) == "unity-recompile" && Text(t.Ticket["phase"]) == "waiting"
+        // A ticket's what is the call with its arguments, as unity-recompile <checkout>, so its first word names the action.
+        var gathered = queued.Where(t => Text(t.Ticket["what"]).Split(' ')[0] == "unity-recompile" && Text(t.Ticket["phase"]) == "waiting"
             && t.Ticket["alone"] is null && Text(t.Ticket["head"]).Length >= 7).ToList();
         if (gathered.Count < 2) return null;
         if (IntegrationTip(spot.Root) is not { } tip)
