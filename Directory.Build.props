@@ -31,6 +31,9 @@
     <NstSetting Include="EngineToolTimeoutMs" Value="600000" />
     <!-- nst engine-check ends a Claude Code run that outlasts EngineCheckTimeoutMs, well inside one tool call, so its output so far still comes back. -->
     <NstSetting Include="EngineCheckTimeoutMs" Value="300000" />
+    <!-- nst artifact-publish ends a Claude Code publish run that outlasts ArtifactPublishTimeoutMs, inside one tool call
+         (EngineToolTimeoutMs), so what it did so far still comes back; a deck with fonts and pictures uploads in minutes. -->
+    <NstSetting Include="ArtifactPublishTimeoutMs" Value="540000" />
     <!-- web-ask runs the local chrome-macro bridge's chatgpt ask: the machine file's ChromeMacroProgram when set, else the
          chrome-macro.exe that runs, else the newest <build>\bridge\chrome-macro.exe under ChromeMacroBuilds, where its builds go in
          dated folders. The detached nst it starts waits at most WebAskWaitMs for the answer file or its .fail.txt, and tells the
