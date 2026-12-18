@@ -369,7 +369,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         if (Unsupported() is { } why) { output.WriteLine("nst: " + why); return 1; }
         long id;
         string document;
-        IReadOnlyList<IReadOnlyList<string>> kept;
+        IReadOnlyList<Decide.Kept> kept;
         try
         {
             // The decisions are read and the order checked whole before anything is written, so a refused order leaves no entry,
@@ -384,16 +384,20 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             WorkOrder.Parse(folder, OrderShape.WithDocument(task, OrderShape.Document(home, session, long.MaxValue)), max);
             var order = WorkOrder.Parse(folder, task, max, AgentPanes.Researches(research));
             Directory.CreateDirectory(OrderShape.Documents(home, session));
-            kept = Decide.Keep(decisions, DateTime.Now);
+            // The decisions he sees are in his list before the order goes out; the inner ones go into its own result document,
+            // which is named only once the journal gives the order its id.
+            var at = DateTime.Now;
+            var shown = Decide.Keep([.. decisions.Where(d => !Decide.Inner(d))], at);
             var record = new OrderJournal(OrderJournal.Of(session)).Add(order, n => OrderShape.Document(home, session, n));
             (id, document) = (record.Id, record.Document!);
+            kept = [.. shown, .. Decide.Keep([.. decisions.Where(Decide.Inner)], at, document)];
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         Reply.Write(output, new JsonObject
         {
             ["id"] = id,
             ["document"] = document,
-            ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)string.Join("\n", e))]),
+            ["decided"] = kept.Count == 0 ? "none" : new JsonArray([.. kept.Select(e => (JsonNode)e.Said())]),
         });
         return 0;
     }

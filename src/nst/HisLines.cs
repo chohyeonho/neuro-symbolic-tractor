@@ -259,7 +259,7 @@ public static partial class HisLines
             output.Write(open.Length > 0 ? open : "(every line of his has its answer)\n");
             return 1;
         }
-        IReadOnlyList<IReadOnlyList<string>> kept;
+        IReadOnlyList<Decide.Kept> kept;
         try { kept = decided.Trim().Length == 0 ? [] : Decide.Keep(Decide.Parse(decided), DateTime.Now); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was said"); return 1; }
         // His ticks are settled first, so no session has to remember to.
@@ -269,7 +269,7 @@ public static partial class HisLines
         var id = new WindowLedger(folder).Post("out", Producer, Head(line) + text, line.Id);
         output.WriteLine($"said {id} in {folder}, the reply to his line [{line.At:yyyy-MM-dd HH:mm:ss}] {ChatWindow.Line(line.Text)}");
         output.Write(Block(folder, DateTime.Now, FileActions.MaxChars - 200, given: given));
-        foreach (var entry in kept) output.WriteLine("kept in his decision list:\n" + string.Join("\n", entry));
+        foreach (var entry in kept) output.WriteLine(entry.Said());
         return 0;
     }
 

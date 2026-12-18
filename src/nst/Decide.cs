@@ -30,25 +30,49 @@ public static class Decide
     /// <summary>One option of an entry as the list holds it.</summary>
     public sealed record Box(string Key, bool Ticked, bool Recommends, string Text, string Title, string Section, int Line);
 
-    [NstAction("decide", "keep a decision you made yourself by your recommendation in the owner's decision list, under 추천대로 하고 있는 것, so he can look back at it and tick another option: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason; give plain Korean words only, since he reads that list and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys")]
-    public static int Run(TextWriter output, string what, string taken, string others, string why)
+    [NstAction("decide", "keep a decision you made yourself by your recommendation: what is what was decided, taken the option you took, others the options you did not take, one per line, why the reason, changes what 현호님 sees or uses differently with each option, one line per option, taken first then each other in order, 없음 where nothing changes for him; " + Routing + "; give plain Korean words only, since he reads them, and nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys" + OtherList)]
+    public static int Run(TextWriter output, string what, string taken, string others, string why, string changes, string list = "")
     {
-        var list = Recall.DecisionList();
-        var options = others.ReplaceLineEndings("\n").Split('\n');
-        if (Unfit(new(what, taken, [.. options.Where(o => o.Trim().Length > 0)], why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
-        var entry = Add(list, what, taken, options, why, DateTime.Now);
-        output.WriteLine($"nst added to {list}:");
-        foreach (var line in entry) output.WriteLine(line);
+        var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
+        var told = changes.ReplaceLineEndings("\n").Split('\n').Select(c => c.Trim()).ToList();
+        while (told.Count > options.Count + 1 && told[^1].Length == 0) told.RemoveAt(told.Count - 1);
+        if (told.Count != options.Count + 1)
+        {
+            output.WriteLine($"nst: changes needs one line per option, taken first then each other, {options.Count + 1} lines, each what 현호님 sees or uses differently with that option, 없음 where nothing changes for him; got {told.Count}; nothing was written");
+            return 1;
+        }
+        var decision = new Decision(what, taken, options, why, told);
+        if (Unfit(decision) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
+        Kept kept;
+        try { kept = Keep([decision], DateTime.Now, Inner(decision) ? WorkingDocument() : null, List(list))[0]; }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+        output.WriteLine(kept.Said());
         return 0;
     }
 
-    /// <summary>One decision made by recommendation, as an order or a say carries it.</summary>
-    public sealed record Decision(string What, string Taken, IReadOnlyList<string> Others, string Why);
+    /// <summary>One decision made by recommendation, as an order or a say carries it: Changes holds, per option, taken first then
+    /// each of Others, what 현호님 sees or uses differently with it.</summary>
+    public sealed record Decision(string What, string Taken, IReadOnlyList<string> Others, string Why, IReadOnlyList<string>? Changes = null);
+
+    /// <summary>Where a decision went: his decision list, or, for an inner one, the result document or the inner log; and its lines.</summary>
+    public sealed record Kept(string Where, bool Inner, IReadOnlyList<string> Lines)
+    {
+        /// <summary>What a call prints for it.</summary>
+        public string Said() => (Inner
+            ? $"nst kept this out of his decision list, since nothing he sees or uses differs between its options, and wrote it in {Where} under ## {InnerSection}:"
+            : $"nst added to {Where}:") + "\n" + string.Join("\n", Lines);
+    }
+
+    /// <summary>Where decide, decided and the decided input of order and say put a decision, for their help.</summary>
+    public const string Routing = "when the changes are all 없음 or all the same, the decision is inner to the work and stays out of his decision list: it is written under ## 속 사정 결정 in the result document of the order (for decide and decided, the order worked in the current folder), else in decisions-internal.md beside nst's machine file; else it goes into his decision list under 추천대로 하고 있는 것 with each change next to its option, so he can look back at it and tick another option";
 
     /// <summary>How the decided input of order and say is written, for their help.</summary>
-    public const string DecidedInput = "decided, the decisions you made by your own recommendation for this work: none, or for each a block of lines what: what was decided, taken: the option you took, others: an option you did not take (one such line per option), why: the reason, the blocks apart by a blank line; nst writes each into his decision list under 추천대로 하고 있는 것 as decide does, before anything else, and prints its keys; write each in plain Korean, since he reads that list";
+    public const string DecidedInput = "decided, the decisions you made by your own recommendation for this work: none, or for each a block of lines what: what was decided, taken: the option you took, then change: what 현호님 sees or uses differently with it, others: an option you did not take, then change: the same for it (one others and change pair per option), why: the reason, the blocks apart by a blank line; write change: 없음 where nothing he sees or uses changes; " + Routing + "; nst writes each before anything else and prints its keys; write each in plain Korean, since he reads them";
 
-    static readonly Regex Field = new(@"^(?:[-*]\s+)?(?<name>what|taken|others?|why)\s*:\s*(?<text>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    /// <summary>The heading inner decisions go under in a result document or the inner log.</summary>
+    public const string InnerSection = "속 사정 결정";
+
+    static readonly Regex Field = new(@"^(?:[-*]\s+)?(?<name>what|taken|others?|change|why)\s*:\s*(?<text>.*)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>The decisions decided holds: none for none, else each block of what, taken, others and why lines, a new block
     /// starting at a blank line or at a what line; a line with no field name goes on the field before it. Refused whole when a
@@ -68,21 +92,34 @@ public static class Decide
             var m = Field.Match(line);
             if (m.Success)
             {
-                field = m.Groups["name"].Value.ToLowerInvariant() is "other" ? "others" : m.Groups["name"].Value.ToLowerInvariant();
+                var name = m.Groups["name"].Value.ToLowerInvariant() is "other" ? "others" : m.Groups["name"].Value.ToLowerInvariant();
+                if (name == "change")
+                {
+                    // A change belongs to the option line right before it, taken or the last others.
+                    if (block is null || field is not ("taken" or "others"))
+                        throw new InvalidOperationException($"decided: the change: line \"{line}\" follows no taken: or others: line; write each change right after its option");
+                    name = field == "taken" ? "change:taken" : $"change:others:{block["others"].Count - 1}";
+                }
+                field = name;
                 if (block is null || (field == "what" && block.ContainsKey("what"))) blocks.Add(block = []);
                 if (!block.TryGetValue(field, out var values)) block[field] = values = [];
                 values.Add(m.Groups["text"].Value.Trim());
             }
             else if (block is not null && field is not null) block[field][^1] += " " + line;
-            else throw new InvalidOperationException($"decided: the line \"{line}\" names no field; start each line with what:, taken:, others: or why:");
+            else throw new InvalidOperationException($"decided: the line \"{line}\" names no field; start each line with what:, taken:, change:, others: or why:");
         }
         return [.. blocks.Select((b, i) =>
         {
             string One(string name) => b.TryGetValue(name, out var v) && v.Count == 1 && v[0].Length > 0 ? v[0]
                 : throw new InvalidOperationException($"decided: decision {i + 1} needs exactly one {name}: line");
-            var others = b.TryGetValue("others", out var o) ? o.Where(x => x.Length > 0).ToList() : [];
-            if (others.Count == 0) throw new InvalidOperationException($"decided: decision {i + 1} needs at least one others: line, an option you did not take");
-            var decision = new Decision(One("what"), One("taken"), others, One("why"));
+            string Change(string key, string option) => b.TryGetValue(key, out var v) && v.Count == 1 ? v[0]
+                : throw new InvalidOperationException($"decided: decision {i + 1} needs one change: line right after the option \"{ChatWindow.Line(option)}\", what 현호님 sees or uses differently with it, 없음 where nothing changes for him");
+            var all = b.TryGetValue("others", out var o) ? o : [];
+            var kept = Enumerable.Range(0, all.Count).Where(n => all[n].Length > 0).ToList();
+            if (kept.Count == 0) throw new InvalidOperationException($"decided: decision {i + 1} needs at least one others: line, an option you did not take");
+            var taken = One("taken");
+            List<string> changes = [Change("change:taken", taken), .. kept.Select(n => Change($"change:others:{n}", all[n]))];
+            var decision = new Decision(One("what"), taken, [.. kept.Select(n => all[n])], One("why"), changes);
             return Unfit(decision) is { } refused ? throw new InvalidOperationException($"decided: decision {i + 1}: {refused}") : decision;
         })];
     }
@@ -91,7 +128,7 @@ public static class Decide
     /// no Hangul, since he reads that list and text he reads is Korean; null when each holds some. Names, paths and numbers inside
     /// Korean text pass, and an empty field is left to the checks that need it.</summary>
     public static string? NotKorean(Decision decision) =>
-        new[] { ("what", decision.What), ("taken", decision.Taken) }.Concat(decision.Others.Select(o => ("others", o))).Append(("why", decision.Why))
+        Fields(decision)
             .Where(f => f.Item2.Trim().Length > 0 && !f.Item2.Any(c => c is >= '가' and <= '힣'))
             .Select(f => $"{f.Item1} \"{ChatWindow.Line(f.Item2.Trim().Length > 60 ? f.Item2.Trim()[..60] + "…" : f.Item2.Trim())}\" holds no Korean: his decision list is read by him, so write {f.Item1} in plain Korean (names, paths and numbers inside it may stay as they are)")
             .FirstOrDefault();
@@ -99,30 +136,96 @@ public static class Decide
     /// <summary>Why a decision cannot go into his decision list as written: a field with no Korean, as NotKorean says, or a field with a
     /// bare #number, which Obsidian shows as a tag; null when neither.</summary>
     public static string? Unfit(Decision decision) =>
-        NotKorean(decision) ?? new[] { ("what", decision.What), ("taken", decision.Taken) }.Concat(decision.Others.Select(o => ("others", o)))
-            .Append(("why", decision.Why)).Select(f => HashNumbers.Refusal(f.Item1, f.Item2)).FirstOrDefault(r => r is not null);
+        NotKorean(decision) ?? Fields(decision).Select(f => HashNumbers.Refusal(f.Item1, f.Item2)).FirstOrDefault(r => r is not null);
 
-    /// <summary>Writes each decision into his decision list under Doing, as decide does, and returns each entry's lines.</summary>
-    public static IReadOnlyList<IReadOnlyList<string>> Keep(IReadOnlyList<Decision> decisions, DateTime at)
+    /// <summary>A decision's fields as the checks read them: what, taken, each other, why, then each change but 없음.</summary>
+    static IEnumerable<(string, string)> Fields(Decision decision) =>
+        new[] { ("what", decision.What), ("taken", decision.Taken) }.Concat(decision.Others.Select(o => ("others", o))).Append(("why", decision.Why))
+            .Concat((decision.Changes ?? []).Where(c => Nothing(c).Length > 0).Select(c => ("change", c)));
+
+    /// <summary>A change as compared: its plain words, or empty for one that says nothing changes for him.</summary>
+    static string Nothing(string change)
     {
-        var list = Recall.DecisionList();
-        return [.. decisions.Select(d => Add(list, d.What, d.Taken, d.Others, d.Why, at))];
+        var c = Normal(change);
+        return c is "없음" or "-" or "none" or "달라지는 것 없음" or "달라지는 것 없음." ? "" : c;
     }
 
-    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, into his decision list under 추천대로 하고 있는 것, as order's decided input does: " + DecidedInput)]
+    /// <summary>Whether a decision is inner to the work: nothing 현호님 sees or uses differs between its options, as every change
+    /// is 없음 or all are the same, so it is kept out of his list. A decision with no changes, from before they were asked, is not.</summary>
+    public static bool Inner(Decision decision) =>
+        decision.Changes is { Count: > 0 } changes && changes.Select(Nothing).Distinct(StringComparer.Ordinal).Count() == 1;
+
+    /// <summary>Keeps each decision where it belongs: an inner one under ## 속 사정 결정 in document, the result document of its order,
+    /// else in decisions-internal.md beside the machine file; any other into list, his decision list when list is null, under Doing
+    /// with each change next to its option. Returns where each went with its lines.</summary>
+    public static IReadOnlyList<Kept> Keep(IReadOnlyList<Decision> decisions, DateTime at, string? document = null, string? list = null)
+    {
+        list ??= Recall.DecisionList();
+        return [.. decisions.Select(d => Inner(d)
+            ? WriteInner(document ?? InnerLog(), d, at)
+            : new Kept(list, false, Put(list, Doing, d.What, d.Taken, d.Others, d.Why, at, "nst decide", d.Changes)))];
+    }
+
+    /// <summary>The file inner decisions go to when no order's result document takes them: beside the machine file, with nst's
+    /// other state, so a test home keeps its own.</summary>
+    static string InnerLog() => Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "decisions-internal.md");
+
+    /// <summary>Appends an inner decision to file under ## 속 사정 결정, adding that heading at the end when the file lacks it.</summary>
+    static Kept WriteInner(string file, Decision d, DateTime at)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        var text = File.Exists(file) ? File.ReadAllText(file) : "";
+        var lines = new List<string> { $"### {Plain(d.What, "what was decided")}", $"- 고른 것: {Plain(d.Taken, "the option taken")}" };
+        lines.AddRange(d.Others.Select(o => $"- 고르지 않은 것: {Plain(o, "an option not taken")}"));
+        lines.Add($"- 이유: {Plain(d.Why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)})");
+        var head = text.Contains($"## {InnerSection}", StringComparison.Ordinal) ? "" : $"## {InnerSection}\n\n";
+        var gap = text.Length == 0 ? "" : text.EndsWith("\n\n", StringComparison.Ordinal) ? "" : text.EndsWith('\n') ? "\n" : "\n\n";
+        File.AppendAllText(file, gap + head + string.Join("\n", lines) + "\n", new UTF8Encoding(false));
+        return new Kept(file, true, lines);
+    }
+
+    /// <summary>The result document of the order a consumer works in the current folder, newest first, from this session's journal
+    /// or else an earlier one's; null when no order out is worked here.</summary>
+    public static string? WorkingDocument()
+    {
+        try
+        {
+            var here = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.CurrentDirectory));
+            var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+            foreach (var journal in OrderJournal.Earlier(session).Select(e => e.Journal).Prepend(new OrderJournal(OrderJournal.Of(session))))
+            {
+                var record = journal.Records().LastOrDefault(r => r.State is OrderState.Queued or OrderState.Handing or OrderState.Handed
+                    && r.Document is not null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(r.Folder)), here, StringComparison.OrdinalIgnoreCase));
+                if (record is not null) return record.Document;
+            }
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    [NstAction("decided", "write the decisions of work handed outside nst order, such as by skim's order send, as order's decided input does: " + DecidedInput)]
     public static int Decided(TextWriter output, string decided)
     {
-        IReadOnlyList<IReadOnlyList<string>> kept;
-        try { kept = Keep(Parse(decided), DateTime.Now); }
+        IReadOnlyList<Kept> kept;
+        try { kept = Keep(Parse(decided), DateTime.Now, WorkingDocument()); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
         if (kept.Count == 0) output.WriteLine("none decided");
-        foreach (var entry in kept) output.WriteLine($"nst added to {Recall.DecisionList()}:\n" + string.Join("\n", entry));
+        foreach (var entry in kept) output.WriteLine(entry.Said());
         return 0;
     }
 
-    /// <summary>The decisions as the order's task tells its consumer of them, or empty for none.</summary>
-    public static string Told(IReadOnlyList<Decision> decisions) => decisions.Count == 0 ? ""
-        : "Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', decisions.Select(d => $"- {d.What}: {d.Taken}"));
+    /// <summary>What the order's task tells its consumer of its decisions, or empty for none.</summary>
+    public static string Told(IReadOnlyList<Decision> decisions)
+    {
+        var (shown, inner) = (decisions.Where(d => !Inner(d)).ToList(), decisions.Where(Inner).ToList());
+        var parts = new List<string>();
+        if (shown.Count > 0) parts.Add("Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', shown.Select(d => $"- {d.What}: {d.Taken}")));
+        if (inner.Count > 0) parts.Add($"Decided by recommendation, inner to the work, kept in the result document under ## {InnerSection}:\n" + string.Join('\n', inner.Select(d => $"- {d.What}: {d.Taken}")));
+        return string.Join('\n', parts);
+    }
+
+    /// <summary>What the order's task tells its consumer of the decisions it makes itself, after the line naming its result document.</summary>
+    public const string ForConsumer = "A decision you make by your own recommendation: give decide, per option, what 현호님 sees or uses differently with it (changes), 없음 where nothing changes for him, as for which branch to push to or how to sort old records; one whose changes are all 없음 or all the same stays out of his list and nst writes it into this result document under ## " + InnerSection + ", so when you write the result document, keep that section.";
 
     /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw and draft-request reads, for their help.</summary>
     public const string OtherList = "; list, a decision list file, works on that file instead of his, such as a copy in a test home";
@@ -258,17 +361,22 @@ public static class Decide
     public static IReadOnlyList<string> Ask(string list, string what, string recommended, IEnumerable<string> others, string why, DateTime at, string by) =>
         Put(list, Waiting, what, recommended, others, why, at, by);
 
-    static IReadOnlyList<string> Put(string list, string section, string what, string taken, IEnumerable<string> others, string why, DateTime at, string by)
+    static IReadOnlyList<string> Put(string list, string section, string what, string taken, IEnumerable<string> others, string why, DateTime at, string by, IReadOnlyList<string>? changes = null)
     {
+        // Each option's change, when given, follows it on its own line, so he reads what each option changes for him beside it;
+        // the key is made from the option's words alone, so option-key still gives it.
+        string With(string option, int n) => changes is { } c && n < c.Count
+            ? $"{option} — 현호님에게: {(Nothing(c[n]).Length > 0 ? Plain(c[n], "what changes for him") : "달라지는 것 없음")}" : option;
         var file = TextFile.Load(list);
         var lines = Split(file.Text);
         var used = Key.Matches(file.Text).Select(m => m.Value).ToHashSet();
         var question = Plain(what, "what was decided");
         var entry = new List<string> { $"- **{question}**: {Plain(why, "why")} ({at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, {by})" };
         var took = Plain(taken, "the option taken");
-        entry.Add($"\t- [ ] {Fresh(used, question, took)} {Recommended} {took}");
+        entry.Add($"\t- [ ] {Fresh(used, question, took)} {Recommended} {With(took, 0)}");
+        var n = 0;
         foreach (var other in others.Where(o => o.Trim().Length > 0).Select(o => Plain(o, "an option not taken")))
-            entry.Add($"\t- [ ] {Fresh(used, question, other)} {other}");
+            entry.Add($"\t- [ ] {Fresh(used, question, other)} {With(other, ++n)}");
         var (start, end) = Section(lines, section, list);
         var last = Enumerable.Range(start + 1, end - start - 1).LastOrDefault(i => lines[i].Trim().Length > 0, start);
         // Under an entry the new one follows at once; under the section's own words it follows a blank line, as the list's entries do.
