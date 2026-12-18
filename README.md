@@ -58,7 +58,10 @@ them, even one under a work root.
 reads it, and names the same file in the repository's reading place: the folder the machine file's `PrBodyFolders` line
 for it gives, a list of `repository=folder` lines with the repository by its name or owner/name
 (`"PrBodyFolders": ["<repository>=<folder>"]`), else `output/explanations` of the one wiki folder under the home's `.wiki`
-whose name is the repository's with each `-` and `_` as a space, either case.
+whose name is the repository's with each `-` and `_` as a space, either case, else of the one folder right under
+`.wiki` whose `_index.md` names it by a `repo:` line in its front matter, the lines between its first two `---` lines
+(`repo: before-2026-jam` in `.wiki/게임잼/_index.md`), by name or owner/name, either case, quotes allowed. More than one
+such folder is refused, naming them. With none, the refusal says to fill `PrBodyFolders` or put that `repo:` line there.
 
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
 the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
