@@ -45,12 +45,28 @@
     <!-- unity-close, and the clearing of a finished worktree, give a hidden editor asked to quit through its pipeline server this
          long to end before its process is ended: an editor closes in seconds, and 60 s leaves room for one saving a large Library. -->
     <NstSetting Include="UnityCloseWaitMs" Value="60000" />
+    <!-- One hidden Unity editor's share of memory, which the worker queue and the editor start reserve for each editor that runs or is
+         promised to an admitted worker: 4.5 GB, skim's measurement of 2026-12-18 in DJ tmp/orders/nst-3f57ea23d5a1/170_cap_race.md
+         (Unity 1.5, AssetImportWorker 0.9, Burst bcl 1.2, DataStore 0.3, ILPP 0.2 GB). -->
+    <NstSetting Include="UnityEditorShareMB" Value="4608" />
     <!-- clone ends a git clone of an outside repository that outlasts CloneTimeoutMs, ten minutes, room for a shallow clone of a
          large Unity project. -->
     <NstSetting Include="CloneTimeoutMs" Value="600000" />
+    <!-- download ends a fetch of one file that outlasts DownloadTimeoutMs, five minutes, room for a release asset on a slow line,
+         and refuses a file over DownloadMaxBytes, 50 MB, well over a font or a picture and under anything that belongs in a
+         clone instead. -->
+    <NstSetting Include="DownloadTimeoutMs" Value="300000" />
+    <NstSetting Include="DownloadMaxBytes" Value="52428800" />
     <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
          a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
     <NstSetting Include="EarlierChars" Value="120000" />
+    <!-- An agent session, producer, consumer or consumer main, whose process holds more than AgentRestartMB of private memory after
+         a full collection when a turn ends restarts itself on the same session, so a session of many hours gives its memory back;
+         2 GB is far above what one holds, about 300 MB, and leaves room for a hidden Unity editor of 8 GB. -->
+    <NstSetting Include="AgentRestartMB" Value="2048" />
+    <!-- The producer's recall of one line runs in an nst process of its own, ended past RecallChildTimeoutMs, two minutes; one
+         takes about 3 s. -->
+    <NstSetting Include="RecallChildTimeoutMs" Value="120000" />
     <!-- Each engine's claude reads nst's system prompt from a file here named by its session, since the prompt as one argument
          outgrows the 32767 characters of a Windows command line. -->
     <NstSetting Include="SystemPromptDir" Value="~/.nst/system-prompts" />
