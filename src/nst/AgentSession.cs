@@ -208,7 +208,7 @@ public static partial class AgentSession
         if (role == AgentPanes.ProducerTab) { var window = given ?? HisLines.Own(folder); harness = harness.Hearing(() => HisLines.Heard(window)); }
         // A consumer takes the message after its opening as the work to do now: a turn on it that called no tool goes back to it once
         // or twice, so it never answers its task with a readiness line and stops.
-        if (role == AgentPanes.ConsumerTab) harness = harness.Checked(ConsumerTurn);
+        if (role is AgentPanes.ConsumerTab or AgentPanes.ConsumerMainRole) harness = harness.Checked(ConsumerTurn);
         var (inCode, outCode) = (Console.InputEncoding, Console.OutputEncoding);
         try
         {
@@ -281,10 +281,10 @@ public static partial class AgentSession
             if (role == AgentPanes.ProducerTab && given is not null && Environment.GetEnvironmentVariable(OrcaSeat.HandleVariable) is { Length: > 0 } handle
                 && InOrca(folder, handle, given, line => lines.Add((DateTime.Now, line, null)), screen) is { } hire)
                 harness = harness.Hiring(hire);
-            // A consumer in an Orca tab opens each of its workers in an Orca tab of its own too, in its folder's workspace, as skim's
-            // consumer workers stood; it waits for the answer within its turn, as it waits for an in-process worker's.
-            else if (role is AgentPanes.ConsumerTab or AgentPanes.ResearchRole && Environment.GetEnvironmentVariable(OrcaSeat.HandleVariable) is { Length: > 0 })
-                harness = harness.Hiring(ConsumerWorkers(folder, record.Id));
+            // A repository's consumer main in Orca opens each of its consumer workers in a worktree tab of its own and goes on at once; a
+            // worker's answer comes to it as a line.
+            else if (role == AgentPanes.ConsumerMainRole && OrcaSeat.InOrca)
+                harness = harness.Hiring(ConsumerWorkers(folder, record.Id, line => lines.Add((DateTime.Now, line, null))));
             // A producer given a window takes from it each line of his no reply has answered, oldest first, as a message of its own.
             if (given is not null)
                 new Thread(() =>
@@ -433,34 +433,46 @@ public static partial class AgentSession
         // No Herdr, or none it can reach, runs no chat tab.
         catch (Exception) { }
         OrcaSeat.Take(session, handle, window);
+        var orca = OrcaCli.Of(machine);
+        var files = AgentFiles.Of(machine);
+        var startMs = Settings.Positive("HerdrTimeoutMs");
+        // Each order goes to its repository's consumer main; a consumer main's tell of an order's result document marks that order done
+        // as the line reaches the producer.
+        var chain = new OrcaChain(orca, new OrcaTabs(orca, session, OrcaTabs.Program(machine), files, startMs), new OrderJournal(OrderJournal.Of(session)), take,
+            Settings.Positive("OrderHandTries"));
         new Thread(() =>
         {
             while (true)
             {
-                try { foreach (var line in OrcaSeat.Taken(session)) take(line); }
+                try
+                {
+                    foreach (var line in OrcaSeat.Taken(session))
+                    {
+                        try { chain.Heard(line); }
+                        catch (InvalidOperationException e) { screen.WriteLine("nst: " + e.Message); }
+                        take(line);
+                    }
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 Thread.Sleep(WindowPollMs);
             }
         }) { IsBackground = true, Name = "inbox" }.Start();
-        var orca = OrcaCli.Of(machine);
-        var files = AgentFiles.Of(machine);
-        // A failed order is a line of nst's to the producer, as in Herdr's chat; every line goes to the order log.
-        var pane = new LockedPane(new ProducerInbox(new OrderLog(OrderLog.Of(session)), take));
-        HandoffLoop.OverOrca(pane, orca, session, machine, files).Start();
-        screen.WriteLine($"It hands its orders to consumer tabs in Orca and opens each worker in an Orca tab of its own; session {session}.");
-        // The worker tabs keep a tab file of their own, so the handoff's thread and a worker's never write over each other's.
-        var workers = new OrcaConsumerTabs(orca, session + "-workers", OrcaConsumerTabs.Program(machine), files, Settings.Positive("HerdrTimeoutMs"));
-        return (place, task, research) => OrcaWorkers.Hire(workers, place, task, research, Settings.Positive("OrderResultMs"), take);
+        chain.Start();
+        screen.WriteLine($"It hands each order to its repository's consumer main in Orca and opens each worker in an Orca tab of its own; session {session}.");
+        // The worker tabs keep a tab file of their own, so the chain's thread and a worker's never write over each other's.
+        var workers = new OrcaTabs(orca, session + "-workers", OrcaTabs.Program(machine), files, startMs);
+        return (place, task, research) => OrcaWorkers.Producers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), take);
     }
 
-    /// <summary>How a consumer in an Orca tab opens a worker: in an Orca tab of its own, under a tab file kept for that consumer's
-    /// session id alone, waiting for its answer.</summary>
-    static Func<string, string, bool, string> ConsumerWorkers(string folder, string id)
+    /// <summary>How a consumer main in Orca opens a worker: a worktree tab of its own under the main, its tabs kept in a file of that
+    /// main's session id alone; the answer goes to deliver.</summary>
+    static Func<string, string, bool, string> ConsumerWorkers(string folder, string id, Action<string> deliver)
     {
         var machine = Settings.Machine();
         var session = AgentPanes.SessionName(AgentPanes.Home(machine, folder));
-        var workers = new OrcaConsumerTabs(OrcaCli.Of(machine), $"{session}-{id}-workers", OrcaConsumerTabs.Program(machine), AgentFiles.Of(machine), Settings.Positive("HerdrTimeoutMs"));
-        return (place, task, research) => OrcaWorkers.Answered(workers, place, task, research, Settings.Positive("OrderResultMs"));
+        var orca = OrcaCli.Of(machine);
+        var workers = new OrcaTabs(orca, $"{session}-{id}-workers", OrcaTabs.Program(machine), AgentFiles.Of(machine), Settings.Positive("HerdrTimeoutMs"));
+        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver);
     }
 
     /// <summary>Whether a message the producer took is the owner's, from chat, and not a line nst or a consumer sent it: an nst line or a report path.</summary>

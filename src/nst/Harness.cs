@@ -73,6 +73,15 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             foreach (var line in PrincipleLines.Shown(Actions.Principles)) text.AppendLine(line);
             text.AppendLine();
         }
+        else if (role == AgentPanes.ConsumerMainRole)
+        {
+            text.AppendLine("You are the consumer main of this repository in the agents' session, standing in its own Orca tab under the repository's own checkout: you hold this repository's context while workers come and go, and you talk only with the producer main above you and your own consumer workers below you.");
+            text.AppendLine("The producer main hands you orders, each a message headed order [id] with its folder, its task and its result document. For each, split the work into tasks and hand each to a consumer worker with worker <folder> <task>: nst opens that worker in a worktree of its own made from the commit the folder you name stands on, in its own Orca tab under yours, and returns at once, so you never wait on a worker. Each worker's answer comes to you later as a line headed nst:; read it, hand the next task, and when the order's work is done, write its result to the order's result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory. Do the reading and judging yourself; leave the changing of files to your workers.");
+            text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
+            text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
+            text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
+            text.AppendLine();
+        }
         else if (role == AgentPanes.ConsumerTab)
         {
             text.AppendLine("You are a consumer agent of this agents' session: you do the one task the producer handed you, in your folder.");
@@ -116,7 +125,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// task for one more readiness check answered it with a ready line and stopped (orders 76 and 78, 2026-12-18).</remarks>
     public static string FirstAct(string role = "") =>
         "nst opened this session. This is what nst with no arguments prints; you hold it from here, so you need not run it:\n" + BareOutput()
-        + (role == AgentPanes.ConsumerTab
+        + (role is AgentPanes.ConsumerTab or AgentPanes.ConsumerMainRole
             ? "\nAnswer in one short line that you are ready. The next message is the work the producer hands you: it is no readiness check, so start it at once with your tools and carry it to its end."
             : "\nAnswer in one short line that you are ready.");
 
