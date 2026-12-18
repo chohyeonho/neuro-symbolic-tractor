@@ -93,6 +93,10 @@ public sealed record OrderRecord(long Id, string Folder, string Task, OrderState
 
     /// <summary>Whether a cancelled order's worktree waits for the handoff to remove it, as a finished worker's is.</summary>
     public bool Removing { get; init; }
+
+    /// <summary>Whether a done order's consumer was still working when its tell ended the order, so its tab closes and its worktree
+    /// is cleared once its turn ends, its agent exits or its tab is gone, and not while it works.</summary>
+    public bool Clearing { get; init; }
 }
 
 /// <summary>One checked work order: the folder a consumer works in, its task, and whether its consumer only researches.</summary>
@@ -281,6 +285,7 @@ public sealed class OrderJournal
         if (r.EmptySince is { } empty) node["emptySince"] = empty.ToString("O", CultureInfo.InvariantCulture);
         if (r.Work is not null) node["work"] = r.Work;
         if (r.Removing) node["removing"] = true;
+        if (r.Clearing) node["clearing"] = true;
         return node;
     }
 
@@ -317,6 +322,7 @@ public sealed class OrderJournal
             EmptySince = Moment("emptySince"),
             Work = Optional<string>("work"),
             Removing = o["removing"] is not null && Field<bool>("removing"),
+            Clearing = o["clearing"] is not null && Field<bool>("clearing"),
         };
     }
 }
@@ -644,7 +650,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         {
             journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true });
             output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
-            output.WriteLine($"order [{r.Id}]: it only waited in consumer main {tab}'s queue behind order {working.Id}, the one it works on, so nst cancelled it in the journal alone; {tab} stays open for orders {string.Join(", ", others)}");
+            output.WriteLine($"order [{r.Id}]: it only waited in consumer main {tab}'s queue behind order {working.Id}, the one it works on, so nst cancelled it in the journal alone, and skips its line before {tab} is handed it; {tab} stays open for orders {string.Join(", ", others)}");
             return 0;
         }
         if (others.Count > 0)
@@ -884,6 +890,10 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             case OrderState.Cancelled when r.Removing:
                 Remove(Put(r with { Removing = false }));
                 break;
+            // A done order whose consumer still worked when its tell ended the order is cleared once that work ends.
+            case OrderState.Done when r.Clearing && r.Reported:
+                Linger(r);
+                break;
             // A left order waits for the producer, and a cancelled one has ended; the handoff hands out neither by itself.
             case OrderState.Left or OrderState.Cancelled:
                 break;
@@ -1093,11 +1103,11 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     /// <summary>Ends r as Done by told, the result document its consumer sent the producer, when the turn of that tell is not read to
-    /// its end: why says what came instead, such as its next message, its exit or the end of its time. Its worker is then cleared away
-    /// by Release, as any done order's is.</summary>
-    void Told(OrderRecord r, string told, string why)
+    /// its end: why says what came instead, such as its next message, its exit or the end of its time. A consumer still working, as
+    /// working says, goes on: its tab closes and its worktree is cleared once that work ends; one that exited is cleared by Release at once.</summary>
+    void Told(OrderRecord r, string told, string why, bool working = true)
     {
-        r = Put(r with { State = OrderState.Done, Report = told, Result = $"{Label(r)} told {told} and then {why}, so that tell ended the order" });
+        r = Put(r with { State = OrderState.Done, Report = told, Result = $"{Label(r)} told {told} and then {why}, so that tell ended the order", Clearing = working });
         End(r);
     }
 
@@ -1118,7 +1128,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     /// A consumer that told its result before it exited ended its order by that tell.</summary>
     void Exited(OrderRecord r)
     {
-        if (r.Report is { } told) { Told(r, told, "exited"); return; }
+        if (r.Report is { } told) { Told(r, told, "exited", working: false); return; }
         tabs.Close(Label(r));
         Fail(r, $"{Label(r)} exited before its result; the order is not handed again, since the consumer may have changed the folder");
     }
@@ -1144,13 +1154,25 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
 
     /// <summary>Clears done order r's worker away: its tab and the empty shell tabs in its worktree close, and the worktree goes once
     /// nothing in it is left, so Orca's sidebar holds only the workers that work. A worker an older nst kept as the idle one, or a
-    /// folder it kept as an empty slot, goes the same way the first time this runs.</summary>
+    /// folder it kept as an empty slot, goes the same way the first time this runs. A consumer still working when its tell ended r
+    /// is cleared by Linger once that work ends.</summary>
     void Release(OrderRecord r)
     {
         if (folders is null) return;
         foreach (var o in orders.Where(o => (o.Idle || o.Slot) && o.Id != r.Id).ToList())
             Clear(Put(o with { Idle = false, Slot = false, EmptySince = null }));
-        Clear(Get(r.Id));
+        var own = Get(r.Id);
+        if (!own.Clearing) Clear(own);
+    }
+
+    /// <summary>Clears done order r, whose consumer still worked when its tell ended it, once that work ended: its turn ended, its
+    /// agent exited or its tab is gone; while it works, r is left alone.</summary>
+    void Linger(OrderRecord r)
+    {
+        if (folders is not null && tabs.Find(Label(r)) is { } link && link.Running()
+            && link.After(r.Mark).LastOrDefault() is not { Role: "assistant", EndsTurn: true }) return;
+        r = Put(r with { Clearing = false });
+        if (folders is not null) Clear(r);
     }
 
     /// <summary>Closes o's tab, unless it is a consumer main's or o's folder is no linked worktree, and then removes the worktree as

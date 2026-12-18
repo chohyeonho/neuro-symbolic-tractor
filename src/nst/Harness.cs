@@ -56,6 +56,10 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>What the producer, the consumer main, a consumer and a worker are told of checking a fact on the web.</summary>
     public const string WebAsking = "To check a fact on the web, write the question to C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt/MMdd_HHmm_검색 <title>.md and ask it with web-ask, the answer file beside it ending in _답.md; its answer comes back later as a line in your input holding the answer file's full path, which you read. Never fill a web fact with 'could not check' when web-ask is there.";
 
+    /// <summary>What the consumer main, a consumer and a worker are told of the order a decision belongs to, since several orders can
+    /// stand in one folder and the newest would take a decision of another.</summary>
+    public const string OrderDeciding = "When you decide while working on an order, give that order's id, the number its result document's name starts with, as the last argument of decide or decided, order, with list and folder given as empty strings when you need neither, so an inner decision lands in that order's own result document and not in another order's of the same folder.";
+
     /// <summary>The system prompt every engine nst starts gets: the protocol and the tools, the same for the main session and its workers;
     /// a producer or a consumer session gets its role first, the producer with what nst is and its first principle lines.</summary>
     public static string SystemPrompt(string role = "", string? owner = null)
@@ -88,8 +92,10 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         else if (role == AgentPanes.ConsumerMainRole)
         {
             text.AppendLine("You are the consumer main of this repository in the agents' session, standing in its own Orca tab under the repository's own checkout: you hold this repository's context while workers come and go, and you talk only with the producer main above you and your own consumer workers below you.");
-            text.AppendLine("The producer main hands you orders, each a message headed order [id] with its folder, its task and its result document. For each, split the work into tasks and hand each to a consumer worker with worker <folder> <task>: nst opens that worker in a worktree of its own made from the commit the folder you name stands on, in its own Orca tab under yours, and returns at once, so you never wait on a worker. After its answer the worker's tab closes, together with the empty shell tabs in its worktree, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line, so commit and push what a worker changes through it, and your own tab never closes. Each worker's answer comes to you later as a line headed nst:; read it, hand the next task, and when the order's work is done, write its result to the order's result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory. Do the reading and judging yourself; leave the changing of files to your workers.");
+            text.AppendLine("The producer main hands you orders, each a message headed order [id] with its folder, its task and its result document. For each, split the work into tasks and hand each to a consumer worker with worker <folder> <task>: nst opens that worker in a worktree of its own made from the commit the folder you name stands on, in its own Orca tab under yours, and returns at once, so you never wait on a worker. After its answer the worker's tab closes, together with the empty shell tabs in its worktree, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line, so commit and push what a worker changes through it, and your own tab never closes. When your process restarted while a worker worked, nst still delivers that worker's answer to your current tab as the same nst: line and clears its tab and worktree once its agent ends, from the record it keeps of each worker, so hand nothing again for a worker whose line is still to come. Each worker's answer comes to you later as a line headed nst:; read it, hand the next task, and when the order's work is done, write its result to the order's result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory. Do the reading and judging yourself; leave the changing of files to your workers.");
+            text.AppendLine("nst reads an order's state in the order journal just before it hands you the order's line, and skips the line of an order that is cancelled or already done, writing why in your tab and the session's order log, so a cancelled order's line never reaches you and you never start its work. When a line headed order [id] is cancelled by the producer comes for an order you work on, stop that work at once: hand its workers nothing more, commit or push nothing more for it, tell no result for it, and go on with your next order.");
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
+            text.AppendLine(OrderDeciding + " Name that id in the task of each worker you hand an order's work to.");
             text.AppendLine(ToolWork);
             text.AppendLine(WebAsking);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
@@ -101,6 +107,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         {
             text.AppendLine("You are a consumer agent of this agents' session: you do the one task the producer handed you, in your folder.");
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
+            text.AppendLine(OrderDeciding);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(ToolWork);
             text.AppendLine(WebAsking);
@@ -114,6 +121,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             // A worker, in-process or in a tab of its own, has no role text but this, so it too keeps a tool repository's forks from him.
             text.AppendLine(ToolWork);
             text.AppendLine(WebAsking);
+            text.AppendLine(OrderDeciding);
             text.AppendLine();
         }
         text.AppendLine("You are an agent inside nst, a harness.");
@@ -128,7 +136,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         foreach (var (_, usage) in Tools()) text.AppendLine("- " + usage);
         text.AppendLine($"- {Bare}  nst with no arguments: what nst is and the principles it works by; a new session opens already holding its output");
         text.AppendLine($"- {Look} <file>  see a picture (PNG, JPEG, GIF or WebP), given its full path: it comes to you with the results; when a message names a picture file, look at it before you answer about it");
-        text.AppendLine($"- worker <folder> <task> [research]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus. In Orca the worker's tab closes after its answer; a worker in a worktree made for it, as a consumer main's is, has the hidden Unity editor nst started in that worktree closed and the empty shell tabs in that worktree close with its tab, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line.");
+        text.AppendLine($"- worker <folder> <task> [research]  hand a task to a worker: another agent with these same tools, in folder; its answer comes back as the result. Several worker lines in one reply run in parallel. Give research as {AgentPanes.ResearchFlag} when the worker only researches and changes nothing, so it runs on Sonnet; any other worker runs on Opus. In Orca the worker's tab closes after its answer; a worker in a worktree made for it, as a consumer main's is, has the hidden Unity editor nst started in that worktree closed and the empty shell tabs in that worktree close with its tab, and the worktree is removed when it is clean, else kept with its uncommitted files named in the answer line. nst keeps a record of each such worker under its state until its answer is delivered, so a worker whose consumer main or producer restarted while it worked still has its answer delivered to that main's current tab and its tab and worktree cleared, as above, once its agent ends.");
         text.AppendLine();
         text.AppendLine("Paths: give full paths. Search before you read, read before you edit.");
         return text.ToString();
