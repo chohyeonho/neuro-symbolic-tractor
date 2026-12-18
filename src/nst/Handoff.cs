@@ -588,7 +588,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that only waits in the main's queue behind the order it works on is cancelled in the journal alone, and the one it works on is cancelled by a line to the main to drop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that waits behind the order it works on is cancelled in the journal and the main is sent the cancel notice too, since its line may already be in the main's session, and a line of it not handed yet is skipped; the one it works on is cancelled by the notice to stop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
     public static int Cancel(TextWriter output, string id, string reason)
     {
         var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
@@ -635,7 +635,8 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     /// <summary>Cancels order r, out with the repository's consumer main in tab r.Tab, for reason, so the main's other orders go on: one
-    /// that only waits in the main's queue is cancelled in the journal alone; the one the main works on is cancelled by send handing the
+    /// that waits behind another is cancelled in the journal and send hands the main the cancel notice, since its line may already be
+    /// in the main's session, while a line not handed yet is skipped; the one the main works on is cancelled by send handing the
     /// main a line to drop that work and go on with its next order, or, when no other order stands on the main, by end closing its tab
     /// as order-cancel closes a consumer's own tab. Either way it stays as it is when the main could not be reached.</summary>
     /// <remarks>The main takes its orders one at a time in the order they were handed to it, so the one it works on is the earliest
@@ -648,15 +649,18 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         var working = on.Where(x => x.State is OrderState.Handing or OrderState.Handed).OrderBy(x => x.HandedAt ?? DateTimeOffset.MaxValue).ThenBy(x => x.Id).First();
         if (working.Id != r.Id)
         {
+            // Its line may already be in the main's session, taken into a turn with the order before it, so the main is told as well.
             journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true });
+            var missed = send(tab, Notice(r.Id, reason));
             output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
-            output.WriteLine($"order [{r.Id}]: it only waited in consumer main {tab}'s queue behind order {working.Id}, the one it works on, so nst cancelled it in the journal alone, and skips its line before {tab} is handed it; {tab} stays open for orders {string.Join(", ", others)}");
+            output.WriteLine(missed is null
+                ? $"order [{r.Id}]: it waited behind order {working.Id}, the one consumer main {tab} works on, and its line may already be in {tab}'s session, so nst sent {tab} the cancel notice; a line of it not handed to {tab} yet is skipped too; {tab} stays open for orders {string.Join(", ", others)}"
+                : $"order [{r.Id}]: it waited behind order {working.Id}, the one consumer main {tab} works on; nst cancelled it in the journal, but {tab} took no cancel notice ({ChatWindow.Line(missed)}), so if its line is already in {tab}'s session {tab} may start it; a line of it not handed to {tab} yet is skipped; {tab} stays open for orders {string.Join(", ", others)}");
             return 0;
         }
         if (others.Count > 0)
         {
-            var line = $"order [{r.Id}] is cancelled by the producer: {reason}. Drop that work now: do no more of it, commit or push nothing more for it, tell no result for it, and go on with your next order.";
-            if (send(tab, line) is { } why)
+            if (send(tab, Notice(r.Id, reason)) is { } why)
             {
                 output.WriteLine($"nst: order {r.Id} is not cancelled: its consumer main {tab} took no line ({ChatWindow.Line(why)}), so it may still work on it; {tab} was left open, since orders {string.Join(", ", others)} stand on it");
                 return 1;
@@ -666,7 +670,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
             var did = work(r.Folder, r.HandedAt ?? r.Opened);
             journal.Put(r with { State = OrderState.Cancelled, Reason = reason, Reported = true, Work = did });
             output.WriteLine($"order [{r.Id}]: cancelled: {reason}");
-            output.WriteLine($"order [{r.Id}]: it was the order consumer main {tab} works on, so nst told {tab} to drop that work and go on with its next order; {tab} stays open for orders {string.Join(", ", others)}");
+            output.WriteLine($"order [{r.Id}]: it was the order consumer main {tab} works on, so nst sent {tab} the cancel notice, to stop that work and go on with its next order; {tab} stays open for orders {string.Join(", ", others)}");
             if (did is not null) foreach (var l in did.Split('\n')) output.WriteLine($"order [{r.Id}]: consumer's work: {ChatWindow.Line(l)}");
             output.WriteLine($"order [{r.Id}]: nst reverted nothing and removes no folder, since {tab} goes on");
             return 0;
@@ -686,6 +690,12 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         output.WriteLine($"order [{r.Id}]: the chat tab's handoff removes its worktree {r.Folder} as a finished worker's, when it holds no uncommitted change and no commit missing from origin; nst reverted nothing");
         return 0;
     }
+
+    /// <summary>The line that tells a consumer main order id is cancelled for reason: headed order [id] is cancelled, so the main's
+    /// skip of cancelled order lines lets it through, and plain that it is not to start that order, or to stop it, and to send nothing
+    /// more for it.</summary>
+    public static string Notice(long id, string reason) =>
+        $"order [{id}] is cancelled by the producer: {reason}. Do not start order {id}, or stop it now if you started it: commit, push and tell nothing more for it, and go on with your next order.";
 
     /// <summary>Hands text to the consumer main in the Orca tab labelled label of session, through its inbox as an order reaches it;
     /// null once it took it, else why.</summary>

@@ -46,7 +46,11 @@ stops an order's work: an order out with a consumer has its consumer tab closed,
 journal marks it cancelled, and stays as it was when the tab cannot be closed. It prints, and keeps for `nst order-status`, what
 that consumer committed since it was handed the order, on which branch, and which commits are already on origin, so the
 producer knows what to take back; nst reverts nothing. The handoff then removes the cancelled order's worktree as a done
-order's, under the same checks.
+order's, under the same checks. An order out with a repository's consumer main is never cancelled by closing the main
+while another order stands on it: the main is sent a cancel notice, headed `order [id] is cancelled`, whether the order is
+the one it works on or one that waits behind it, since a waiting order's line may already be in the main's session; it is
+queued as any line and reaches the main at its next turn. The main skips each cancelled or done order line a turn takes,
+not only the first.
 
 A consumer checks a change to orders end to end in a test home, never in the real session: `nst test-home <folder> <action> [args...]`
 runs the action with folder as the user's home, its machine file a copy of this machine's with Home set to folder, and
