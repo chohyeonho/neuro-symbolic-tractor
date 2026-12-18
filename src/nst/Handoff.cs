@@ -1583,7 +1583,7 @@ public sealed class ProducerInbox(IChatPane log, Action<string> tell) : IChatPan
 /// <summary>The one-line channel between the agents of the session, as the handoff uses it: a line typed into another agent's pane, then Enter.</summary>
 public static class Tell
 {
-    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input; a report under an output/reports/ folder is told only once report-check passes it, then rewritten in place once per version of its text by the stranger's read, a Sonnet reader given the document alone that takes out unknown words, code names and the telling of the process and brings each conclusion to the top, losing no fact (a read that fails or outlasts StrangerReadTimeoutMs says so in one line and tell goes on), then checked again, and is then put into the reading list of the .wiki it lies in, wiki/안 읽은 문서.md, at its bottom before the hidden layer as an unchecked line with its title (its # line, else its file name without the date prefix) and its gist (its first > quote line, else its first sentence), unless a link there names it already, checked or not", 3)]
+    [NstAction("tell", "report finished work to the agent in another tab of the agents' session, producer or a consumer tab such as consumer-1: file is the result document, whose full path is typed into its input; a report under an output/reports/ folder is first checked for what report-check refused before the report form, a letter label, a bare #number or no ## 문제 section, then rewritten in place once per version of its text by the stranger's read, a Sonnet reader given the document alone that takes out unknown words, code names and the telling of the process and brings each conclusion to the top, losing no fact (a read that fails or outlasts StrangerReadTimeoutMs says so in one line and tell goes on), then checked in full as report-check does, a report whose read failed and that only holds what the read was to fix, a 틀 hint, a commit id or order number in its body or a top of under three or over twelve lines, told still with a line naming them, and is then put into the reading list of the .wiki it lies in, wiki/안 읽은 문서.md, at its bottom before the hidden layer as an unchecked line with its title (its # line, else its file name without the date prefix) and its gist (its first > quote line, else its first sentence), unless a link there names it already, checked or not", 3)]
     public static int Run(TextWriter output, string tab, string file)
     {
         var machine = Settings.Machine();
@@ -1619,12 +1619,21 @@ public static class Tell
         // A report under an output/reports/ folder counts as done only once it ends with its 문제 section.
         if (ReportShape.IsReport(path))
         {
-            if (ReportShape.Refusal(File.ReadAllText(path)) is { } why) { output.WriteLine($"nst: not told: {why}"); return 1; }
+            // Before the read only the checks a report had before the report form refuse: the read fixes what the form's own checks would refuse.
+            if ((read is null ? ReportShape.Refusal(File.ReadAllText(path)) : ReportShape.Earlier(File.ReadAllText(path))) is { } why) { output.WriteLine($"nst: not told: {why}"); return 1; }
             // The stranger's read rewrites a report once per version of its text, and the check then runs on what it left.
             if (read is not null)
             {
-                foreach (var line in StrangerRead.Before(path, report: true, read, marks ?? StrangerRead.MarksFile())) output.WriteLine(line);
-                if (ReportShape.Refusal(File.ReadAllText(path)) is { } broke) { output.WriteLine($"nst: not told: after the stranger's read, {broke}"); return 1; }
+                var said = StrangerRead.Before(path, report: true, read, marks ?? StrangerRead.MarksFile(), out var failed);
+                foreach (var line in said) output.WriteLine(line);
+                var left = File.ReadAllText(path);
+                if (ReportShape.Earlier(left) is { } broke) { output.WriteLine($"nst: not told: after the stranger's read, {broke}"); return 1; }
+                // What the read was to fix refuses only when the read ran: a report whose read failed is told with it, said in one line.
+                if (ReportShape.Added(left) is { Count: > 0 } held)
+                {
+                    if (!failed) { output.WriteLine($"nst: not told: after the stranger's read, {held[0]}"); return 1; }
+                    output.WriteLine($"nst: the stranger's read did not run to its end, so {path} is told with what the read would have fixed still in it: {string.Join(" | ", held)}");
+                }
             }
             // A report that is done goes into the owner's reading list, so none is left out though no session lists it.
             output.WriteLine(ReadingList.Add(path));

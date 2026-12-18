@@ -76,7 +76,18 @@ public static partial class ReportShape
 
     /// <summary>Why text, a report, is not done, in one English line: an option labeled with a letter, or no final section; null when neither.</summary>
     /// <remarks>Lines inside a %% hidden block do not count, so a heading in the hidden layer is never the last section.</remarks>
-    public static string? Refusal(string text)
+    public static string? Refusal(string text) => Refusal(text, earlier: true, added: true);
+
+    /// <summary>Refusal by the checks a report had before the report form alone: a letter label, a bare #number, no final section.
+    /// tell runs these before the stranger's read, which fixes what the form's own checks would refuse.</summary>
+    public static string? Earlier(string text) => Refusal(text, earlier: true, added: false);
+
+    /// <summary>Every refusal of the report form's own checks text holds, the ones the stranger's read is told to fix: a 틀 hint
+    /// left in, a commit id or order number in the body, a top of too few or too many lines; none when it holds none.</summary>
+    public static IReadOnlyList<string> Added(string text) => [.. AddedIn(text, Shown(text))];
+
+    /// <summary>The lines of text outside its %% hidden blocks, each with its number.</summary>
+    static List<(int Number, string Text)> Shown(string text)
     {
         var shown = new List<(int Number, string Text)>();
         var hidden = false;
@@ -89,18 +100,38 @@ public static partial class ReportShape
             if (!hidden && marks == 0) shown.Add((number, line));
             if (marks % 2 == 1) hidden = !hidden;
         }
-        if (Lettering(shown) is { } lettered) return lettered;
-        if (shown.Select(l => (l.Number, Found: HashNumbers.First(l.Text))).FirstOrDefault(l => l.Found is not null) is { Found: { } bare } at)
+        return shown;
+    }
+
+    /// <summary>Refusal, by the earlier checks, the report form's added ones, or both, in the order the full check has them.</summary>
+    static string? Refusal(string text, bool earlier, bool added)
+    {
+        var shown = Shown(text);
+        if (earlier && Lettering(shown) is { } lettered) return lettered;
+        if (earlier && shown.Select(l => (l.Number, Found: HashNumbers.First(l.Text))).FirstOrDefault(l => l.Found is not null) is { Found: { } bare } at)
             return $"line {at.Number} writes {bare} bare, which Obsidian shows as a tag; {HashNumbers.Rule}";
+        if (added && AddedIn(text, shown).FirstOrDefault() is { } held) return held;
+        return earlier ? Ending(shown) : null;
+    }
+
+    /// <summary>Each refusal of the report form's added checks that text holds, in the order the full check gives them.</summary>
+    static IEnumerable<string> AddedIn(string text, List<(int Number, string Text)> shown)
+    {
         if (text.Contains(DocumentForm.Hint, StringComparison.Ordinal) || text.Contains(DocumentForm.HiddenHint, StringComparison.Ordinal))
-            return "a 틀 hint of the report template is left in it: fill each place and take its hint out, the hidden %% 틀: line too";
+            yield return "a 틀 hint of the report template is left in it: fill each place and take its hint out, the hidden %% 틀: line too";
         if (shown.Select(l => (l.Number, Found: WorkName(l.Text))).FirstOrDefault(l => l.Found is not null) is { Found: { } name } named)
-            return $"line {named.Number} writes {name} in the body, a name of the work he does not know; {WorkNames}";
+            yield return $"line {named.Number} writes {name} in the body, a name of the work he does not know; {WorkNames}";
         var lines = shown.Select(l => l.Text).ToList();
         var first = lines.FindIndex(l => l.StartsWith("## ", StringComparison.Ordinal));
         var top = lines.Take(first < 0 ? lines.Count : first).Count(l => l.Trim().Length > 0 && !l.StartsWith("# ", StringComparison.Ordinal));
         if (top is < TopLeast or > TopMost)
-            return $"the report's top, under its title and before its first ## section, holds {top} lines: {Top}";
+            yield return $"the report's top, under its title and before its first ## section, holds {top} lines: {Top}";
+    }
+
+    /// <summary>Why the shown lines do not end with the ## 문제 section, its questions and its answers callout; null when they do.</summary>
+    static string? Ending(List<(int Number, string Text)> shown)
+    {
+        var lines = shown.Select(l => l.Text).ToList();
         var last = lines.FindLastIndex(l => l.StartsWith("## ", StringComparison.Ordinal));
         if (last < 0 || lines[last] != Section)
             return $"the report does not end with a {Section} section: its last ## section is {(last < 0 ? "none" : lines[last])}; {Required}";
