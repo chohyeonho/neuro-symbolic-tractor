@@ -357,14 +357,16 @@ public static partial class ArtifactPublish
         var page = Server(tool) && url.Length == 0 && Untyped(kind);
         var again = Server(tool) && url.Length > 0 && Untyped(kind);
         // How a picture goes out with the other files: from disk by its path, as the schema takes a file, never pasted.
-        var binary = $"The pictures (png, jpg, gif, webp, svg) are files like the others, published at their own paths, such as img/<name>.png, so the page's relative src finds them: give each the way {tool}__publish_files's own schema and the guide take a file from disk, by its path under the root, its bytes unchanged; read that schema before the call, and never paste a picture's content as text, never leave a picture out and never call any upload tool.";
+        var binary = $"The pictures (png, jpg, gif, webp, svg) are files like the others, published at their own paths, such as img/<name>.png, so the page's relative src finds them: give each the way {tool}__publish_files's own schema and the guide take a file from disk, as its own entry with the path it is published at and its absolute path on disk, its bytes unchanged; read that schema before the call, and never paste a picture's content as text, never leave a picture out and never call any upload tool.";
+        // How a page's file is given to publish_files: one entry a file, the path it is published at and its absolute path on disk.
+        var entries = $"each given to {tool}__publish_files as its own entry: the path it is published at (the schema's 'as', the file's path under the staging folder {root}) and its absolute path on disk (the staging folder joined with that path), both as the list below prints them for each file, the exact field names read from the tool's schema";
         if (again)
         {
             var named = slug.Length > 0 ? $"{url} (slug {slug})" : url;
             text.AppendLine($"Fill every tool's inputs by their right names as the guide and that tool's own schema give them. The tools of {tool} you may call: {string.Join(", ", PageTools)}; any other one stops this run. A page has no artifact type: never call create_from_type, list_types or describe_type.");
             text.AppendLine($"1. Call {tool}__guide with the intent \"{kind}\" and read how the next version of an HTML page with no artifact type is published to an address that exists, and which base_version it asks for.");
             text.AppendLine($"2. Call {tool}__get_artifact on {named} and read its current version, the one the guide's base_version means.");
-            text.AppendLine($"3. Call {tool}__publish_files once, to that same address {named} and no other, as its next version: give the address by its slug or url as the schema asks, base_version the version step 2 read, root \"{root}\", title \"{title}\", and every file below, index.html and the pictures, each at the path it has under that root, unchanged, every other field as its schema and the guide ask. Never call it with no address, which would make a new artifact. It stays private, never public or shared. When publish refuses a file as unread, give that file in overwrite_unread.");
+            text.AppendLine($"3. Call {tool}__publish_files once, to that same address {named} and no other, as its next version: give the address by its slug or url as the schema asks, base_version the version step 2 read, title \"{title}\", and every file below, index.html and the pictures, unchanged, {entries}, every other field as its schema and the guide ask. Never call it with no address, which would make a new artifact. It stays private, never public or shared.");
             text.AppendLine($"   {binary}");
             text.AppendLine($"   The only artifact you may change is {named}. Read it with list_files, read_file or get_artifact when you need to; never change or publish to any other artifact.");
         }
@@ -373,7 +375,7 @@ public static partial class ArtifactPublish
             text.AppendLine($"Fill every tool's inputs by their right names as the guide and that tool's own schema give them. The tools of {tool} you may call: {string.Join(", ", PageTools)}; any other one stops this run. A page has no artifact type: never call create_from_type, list_types or describe_type, which would only make an empty artifact of a wrong type.");
             text.AppendLine($"1. Call {tool}__guide with the intent \"{kind}\" and read how an HTML page with no artifact type is published to a new address with its files.");
             text.AppendLine($"2. Call {tool}__list_artifacts. If an artifact titled \"{title}\" is already there, make nothing and publish nothing: reply only the URL: line of its address, the SLUG: line and {Done}, and stop, so the same page is never published twice.");
-            text.AppendLine($"3. Make one new private artifact with no type: call {tool}__publish_files once, with no url and no artifact id: root \"{root}\", title \"{title}\", and every file below, index.html and the pictures, each at the path it has under that root, unchanged, every other field as its schema and the guide ask. It is private, never public or shared. Read the address and the id its result gives: that artifact alone is the one this run may change.");
+            text.AppendLine($"3. Make one new private artifact with no type: call {tool}__publish_files once, with no url and no artifact id: title \"{title}\", and every file below, index.html and the pictures, unchanged, {entries}, every other field as its schema and the guide ask. It is private, never public or shared. Read the address and the id its result gives: that artifact alone is the one this run may change.");
             text.AppendLine($"   {binary}");
             text.AppendLine($"   The only artifact you may change is the one step 3 made. Read it with list_files, read_file or get_artifact when you need to; never change or publish to any other artifact.");
         }
@@ -401,7 +403,8 @@ public static partial class ArtifactPublish
             text.AppendLine($"2. Call {tool} with action publish, root \"{root}\", title \"{title}\", and the files below, each at the path it has under that root, unchanged, with file_path and any other field as the guide asks. {where}");
         }
         text.AppendLine(Server(tool) && url.Length == 0 ? "   Never read or publish to any other artifact; list_artifacts is only for step 2. The files:" : "   Never read, list or publish to any other artifact. The files:");
-        foreach (var file in files) text.AppendLine($"   - {file}");
+        // A page's list gives both paths of each file for the run to copy; every other kind's list stays the path alone.
+        foreach (var file in files) text.AppendLine(page || again ? $"   - publish at: {file.Replace('\\', '/')} | on disk: {root}{file.Replace('\\', '/')}" : $"   - {file}");
         text.AppendLine($"{(page || again ? 4 : Server(tool) && url.Length == 0 ? 6 : 3)}. Do nothing else. In your reply list every path you published, one a line, then end it with these two lines, filled from what {(page || again ? "" : "create_from_type and ")}publish returned:");
         text.AppendLine("URL: https://claude.ai/artifact/<id>");
         text.AppendLine("SLUG: <the slug publish returned, or none>");
