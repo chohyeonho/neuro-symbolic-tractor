@@ -46,10 +46,20 @@ public static partial class UnityActions
 
     /// <summary>Compiles project's scripts on its editor until the compile ends or the deadline comes, starting the editor when it is not
     /// up, and prints the errors of this compile in the checked-out commit's files, or that the scripts compiled.</summary>
-    static int RecompileOn(TextWriter output, string project, DateTime deadline)
+    static int RecompileOn(TextWriter output, string project, DateTime deadline) => Reported(output, project, CompileOn(output, project, deadline));
+
+    /// <summary>Prints the report of a compile's outcome on project's checked-out commit, as CompileReport does, or returns its code when
+    /// the compile still runs or was not taken.</summary>
+    static int Reported(TextWriter output, string project, (int Code, List<string>? Errors) outcome) =>
+        outcome.Code != 0 || outcome.Errors is not { } errors ? outcome.Code : CompileReport(output, project, HeadOf(project) ?? "", errors, TrackedFiles(project));
+
+    /// <summary>Asks the compile of project's scripts on its editor and waits until it ends or the deadline comes, starting the editor when
+    /// it is not up: returns 0 with this compile's raw error lines, none when the scripts compiled, Going when it still runs, or 1 with no
+    /// lines when the editor did not take it, which it prints. The check queue's batch reads the lines itself, to tell each request its own.</summary>
+    static (int Code, List<string>? Errors) CompileOn(TextWriter output, string project, DateTime deadline)
     {
         using var http = new HttpClient { Timeout = RequestTimeout };
-        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return Held(project) || Up(project) is not null ? Going : 1;
+        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return (Held(project) || Up(project) is not null ? Going : 1, null);
         var head = HeadOf(project) ?? "";
         var file = CompileState(project);
         var log = LogFile(project);
@@ -70,7 +80,7 @@ public static partial class UnityActions
             {
                 File.Delete(file);
                 output.WriteLine($"the editor did not take the compile request: {(reply is null ? "no answer" : Said(reply))}{PlayModeCause(http, project)}");
-                return 1;
+                return (1, null);
             }
             output.WriteLine(EvalText(reply) == "clean"
                 ? $"the editor of {project} still held a failed compile, so it compiles every script again with a clean build cache"
@@ -81,7 +91,7 @@ public static partial class UnityActions
         {
             var lines = File.Exists(file) ? File.ReadAllLines(file) : [];
             if (lines.Any(l => l == "finished"))
-                return Reported(output, project, head, CollectedErrors(lines), file);
+                return Ended(CollectedErrors(lines), file);
             Thread.Sleep(3000);
             // A compile that succeeds reloads the domain, which takes the server down for a while and drops the hooks; once the editor is
             // idle twice in a row after the request was taken, its own word on the last compile and the log since the request settle it.
@@ -94,24 +104,23 @@ public static partial class UnityActions
                     if (File.Exists(file) && File.ReadAllLines(file).Any(l => l == "finished")) continue;
                     var errors = state == "idle failed" ? LogSince(log, offset).Where(l => !l.Contains("##utp", StringComparison.Ordinal) && CompilerLine.IsMatch(l.Trim())).ToList() : [];
                     if (state == "idle failed" && errors.Count == 0) errors.Add($"the editor says its compile failed, and its log {log} holds no error line written since the request");
-                    return Reported(output, project, head, errors, file);
+                    return Ended(errors, file);
                 }
             }
             else idle = 0;
             if (DateTime.UtcNow > deadline)
             {
                 output.WriteLine($"the compile of {project} is still going in the editor; call unity-recompile again with the same checkout to read it");
-                return Going;
+                return (Going, null);
             }
         }
     }
 
-    /// <summary>Prints the report of this compile's errors and drops the request's file, so the next call asks a compile of its own.</summary>
-    static int Reported(TextWriter output, string project, string head, IEnumerable<string> errors, string file)
+    /// <summary>This compile's error lines, once the request's file is dropped, so the next call asks a compile of its own.</summary>
+    static (int Code, List<string>? Errors) Ended(List<string> errors, string file)
     {
-        var code = CompileReport(output, project, head, errors, TrackedFiles(project));
         try { File.Delete(file); } catch (IOException) { }
-        return code;
+        return (0, errors);
     }
 
     /// <summary>The error messages the editor's hooks wrote, one per error line of the request's file.</summary>

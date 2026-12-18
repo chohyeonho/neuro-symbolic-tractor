@@ -7,15 +7,26 @@ namespace Nst;
 /// <summary>The one resident check editor of a Unity repository, which every worker shares in turn instead of starting its own: it
 /// stands in the repository's check worktree, the editor folder of its Orca workspace, made once by nst from the repository's own
 /// checkout and never removed by a sweep, since every sweep removes only worktrees named consumer-worker- or an order's own.</summary>
-/// <remarks>unity-test and unity-recompile called on a worker's worktree check out the worker's HEAD commit, detached, in the check
-/// worktree and run there, one call at a time: each call holds a ticket in the repository's queue under nst's state, the oldest ticket
-/// has the turn, and a call behind it returns at once with its place. The worker's own worktree is never touched: nothing of it is
-/// committed or stashed, and an uncommitted change is only named.</remarks>
+/// <remarks>unity-test and unity-recompile called on a worker's worktree run on the check worktree, one turn at a time: each call holds a
+/// ticket in the repository's queue under nst's state, the oldest ticket has the turn, and a call behind it returns at once with its place.
+/// A unity-test turn, and a unity-recompile turn with no other unity-recompile waiting, checks out the worker's HEAD commit, detached;
+/// unity-recompile calls that piled up meanwhile run together as one batch, in UnityCheckBatch.cs. The worker's own worktree is never
+/// touched: nothing of it is committed or stashed, and an uncommitted change is only named.</remarks>
 public static partial class UnityActions
 {
     /// <summary>Where a worker's Unity call runs: the repository's main checkout, its check worktree, the check editor's project inside
     /// it, the worker's worktree, and why the check worktree cannot be used, when it cannot.</summary>
-    sealed record CheckSpot(string Main, string Root, string Project, string Worker, string? Problem);
+    public sealed record CheckSpot(string Main, string Root, string Project, string Worker, string? Problem);
+
+    /// <summary>What a turn on the check editor runs through, so a turn can be tried without an editor: the queue's folder, the call's
+    /// deadline, the editor's script eval (null when none is up), the package step (project, ask, started, deadline), and the compile,
+    /// which gives this compile's raw error lines, as CompileOn does.</summary>
+    public sealed record CheckHooks(
+        string Queue,
+        DateTime Deadline,
+        Func<Func<string, string?>?> Eval,
+        Func<TextWriter, string, bool, DateTime, DateTime, int> Packages,
+        Func<TextWriter, string, DateTime, (int Code, List<string>? Errors)> Compile);
 
     /// <summary>The name of a repository's check worktree folder in its Orca workspace.</summary>
     const string CheckFolder = "editor";
@@ -108,48 +119,67 @@ public static partial class UnityActions
         return code != 0 ? [] : said.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Length > 3 ? l[3..].Trim() : l.Trim()).ToList();
     }
 
-    /// <summary>How long a ticket whose caller stopped calling keeps its place: the ticket with the turn twice a call's cap and five minutes,
-    /// so a call still running keeps it, and a waiting one an hour.</summary>
+    /// <summary>How long a ticket whose caller stopped calling keeps its place: the ticket with the turn, and a running batch, twice a call's
+    /// cap and five minutes, so a call still running keeps it, and a waiting one, a batch's member or a share not read yet an hour.</summary>
     static TimeSpan StaleTurn() => TimeSpan.FromMilliseconds(2 * Settings.Positive("EngineToolTimeoutMs")) + TimeSpan.FromMinutes(5);
 
     static readonly TimeSpan StaleWait = TimeSpan.FromHours(1);
 
-    /// <summary>Runs one call of a worker on the repository's check editor in its turn: queues it, and when it has the turn, checks out
-    /// the worker's HEAD there, compiles first for a test, and runs it until it ends or the deadline comes, keeping the turn while it runs.</summary>
-    static int Turn(TextWriter output, CheckSpot spot, string action, string[] args, Func<TextWriter, string, DateTime, int> run)
+    /// <summary>Runs one call of a worker on the repository's check editor in its turn, through the real editor, packages and compile.</summary>
+    static int Turn(TextWriter output, CheckSpot spot, string action, string[] args, Func<TextWriter, string, DateTime, int>? run)
+    {
+        using var http = new HttpClient { Timeout = RequestTimeout };
+        var hooks = new CheckHooks(Path.Combine(StateDir(), "unity-check", Key(spot.Main)), Deadline(),
+            () => Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null,
+            (o, project, ask, started, deadline) => Packages(o, project, PackagesState(project), ask, started, deadline, ResolveOn),
+            CompileOn);
+        return TurnOn(output, spot, action, args, hooks, run);
+    }
+
+    /// <summary>Runs one call of a worker on the repository's check editor in its turn: queues it, and when it has the turn, either runs it
+    /// alone, checking out the worker's HEAD, compiling first for a test, until it ends or the deadline comes, keeping the turn while it
+    /// runs; or, for a unity-recompile with others waiting, runs every waiting unity-recompile as one batch; a call whose batch ended reads
+    /// its own share. run is the call's run on the check project, the compile's report when null.</summary>
+    public static int TurnOn(TextWriter output, CheckSpot spot, string action, string[] args, CheckHooks hooks, Func<TextWriter, string, DateTime, int>? run = null, bool again = false)
     {
         if (spot.Problem is { } problem) { output.WriteLine(problem); return 1; }
-        var deadline = Deadline();
+        run ??= (o, project, deadline) => Reported(o, project, hooks.Compile(o, project, deadline));
+        var deadline = hooks.Deadline;
         if (HeadOf(spot.Worker) is not { } head) { output.WriteLine($"the HEAD commit of {spot.Worker} cannot be read"); return 1; }
-        var dirty = Uncommitted(spot.Worker);
+        var dirty = again ? [] : Uncommitted(spot.Worker);
         if (dirty.Count > 0)
             output.WriteLine($"{spot.Worker} has uncommitted changes, which this check does not see, since it runs on the commit {head[..7]}; commit them and call again to check them: {string.Join(", ", dirty.Take(20))}{(dirty.Count > 20 ? $" and {dirty.Count - 20} more" : "")}");
         var what = $"{action} {string.Join(" ", args.Where(a => a.Length > 0))}".Trim();
-        var queue = Path.Combine(StateDir(), "unity-check", Key(spot.Main));
+        var queue = hooks.Queue;
         Directory.CreateDirectory(queue);
         var mine = Path.Combine(queue, Key(spot.Worker + "|" + action + "|" + string.Join("|", args)) + ".json");
+        var batchFile = BatchFile(queue);
         string phase;
+        JsonObject? batch = null;
         using (Hold(spot.Main))
         {
             var now = DateTimeOffset.Now;
-            var tickets = new List<(string File, JsonObject Ticket)>();
-            foreach (var file in Directory.GetFiles(queue, "*.json"))
+            var tickets = Tickets(queue);
+            var running = ReadObject(batchFile);
+            if (running is not null && (!DateTimeOffset.TryParse(Text(running["touched"]), out var ran) || now - ran > StaleTurn()))
             {
-                JsonObject? t;
-                try { t = JsonNode.Parse(File.ReadAllText(file)) as JsonObject; }
-                catch (Exception e) when (e is IOException or System.Text.Json.JsonException) { t = null; }
-                if (t is null) { File.Delete(file); continue; }
-                tickets.Add((file, t));
+                output.WriteLine($"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no call ran it since {ran:HH:mm:ss}, so its calls wait again");
+                File.Delete(batchFile);
+                running = null;
             }
-            tickets = tickets.OrderBy(t => Text(t.Ticket["made"]), StringComparer.Ordinal).ToList();
-            for (var i = 0; i < tickets.Count; i++)
+            var active = 0;
+            foreach (var (file, t) in tickets)
             {
-                var (file, t) = tickets[i];
+                var state = Text(t["phase"]);
+                // A member of a batch that is no longer running, as one cut off, waits again.
+                if (state == "batched" && (running is null || Text(t["batch"]) != Text(running["id"]))) { Reset(t); state = "waiting"; File.WriteAllText(file, t.ToJsonString()); }
+                var front = state != "done" && active == 0;
+                if (state != "done") active++;
                 if (string.Equals(file, mine, StringComparison.OrdinalIgnoreCase)) continue;
                 var touched = DateTimeOffset.TryParse(Text(t["touched"]), out var at) ? at : DateTimeOffset.MinValue;
                 // A ticket whose worktree is gone, as a worker's removed after its answer, has no one to call for it again.
                 var gone = !Directory.Exists(Text(t["worker"]));
-                if (!gone && now - touched <= (i == 0 ? StaleTurn() : StaleWait)) continue;
+                if (!gone && now - touched <= (front && state != "batched" ? StaleTurn() : StaleWait)) continue;
                 output.WriteLine($"the queued {Text(t["what"])} of {Text(t["worker"])} left the check queue: {(gone ? "its worktree is gone" : $"no call came for it since {touched:HH:mm:ss}")}");
                 File.Delete(file);
             }
@@ -160,19 +190,45 @@ public static partial class UnityActions
                 own = new JsonObject { ["worker"] = spot.Worker, ["what"] = what, ["made"] = now.ToString("o"), ["phase"] = "waiting" };
                 tickets.Add((mine, own));
             }
-            if (Text(own["head"]) != head) { own["head"] = head; own["phase"] = "waiting"; }
+            if (Text(own["head"]) != head) { own["head"] = head; Reset(own); }
             own["touched"] = now.ToString("o");
-            File.WriteAllText(mine, own.ToJsonString());
-            var place = tickets.FindIndex(t => string.Equals(t.File, mine, StringComparison.OrdinalIgnoreCase));
-            if (place > 0)
+            // A call whose batch ended reads its own share of it, once.
+            if (Text(own["phase"]) == "done")
             {
-                var first = tickets[0].Ticket;
-                output.WriteLine($"waiting in the check queue of {spot.Main}: place {place + 1} of {tickets.Count}, behind {Text(first["what"])} of {Text(first["worker"])} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
+                File.Delete(mine);
+                output.WriteLine(Text(own["said"]));
+                return Int(own["code"]);
+            }
+            // A call its batch sent to run alone is told why, once.
+            if (own["note"] is { } note) { output.WriteLine(Text(note)); own.Remove("note"); }
+            File.WriteAllText(mine, own.ToJsonString());
+            var queued = tickets.Where(t => Text(t.Ticket["phase"]) != "done").ToList();
+            var place = queued.FindIndex(t => string.Equals(t.File, mine, StringComparison.OrdinalIgnoreCase));
+            if (running is not null)
+            {
+                var id = Text(running["id"]);
+                if (Text(own["phase"]) == "batched" && Text(own["batch"]) == id) batch = running;
+                else
+                {
+                    var members = queued.Count(t => Text(t.Ticket["phase"]) == "batched");
+                    var ahead = queued.Take(place).Count(t => Text(t.Ticket["phase"]) != "batched");
+                    output.WriteLine($"waiting in the check queue of {spot.Main}: place {members + ahead + 1} of {queued.Count}, behind the batch {Short(id)} of {members} unity-recompile call{(members == 1 ? "" : "s")} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
+                    if (Rouse(spot.Project) is { } said) output.WriteLine($"the check editor was not running, so it was started: {said}");
+                    return 1;
+                }
+            }
+            else if (place > 0)
+            {
+                var first = queued[0].Ticket;
+                output.WriteLine($"waiting in the check queue of {spot.Main}: place {place + 1} of {queued.Count}, behind {Text(first["what"])} of {Text(first["worker"])} on the check editor {spot.Project}; go on with other work and call {what} on {spot.Worker} again to run or read it in its turn");
                 if (Rouse(spot.Project) is { } said) output.WriteLine($"the check editor was not running, so it was started: {said}");
                 return 1;
             }
+            else if (action == "unity-recompile" && Text(own["phase"]) == "waiting" && own["alone"] is null)
+                batch = Gather(output, spot, queued, batchFile, now);
             phase = Text(own["phase"]);
         }
+        if (batch is not null) return DriveBatch(output, spot, action, args, hooks, run, what, batch);
 
         void Mark(string to, Action<JsonObject>? more = null)
         {
@@ -187,7 +243,7 @@ public static partial class UnityActions
         int Done(int code)
         {
             int left;
-            using (Hold(spot.Main)) { if (File.Exists(mine)) File.Delete(mine); left = Directory.GetFiles(queue, "*.json").Length; }
+            using (Hold(spot.Main)) { if (File.Exists(mine)) File.Delete(mine); left = Waiting(queue); }
             output.WriteLine($"the turn on the check editor ends{(left > 0 ? $"; {left} call{(left == 1 ? "" : "s")} wait{(left == 1 ? "s" : "")} behind it" : "")}");
             return code;
         }
@@ -211,9 +267,7 @@ public static partial class UnityActions
             }
             // An editor left in play mode takes no compile and runs no test, so it is brought into edit mode, its play mode start scene
             // cleared, before the commit changes; one that stays in play mode keeps its commit, and the turn is let go.
-            using var http = new HttpClient { Timeout = RequestTimeout };
-            Func<string, string?>? eval = Up(spot.Project) is not null ? code => EvalOn(http, spot.Project, code) : null;
-            if (EditModeThenCheckout(output, eval, () => DateTime.UtcNow, Thread.Sleep, CheckOut) != 0) return Done(1);
+            if (EditModeThenCheckout(output, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, CheckOut) != 0) return Done(1);
             phase = "packages";
             Mark(phase, t => { t.Remove("packagesStarted"); t.Remove("packagesFailed"); });
         }
@@ -224,7 +278,7 @@ public static partial class UnityActions
             var ask = !DateTimeOffset.TryParse(Text(Ticket()?["packagesStarted"]), out var since);
             var started = ask ? DateTime.UtcNow : since.UtcDateTime;
             if (ask) Mark(phase, t => t["packagesStarted"] = DateTimeOffset.Now.ToString("o"));
-            var packages = Packages(output, spot.Project, PackagesState(spot.Project), ask, started, deadline, ResolveOn);
+            var packages = hooks.Packages(output, spot.Project, ask, started, deadline);
             if (packages == Going) return Kept();
             phase = "checkedout";
             Mark(phase, t => { if (packages != 0) t["packagesFailed"] = true; });
@@ -233,16 +287,45 @@ public static partial class UnityActions
         var resolveFailed = Ticket()?["packagesFailed"]?.GetValue<bool>() == true;
         if (action == "unity-test" && phase == "checkedout")
         {
-            var compiled = RecompileOn(output, spot.Project, deadline);
+            var compiled = Reported(output, spot.Project, hooks.Compile(output, spot.Project, deadline));
             if (compiled == Going) return Kept();
             if (compiled != 0) { output.WriteLine($"the tests were not run, since the scripts of {head[..7]} did not compile{(resolveFailed ? ", after the package resolve failed as said above" : "")}"); return Done(1); }
             phase = "compiled";
             Mark(phase);
         }
-        var ran = run(output, spot.Project, deadline);
-        if (ran == Going) return Kept();
+        var result = run(output, spot.Project, deadline);
+        if (result == Going) return Kept();
         if (resolveFailed) output.WriteLine($"the package resolve of {head[..7]} failed, as said above, so this call ends failed whatever its {(action == "unity-test" ? "tests" : "compile")} gave");
-        return Done(resolveFailed ? 1 : ran);
+        return Done(resolveFailed ? 1 : result);
+    }
+
+    /// <summary>The queue's tickets, oldest first; a file that is no ticket is dropped.</summary>
+    static List<(string File, JsonObject Ticket)> Tickets(string queue)
+    {
+        var tickets = new List<(string File, JsonObject Ticket)>();
+        foreach (var file in Directory.GetFiles(queue, "*.json"))
+        {
+            if (ReadObject(file) is { } t) tickets.Add((file, t));
+            else File.Delete(file);
+        }
+        return tickets.OrderBy(t => Text(t.Ticket["made"]), StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>How many calls wait in the queue, a share not read yet left out.</summary>
+    static int Waiting(string queue) => Tickets(queue).Count(t => Text(t.Ticket["phase"]) != "done");
+
+    /// <summary>A ticket made to wait again from the start, as when its commit changed: no batch, share or run alone kept.</summary>
+    static void Reset(JsonObject ticket)
+    {
+        ticket["phase"] = "waiting";
+        foreach (var key in new[] { "batch", "said", "code", "alone", "note", "packagesStarted", "packagesFailed" }) ticket.Remove(key);
+    }
+
+    /// <summary>A JSON object file, or null when it is missing or no object.</summary>
+    static JsonObject? ReadObject(string file)
+    {
+        try { return File.Exists(file) ? JsonNode.Parse(File.ReadAllText(file)) as JsonObject : null; }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException) { return null; }
     }
 
     /// <summary>A short key of a path or a call, for a file or mutex name.</summary>

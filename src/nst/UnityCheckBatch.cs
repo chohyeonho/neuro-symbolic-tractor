@@ -1,0 +1,338 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Nst;
+
+/// <summary>The check editor's batch: the unity-recompile calls that piled up in a repository's check queue while the check editor ran
+/// another call are run together, in one turn, instead of one turn each, so a later call never waits behind every earlier one's compile.</summary>
+/// <remarks>When a unity-recompile call gets the turn and at least one other unity-recompile waits, every waiting one joins its batch: the
+/// check worktree checks out the repository's integration tip detached, the commit of each call is merged onto it in the order they came,
+/// as one throwaway commit that no branch holds and nothing pushes, and the editor compiles it once. A call whose commit conflicts is told
+/// so with its files and left out. Each error of the compile is told to the one call whose commit changed its file since the tip; an error
+/// in a file several calls changed, or none of them, runs again alone each call it may belong to that has no error of its own, on its own
+/// HEAD in its turn; a call with no error of its own passes. Each call's share is kept in its ticket, which its next call reads, and the
+/// whole batch is written under the queue's batches folder. A call alone in the queue runs on its own HEAD as before.</remarks>
+public static partial class UnityActions
+{
+    /// <summary>The file of the batch running on a check queue's editor; not a .json, so no ticket is read from it.</summary>
+    static string BatchFile(string queue) => Path.Combine(queue, "running.batch");
+
+    /// <summary>The folder each ended batch is written into, one file per batch, its calls and what each was told.</summary>
+    public static string BatchRecords(string queue) => Path.Combine(queue, "batches");
+
+    static string Short(string text) => text.Length > 8 ? text[..8] : text;
+
+    static string Seven(string commit) => commit.Length > 7 ? commit[..7] : commit;
+
+    /// <summary>A call of a batch: its ticket file, its worktree, the commit it asked to check and the call.</summary>
+    sealed record BatchMember(string Ticket, string Worker, string Head, string What);
+
+    /// <summary>What a batch tells one call: its code, its text, and passed, failed, conflict or alone (run again alone).</summary>
+    sealed record BatchShare(int Code, string Said, string Outcome);
+
+    /// <summary>The repository's integration tip a batch merges onto: origin/develop, else the branch origin/HEAD names, else origin/main,
+    /// else origin/master, as the repository's refs hold them now; null when it has none of them.</summary>
+    public static (string Ref, string Commit)? IntegrationTip(string repo)
+    {
+        string? CommitOf(string name)
+        {
+            var (code, said, _) = Proc.Run("git", ["-C", repo, "rev-parse", "--verify", "--quiet", name + "^{commit}"], repo, 30000);
+            return code == 0 && said.Trim().Length >= 7 ? said.Trim() : null;
+        }
+        var names = new List<string> { "origin/develop" };
+        var (headCode, headSaid, _) = Proc.Run("git", ["-C", repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo, 30000);
+        if (headCode == 0 && headSaid.Trim().Length > 0) names.Add(headSaid.Trim());
+        names.AddRange(["origin/main", "origin/master"]);
+        foreach (var name in names)
+            if (CommitOf(name) is { } commit) return (name, commit);
+        return null;
+    }
+
+    /// <summary>Makes the batch of every unity-recompile call waiting in queued, when there are two or more and the repository has an
+    /// integration tip: marks their tickets as its members and writes the batch file; null when no batch is made.</summary>
+    static JsonObject? Gather(TextWriter output, CheckSpot spot, List<(string File, JsonObject Ticket)> queued, string batchFile, DateTimeOffset now)
+    {
+        var gathered = queued.Where(t => Text(t.Ticket["what"]) == "unity-recompile" && Text(t.Ticket["phase"]) == "waiting"
+            && t.Ticket["alone"] is null && Text(t.Ticket["head"]).Length >= 7).ToList();
+        if (gathered.Count < 2) return null;
+        if (IntegrationTip(spot.Root) is not { } tip)
+        {
+            output.WriteLine($"{gathered.Count} unity-recompile calls wait, yet {spot.Main} has none of origin/develop, origin/HEAD, origin/main and origin/master to merge them onto, so they run one at a time on their own HEAD commits");
+            return null;
+        }
+        var id = Guid.NewGuid().ToString("N");
+        var members = new JsonArray();
+        foreach (var (file, t) in gathered)
+        {
+            t["phase"] = "batched";
+            t["batch"] = id;
+            File.WriteAllText(file, t.ToJsonString());
+            members.Add(new JsonObject { ["ticket"] = file, ["worker"] = Text(t["worker"]), ["head"] = Text(t["head"]), ["what"] = Text(t["what"]) });
+        }
+        var batch = new JsonObject
+        {
+            ["id"] = id, ["made"] = now.ToString("o"), ["touched"] = now.ToString("o"), ["tipRef"] = tip.Ref, ["tip"] = tip.Commit,
+            ["phase"] = "merge", ["members"] = members,
+        };
+        File.WriteAllText(batchFile, batch.ToJsonString());
+        output.WriteLine($"{gathered.Count} unity-recompile calls waited for the check editor, so they run as one batch {Short(id)}: each commit merged onto {tip.Ref} {Seven(tip.Commit)} in one throwaway commit, detached in the check worktree and pushed nowhere, compiled once, and each call told its own share: {string.Join(", ", gathered.Select(g => $"{Path.GetFileName(Text(g.Ticket["worker"]))} {Seven(Text(g.Ticket["head"]))}"))}");
+        return batch;
+    }
+
+    static List<BatchMember> Members(JsonObject batch) =>
+        (batch["members"] as JsonArray ?? []).OfType<JsonObject>().Select(m => new BatchMember(Text(m["ticket"]), Text(m["worker"]), Text(m["head"]), Text(m["what"]))).ToList();
+
+    /// <summary>Checks out the integration tip, detached and forced, in the check worktree root, and merges each member's commit onto it
+    /// in turn, each as a merge commit of nst's own that no branch holds; a member whose merge fails is aborted and named with the files
+    /// it conflicts in. Returns 1 when the tip cannot be checked out.</summary>
+    static int MergeBatch(TextWriter output, string root, string tipRef, string tip, IReadOnlyList<BatchMember> members,
+        out string commit, out List<string> merged, out Dictionary<string, string> conflicts)
+    {
+        merged = [];
+        conflicts = new(StringComparer.OrdinalIgnoreCase);
+        commit = "";
+        var (code, said, err) = Proc.Run("git", ["-C", root, "checkout", "--detach", "--force", tip], root, 600000);
+        if (code != 0) { output.WriteLine($"git checkout of {tipRef} {Seven(tip)} in the check worktree {root} failed: {(err + " " + said).Trim()}"); return 1; }
+        foreach (var m in members)
+        {
+            var (mc, ms, me) = Proc.Run("git", ["-C", root, "-c", "user.name=nst", "-c", "user.email=nst@localhost", "-c", "commit.gpgsign=false",
+                "merge", "--no-ff", "--no-edit", "-m", $"nst check batch: {Path.GetFileName(m.Worker)} {Seven(m.Head)} (throwaway, never pushed)", m.Head], root, 600000);
+            if (mc == 0) { merged.Add(m.Ticket); continue; }
+            var (_, unmerged, _) = Proc.Run("git", ["-C", root, "-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=U"], root, 60000);
+            var files = unmerged.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+            conflicts[m.Ticket] = files.Count > 0 ? $"it conflicts in {string.Join(", ", files)}" : $"git merge failed: {(me + " " + ms).Trim()}";
+            Proc.Run("git", ["-C", root, "merge", "--abort"], root, 60000);
+            Proc.Run("git", ["-C", root, "reset", "--hard", "--quiet"], root, 60000);
+            output.WriteLine($"{Seven(m.Head)} of {m.Worker} was left out of the batch: {conflicts[m.Ticket]}");
+        }
+        commit = HeadOf(root) ?? "";
+        output.WriteLine($"merged {merged.Count} of {members.Count} commits onto {tipRef} {Seven(tip)} as the throwaway commit {Seven(commit)}, detached in the check worktree {root}");
+        return 0;
+    }
+
+    /// <summary>The files, relative to the repository with forward slashes, that head changed since it left tip: git diff tip...head.</summary>
+    static HashSet<string> ChangedFiles(string root, string tip, string head)
+    {
+        var (code, said, _) = Proc.Run("git", ["-C", root, "-c", "core.quotePath=false", "diff", "--name-only", $"{tip}...{head}"], root, 120000);
+        return code != 0 ? new(StringComparer.OrdinalIgnoreCase)
+            : said.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A shown error line's file, relative to the project, as CommitErrors writes it: file:line:column code message.</summary>
+    static readonly Regex ErrorPlace = new(@"^(?<file>[^:]+?):(?<line>\d+):(?<col>\d+) ", RegexOptions.Compiled);
+
+    /// <summary>How a batch's errors fall to its calls: the errors of each call alone, the calls that run again alone, and the errors no
+    /// one call could be told by, with the count and files of lines left out as CommitErrors leaves them.</summary>
+    public sealed record BatchJudgement(Dictionary<string, List<string>> Failed, HashSet<string> Alone, List<string> Unowned, int Left, List<string> LeftFiles, int Shown);
+
+    /// <summary>Tells each error of a batch's compile to the call whose commit changed its file: changed gives each call's changed files,
+    /// relative to the repository, and prefix is the project's folder in it, empty or ending in a slash. An error in a file of one call is
+    /// that call's; one in a file of several calls, or of none, as outside every changed file or with no file, cannot be told, so each call
+    /// it may be, those several or else every call, runs again alone unless it has an error of its own already.</summary>
+    public static BatchJudgement JudgeBatch(IEnumerable<string> errors, string project, ICollection<string>? tracked, string prefix, IReadOnlyDictionary<string, HashSet<string>> changed)
+    {
+        var (shown, left, leftFiles) = CommitErrors(errors, project, tracked);
+        var failed = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var unowned = new List<(string Line, List<string> Suspects)>();
+        foreach (var line in shown)
+        {
+            var place = ErrorPlace.Match(line);
+            var owners = place.Success ? changed.Where(c => c.Value.Contains(prefix + place.Groups["file"].Value)).Select(c => c.Key).ToList() : [];
+            if (owners.Count == 1)
+            {
+                if (!failed.TryGetValue(owners[0], out var list)) failed[owners[0]] = list = [];
+                list.Add(line);
+            }
+            else unowned.Add((line, owners.Count > 1 ? owners : changed.Keys.ToList()));
+        }
+        var alone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, suspects) in unowned)
+            foreach (var suspect in suspects)
+                if (!failed.ContainsKey(suspect)) alone.Add(suspect);
+        return new(failed, alone, unowned.Select(u => u.Line).ToList(), left, leftFiles, shown.Count);
+    }
+
+    /// <summary>Runs the batch this call is in, step by step as Turn runs one call: the merge, the package step and the compile, each kept
+    /// in the batch file so the next call of any of its members goes on where it stopped, then tells each member its share and reads this
+    /// call's own.</summary>
+    static int DriveBatch(TextWriter output, CheckSpot spot, string action, string[] args, CheckHooks hooks, Func<TextWriter, string, DateTime, int> run, string what, JsonObject batch)
+    {
+        var id = Text(batch["id"]);
+        var batchFile = BatchFile(hooks.Queue);
+        using (var drive = DriveLease.Take(spot.Main))
+        {
+            if (drive is null)
+            {
+                output.WriteLine($"this call is in the batch {Short(id)} of {Members(batch).Count} unity-recompile calls on the check editor {spot.Project}, which another of its calls runs now; call {what} on {spot.Worker} again to read its share");
+                return 1;
+            }
+            // Another member may have ended the batch while this call waited for it.
+            if (ReadObject(batchFile) is { } now && Text(now["id"]) == id && RunBatch(output, spot, hooks, now) is { } code) return code;
+        }
+        return TurnOn(output, spot, action, args, hooks, run, again: true);
+    }
+
+    /// <summary>One go at the batch: returns the code to end the call with while the batch keeps its turn, or null once it ended, when the
+    /// call reads its own share.</summary>
+    static int? RunBatch(TextWriter output, CheckSpot spot, CheckHooks hooks, JsonObject batch)
+    {
+        var id = Text(batch["id"]);
+        var batchFile = BatchFile(hooks.Queue);
+        var members = Members(batch);
+        var (tipRef, tip) = (Text(batch["tipRef"]), Text(batch["tip"]));
+        void Save(Action<JsonObject>? more = null)
+        {
+            using (Hold(spot.Main)) { more?.Invoke(batch); batch["touched"] = DateTimeOffset.Now.ToString("o"); File.WriteAllText(batchFile, batch.ToJsonString()); }
+        }
+        int Kept()
+        {
+            Save();
+            output.WriteLine($"the batch {Short(id)} keeps its turn on the check editor {spot.Project}; call unity-recompile on {spot.Worker} again to go on with it or read this call's share");
+            return 1;
+        }
+        output.WriteLine($"the turn on the check editor {spot.Project} is the batch {Short(id)}'s: {members.Count} unity-recompile calls on {tipRef} {Seven(tip)}, run now by the call of {spot.Worker}");
+        var shares = new Dictionary<string, BatchShare>(StringComparer.OrdinalIgnoreCase);
+        var alone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var phase = Text(batch["phase"]);
+        if (phase == "merge" || !string.Equals(HeadOf(spot.Root), Text(batch["commit"]), StringComparison.OrdinalIgnoreCase))
+        {
+            var step = new StringWriter();
+            var (commit, merged, conflicts) = ("", new List<string>(), new Dictionary<string, string>());
+            var code = EditModeThenCheckout(step, hooks.Eval(), () => DateTime.UtcNow, Thread.Sleep, () =>
+            {
+                var made = MergeBatch(step, spot.Root, tipRef, tip, members, out var c, out var m, out var f);
+                (commit, merged, conflicts) = (c, m, f);
+                return made;
+            });
+            output.Write(step.ToString());
+            if (code != 0)
+            {
+                foreach (var m in members) shares[m.Ticket] = new(1, $"the batch {Short(id)} on the check editor did not run: {step.ToString().Trim()}", "failed");
+                return Finish(output, spot, hooks, batch, shares, alone);
+            }
+            Save(b =>
+            {
+                b["phase"] = "packages";
+                b["commit"] = commit;
+                b["merged"] = new JsonArray(merged.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray());
+                var c = new JsonObject();
+                foreach (var (ticket, why) in conflicts) c[ticket] = why;
+                b["conflicts"] = c;
+                b.Remove("packagesStarted");
+                b.Remove("packagesFailed");
+            });
+            phase = "packages";
+        }
+        var mergedTickets = (batch["merged"] as JsonArray ?? []).Select(n => Text(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var throwaway = Text(batch["commit"]);
+        var said = $"the batch {Short(id)} merged {mergedTickets.Count} of {members.Count} commits onto {tipRef} {Seven(tip)} as the throwaway commit {Seven(throwaway)}, detached in the check worktree and pushed nowhere, and compiled it once";
+        foreach (var m in members.Where(m => !mergedTickets.Contains(m.Ticket)))
+        {
+            var why = (batch["conflicts"] as JsonObject)?[m.Ticket] is { } w ? Text(w) : "its merge failed";
+            shares[m.Ticket] = new(1, $"the batch {Short(id)} could not merge {Seven(m.Head)} of {m.Worker} onto {tipRef} {Seven(tip)} with the commits merged before it: {why}; so it was not compiled. Merge {tipRef} into its branch, settle those files, commit and call unity-recompile again", "conflict");
+        }
+        var inBatch = members.Where(m => mergedTickets.Contains(m.Ticket)).ToList();
+        if (inBatch.Count == 0) return Finish(output, spot, hooks, batch, shares, alone);
+        if (phase == "packages")
+        {
+            var ask = !DateTimeOffset.TryParse(Text(batch["packagesStarted"]), out var since);
+            var started = ask ? DateTime.UtcNow : since.UtcDateTime;
+            if (ask) Save(b => b["packagesStarted"] = DateTimeOffset.Now.ToString("o"));
+            var packages = hooks.Packages(output, spot.Project, ask, started, hooks.Deadline);
+            if (packages == Going) return Kept();
+            Save(b => { b["phase"] = "compile"; if (packages != 0) b["packagesFailed"] = true; });
+        }
+        var resolveFailed = batch["packagesFailed"]?.GetValue<bool>() == true;
+        var compileSaid = new StringWriter();
+        var compiled = hooks.Compile(compileSaid, spot.Project, hooks.Deadline);
+        output.Write(compileSaid.ToString());
+        if (compiled.Code == Going) return Kept();
+        if (compiled.Errors is not { } errors)
+            foreach (var m in inBatch) shares[m.Ticket] = new(1, $"{said}, yet the check editor did not take the compile: {compileSaid.ToString().Trim()}", "failed");
+        else
+        {
+            var relative = Path.GetRelativePath(spot.Root, spot.Project).Replace('\\', '/');
+            var prefix = relative is "." or "" ? "" : relative.TrimEnd('/') + "/";
+            var changed = inBatch.ToDictionary(m => m.Ticket, m => ChangedFiles(spot.Root, tip, m.Head), StringComparer.OrdinalIgnoreCase);
+            var judged = JudgeBatch(errors, spot.Project, TrackedFiles(spot.Project), prefix, changed);
+            var leftLine = judged.Left > 0 ? $"left out {judged.Left} error line{(judged.Left == 1 ? "" : "s")} of files under Assets/ that the batch's commit does not hold: {string.Join(", ", judged.LeftFiles.Take(10))}{(judged.LeftFiles.Count > 10 ? $" and {judged.LeftFiles.Count - 10} more" : "")}" : "";
+            string Lines(IEnumerable<string> lines) => string.Concat(lines.Take(ErrorLines).Select(l => $"\n  {l}"));
+            var unowned = judged.Unowned.Count > 0 ? $"\nerrors the batch could not tell to one call, in a file several calls changed or in none of their files:{Lines(judged.Unowned)}" : "";
+            foreach (var m in inBatch)
+            {
+                if (judged.Failed.TryGetValue(m.Ticket, out var own))
+                    shares[m.Ticket] = new(1, $"{said}: it failed in files {Seven(m.Head)} of {m.Worker} changed from {tipRef}, {own.Count} error{(own.Count == 1 ? "" : "s")}{(own.Count > ErrorLines ? $", the first {ErrorLines} shown" : "")}:{Lines(own)}{unowned}{(leftLine.Length > 0 ? "\n" + leftLine : "")}", "failed");
+                else if (judged.Alone.Contains(m.Ticket))
+                    alone[m.Ticket] = $"{said}: it failed with errors it could not tell to one call:{Lines(judged.Unowned)}\nso {Seven(m.Head)} of {m.Worker} runs again alone, on its own HEAD, in its turn";
+                else if (judged.Shown == 0 && judged.Left > 0)
+                    shares[m.Ticket] = new(1, $"{said}: it failed, yet only in files the batch's commit does not hold, left on disk in the check worktree; no error lies in its own files\n{leftLine}", "failed");
+                else
+                    shares[m.Ticket] = new(0, $"{said}: the scripts of {Seven(m.Head)} of {m.Worker} compiled with the batch (completed){(judged.Shown > 0 ? ", the batch's errors lying in files other calls changed" : "")}", "passed");
+            }
+        }
+        if (resolveFailed)
+            foreach (var (ticket, share) in shares.Where(s => s.Value.Outcome is "passed" or "failed").ToList())
+                shares[ticket] = share with { Code = 1, Said = share.Said + "\nthe package resolve of the batch's commit failed, so this call ends failed whatever its compile gave" };
+        return Finish(output, spot, hooks, batch, shares, alone);
+    }
+
+    /// <summary>Ends a batch: each member's ticket gets its share, or waits again to run alone with why, the batch is written under the
+    /// queue's batches folder, and the batch file goes, so the queue's next turn comes; returns null, as the call then reads its share.</summary>
+    static int? Finish(TextWriter output, CheckSpot spot, CheckHooks hooks, JsonObject batch, Dictionary<string, BatchShare> shares, Dictionary<string, string> alone)
+    {
+        var id = Text(batch["id"]);
+        var now = DateTimeOffset.Now;
+        var record = new JsonArray();
+        int left;
+        using (Hold(spot.Main))
+        {
+            foreach (var m in Members(batch))
+            {
+                var share = alone.TryGetValue(m.Ticket, out var why) ? new BatchShare(1, why, "alone")
+                    : shares.TryGetValue(m.Ticket, out var s) ? s : new BatchShare(1, $"the batch {Short(id)} gave no share to {Seven(m.Head)} of {m.Worker}; call unity-recompile again", "failed");
+                if (ReadObject(m.Ticket) is { } t && Text(t["batch"]) == id && Text(t["head"]) == m.Head && Text(t["phase"]) == "batched")
+                {
+                    if (share.Outcome == "alone") { Reset(t); t["alone"] = true; t["note"] = why; }
+                    else { t["phase"] = "done"; t["code"] = share.Code; t["said"] = share.Said; }
+                    t["touched"] = now.ToString("o");
+                    File.WriteAllText(m.Ticket, t.ToJsonString());
+                }
+                record.Add(new JsonObject { ["worker"] = m.Worker, ["head"] = m.Head, ["what"] = m.What, ["outcome"] = share.Outcome, ["code"] = share.Code, ["said"] = share.Said });
+            }
+            var folder = BatchRecords(hooks.Queue);
+            Directory.CreateDirectory(folder);
+            var made = DateTimeOffset.TryParse(Text(batch["made"]), out var at) ? at : now;
+            File.WriteAllText(Path.Combine(folder, $"{made:yyyyMMdd-HHmmss}_{Short(id)}.json"), new JsonObject
+            {
+                ["id"] = id, ["made"] = Text(batch["made"]), ["ended"] = now.ToString("o"), ["checkWorktree"] = spot.Root,
+                ["tipRef"] = Text(batch["tipRef"]), ["tip"] = Text(batch["tip"]), ["commit"] = Text(batch["commit"]), ["calls"] = record,
+            }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.Delete(BatchFile(hooks.Queue));
+            left = Waiting(hooks.Queue);
+        }
+        var counts = record.OfType<JsonObject>().GroupBy(r => Text(r["outcome"])).Select(g => $"{g.Count()} {g.Key}");
+        output.WriteLine($"the batch {Short(id)} ends: {string.Join(", ", counts)}; written in {BatchRecords(hooks.Queue)}{(left > 0 ? $"; {left} call{(left == 1 ? "" : "s")} wait{(left == 1 ? "s" : "")} in the queue" : "")}");
+        return null;
+    }
+
+    /// <summary>The lease of the one call that runs a queue's batch now, taken without waiting, so two members never run it at once.</summary>
+    sealed class DriveLease : IDisposable
+    {
+        readonly Mutex mutex;
+
+        DriveLease(Mutex mutex) => this.mutex = mutex;
+
+        public static DriveLease? Take(string main)
+        {
+            var mutex = new Mutex(false, @"Local\nst-unity-check-batch-" + Key(main));
+            bool owned;
+            try { owned = mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { owned = true; }
+            if (owned) return new(mutex);
+            mutex.Dispose();
+            return null;
+        }
+
+        public void Dispose() { mutex.ReleaseMutex(); mutex.Dispose(); }
+    }
+}
