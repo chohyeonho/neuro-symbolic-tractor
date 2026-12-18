@@ -395,6 +395,76 @@ public static class RepoActions
     [NstAction("merge-abort", "give up the merge under way in the current folder, putting the branch back as it was before it", 3)]
     public static int MergeAbort(TextWriter output) => Program(output, "git", ["merge", "--abort"]);
 
+    [NstAction("stash", "set aside the uncommitted changes to tracked files of the current folder's repository as a stash with message, as git stash push -m does, untracked files left where they are: prints the stash's ref, its commit and the files it holds; with no change to a tracked file it says so in one line and stashes nothing", 3)]
+    public static int Stash(TextWriter output, string message)
+    {
+        if (message.Trim().Length == 0) return Fail(output, 1, "message is empty: give the stash a message saying what it holds");
+        if (Run("git", ["status", "--porcelain", "--untracked-files=no"]) is (0, { Length: 0 }))
+            return Fail(output, 0, "stash: no change to a tracked file; nothing was stashed");
+        var (code, text) = Run("git", ["stash", "push", "-m", message]);
+        if (code != 0) return Fail(output, code, text);
+        var commit = Run("git", ["rev-parse", "--short", "stash@{0}"]).Text;
+        var (_, files) = Run("git", ["stash", "show", "--name-only", "stash@{0}"]);
+        output.WriteLine($"stashed as stash@{{0}} ({commit}): {message}");
+        return Head(output, files.Length == 0 ? [] : files.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [NstAction("stash-pop", "put back the newest stash of the current folder's repository onto its files and drop it, as git stash pop does; refused when that stash was not made on the current branch, since every worktree of a repository shares its stashes; on a conflict the stash stays in git stash list, the conflicted files are printed, and it ends 1: fix them and commit, or leave them as they are with the stash still kept", 3)]
+    public static int StashPop(TextWriter output)
+    {
+        var (listed, top) = Run("git", ["stash", "list", "-1", "--format=%gs"]);
+        if (listed != 0) return Fail(output, listed, top);
+        if (top.Length == 0) return Fail(output, 1, "stash-pop: there is no stash; nothing was changed");
+        var branch = Run("git", ["branch", "--show-current"]).Text;
+        var made = branch.Length == 0 ? "(no branch)" : branch;
+        if (!top.StartsWith($"On {made}: ") && !top.StartsWith($"WIP on {made}: "))
+            return Fail(output, 1, $"stash-pop refused: the newest stash, stash@{{0}} {top}, was not made on {made}, and every worktree shares the stashes; nothing was changed");
+        var (code, text) = Run("git", ["stash", "pop"]);
+        if (code == 0) return Fail(output, 0, text);
+        var (_, conflicted) = Run("git", ["diff", "--name-only", "--diff-filter=U"]);
+        if (conflicted.Length == 0) return Fail(output, code, text);
+        var files = conflicted.ReplaceLineEndings("\n").Split('\n');
+        output.WriteLine($"stash-pop: {files.Length} files conflict; the stash stays in git stash list as stash@{{0}} {top}:");
+        foreach (var file in files) output.WriteLine(file);
+        output.WriteLine("fix each file and commit, or leave them as they are: the stash stays in git stash list either way");
+        return 1;
+    }
+
+    [NstAction("pull-ff", "fetch origin and move the current branch of the current folder forward to its upstream, else origin/<branch>, as git merge --ff-only does, with no merge commit: refused, nothing changed, when the branch and that ref have diverged, or when an untracked or changed file would be overwritten by it, those files printed", 3)]
+    public static int PullFf(TextWriter output)
+    {
+        var (fetched, fetchText) = Run("git", ["fetch", "origin"]);
+        if (fetched != 0) return Fail(output, fetched, fetchText);
+        var branch = Run("git", ["branch", "--show-current"]).Text;
+        if (branch.Length == 0) return Fail(output, 1, "pull-ff refused: HEAD is on no branch; nothing was changed");
+        var (hasUp, up) = Run("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+        if (hasUp != 0 || up.Length == 0) up = "origin/" + branch;
+        if (Run("git", ["rev-parse", "--verify", "--quiet", up + "^{commit}"]).Code != 0)
+            return Fail(output, 1, $"pull-ff refused: {up} does not exist; nothing was changed");
+        var old = Run("git", ["rev-parse", "--short", "HEAD"]).Text;
+        if (Run("git", ["merge-base", "--is-ancestor", up, "HEAD"]).Code == 0)
+            return Fail(output, 0, $"pull-ff: {branch} at {old} already holds {up}; nothing was changed");
+        if (Run("git", ["merge-base", "--is-ancestor", "HEAD", up]).Code != 0)
+        {
+            var counts = Run("git", ["rev-list", "--left-right", "--count", $"HEAD...{up}"]).Text.Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+            var (mine, theirs) = counts.Length == 2 ? (counts[0], counts[1]) : ("?", "?");
+            return Fail(output, 1, $"pull-ff refused: {branch} and {up} have diverged, {mine} commits only on {branch} and {theirs} only on {up}, so it is no fast-forward; nothing was changed");
+        }
+        var (code, text) = Run("git", ["merge", "--ff-only", up]);
+        if (code != 0)
+        {
+            var blocked = text.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith('\t')).Select(l => l.Trim()).ToArray();
+            if (blocked.Length == 0) return Fail(output, code, text + "\npull-ff refused; nothing was changed");
+            var untracked = text.Contains("untracked working tree files");
+            output.WriteLine($"pull-ff refused: {blocked.Length} {(untracked ? "untracked" : "changed")} files would be overwritten by {up}; nothing was changed:");
+            foreach (var file in blocked) output.WriteLine(file);
+            return 1;
+        }
+        output.WriteLine($"pull-ff: {branch} moved from {old} to {Run("git", ["rev-parse", "--short", "HEAD"]).Text}, as {up}");
+        Print(output, text, 1);
+        return 0;
+    }
+
     [NstAction("pr-view", "print pull request pr of the current folder's repository: its title, state, branches, body and comments", 3)]
     public static int PrView(TextWriter output, string pr)
     {
