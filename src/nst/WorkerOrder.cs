@@ -62,8 +62,8 @@ public static partial class WorkerOrder
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>Every noted worktree with the order it belongs to.</summary>
-    static IReadOnlyList<(long Order, string Tree)> Noted(string session)
+    /// <summary>Every noted worktree of session with the order it belongs to.</summary>
+    public static IReadOnlyList<(long Order, string Tree)> Noted(string session)
     {
         var folder = Trees(session);
         if (!Directory.Exists(folder)) return [];
@@ -224,11 +224,10 @@ public static partial class WorkerOrder
     /// empty shell tabs close, the editor's own rewrites are dropped, every other uncommitted file is copied under left/&lt;worktree name&gt;
     /// keeping its relative path, with every tracked change as tracked.patch there, a HEAD no branch or remote holds gets a branch
     /// nst-left/&lt;worktree name&gt;, and the worktree is removed, keeping its branch. A worktree a tab still works in, or whose files
-    /// could not be copied, stays. Returns whether it was removed and the line that names what was dropped, moved or kept. remove, when
-    /// given, removes the worktree in place of WorktreeClearing.Remove, as git worktree remove in its main checkout for one Orca does not
-    /// list; it returns null once the worktree is gone, else why it stays. The sweep of old worker worktrees clears them by this too, so
-    /// the two paths drop, move and keep alike.</summary>
-    public static (bool Removed, string Note) Finish(IOrca orca, string folder, string left, Func<string, string?>? remove = null)
+    /// could not be copied, stays. remove, when given, removes the cleared worktree instead of Orca, as git worktree remove does for one
+    /// Orca does not list, returning null once removed, else why it stays. Returns whether it was removed and the line that names what
+    /// was dropped, moved or kept.</summary>
+    public static (bool Removed, string Note) Finish(IOrca orca, string folder, string left, Func<string?>? remove = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -295,7 +294,7 @@ public static partial class WorkerOrder
             var (cc, _, ce) = rc == 0 ? Proc.Run("git", ["-C", folder, "clean", "-fdq"], folder, 60000) : (rc, "", re);
             if (cc != 0) return (false, string.Join("; ", notes.Append($"git could not drop its changes ({ChatWindow.Line(ce.Trim())}), so it stays")));
         }
-        if ((remove is null ? WorktreeClearing.Remove(orca, folder) : remove(folder)) is { } why) return (false, string.Join("; ", notes.Append("it stays: " + why)));
+        if ((remove is null ? WorktreeClearing.Remove(orca, folder) : remove()) is { } why) return (false, string.Join("; ", notes.Append("it stays: " + why)));
         return (true, string.Join("; ", notes.Prepend("removed")));
     }
 

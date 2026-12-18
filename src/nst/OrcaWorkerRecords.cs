@@ -351,20 +351,6 @@ public static class OrcaWorkerRecords
     /// <summary>How long no file of a worker worktree that holds uncommitted or unpushed work has changed before the sweep clears it.</summary>
     public static readonly TimeSpan Quiet = TimeSpan.FromMinutes(30);
 
-    /// <summary>A file under folder written within span, relative to folder, or null when none was.</summary>
-    static string? Changed(string folder, TimeSpan span)
-    {
-        var since = DateTime.Now - span;
-        try
-        {
-            var walk = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", walk))
-                if (file.LastWriteTime > since) return Path.GetRelativePath(folder, file.FullName).Replace('\\', '/');
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "(its files could not be read)"; }
-        return null;
-    }
-
     /// <summary>The folder the sweep moves an old worker worktree's files into: swept_left in Home's tmp/orders/&lt;session&gt;, beside the
     /// session's result documents, else beside the session's order journal.</summary>
     public static string SweptLeft(string session)
@@ -458,7 +444,7 @@ public static class OrcaWorkerRecords
                 if (dirty == 0 && unpushed == 0) return (null, null);
                 var holds = string.Join(" and ", new[] { dirty > 0 ? $"{dirty} uncommitted changes" : "", unpushed > 0 ? $"{unpushed} commits missing from origin" : "" }.Where(s => s.Length > 0));
                 // A worker that left it may come back to it while its files still change; only a worktree quiet that long is cleared.
-                if (Changed(path, Quiet) is { } file) return ($"it holds {holds}, and its file {file} changed under {Quiet.TotalMinutes:0} minutes ago", null);
+                if (LastChange(path) is { } at && DateTime.Now - at < Quiet) return ($"it holds {holds}, and a file in it changed at {at:yyyy-MM-dd HH:mm}, under {Quiet.TotalMinutes:0} minutes ago", null);
                 return (null, holds);
             }
             try
@@ -469,7 +455,7 @@ public static class OrcaWorkerRecords
                 {
                     // An old worker worktree no tab, open order or undelivered worker record uses is cleared as an ended order's is: the
                     // editor's own rewrites dropped, every other file moved under swept_left, its HEAD kept on a branch, then removed.
-                    var (removed, note) = WorkerOrder.Finish(orca, path, swept, main is null ? null : p => GitRemove(p, main));
+                    var (removed, note) = WorkerOrder.Finish(orca, path, swept, main is null ? null : () => GitRemove(path, main));
                     if (removed)
                     {
                         KeptNotes.Forget(State(session), path);
@@ -547,6 +533,33 @@ public static class OrcaWorkerRecords
         return code == 0 ? null : $"git worktree remove failed: {ChatWindow.Line((said + error).Trim())}";
     }
 
+    /// <summary>The folders under a Unity project the editor writes for itself, left out of a worktree's last change, since an editor
+    /// left running there changes them with no one at work.</summary>
+    static readonly string[] EditorOwn = ["Library", "Temp", "Logs", "UserSettings", "obj", "MemoryCaptures"];
+
+    /// <summary>When a file or folder in the worktree at path last changed, its .git and the editor's own folders at its root left out,
+    /// or null when nothing in it can be read.</summary>
+    static DateTime? LastChange(string path)
+    {
+        DateTime? last = null;
+        var stack = new Stack<(string Dir, bool Top)>([(path, true)]);
+        while (stack.Count > 0)
+        {
+            var (dir, top) = stack.Pop();
+            try
+            {
+                foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+                {
+                    if (top && (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase) || EditorOwn.Any(f => f.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)))) continue;
+                    if (last is null || entry.LastWriteTime > last) last = entry.LastWriteTime;
+                    if (entry is DirectoryInfo d && (d.Attributes & FileAttributes.ReparsePoint) == 0) stack.Push((d.FullName, false));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return last;
+    }
+
     /// <summary>The state folder the session's journal stands in, shared by every nst process of this Home.</summary>
     static string State(string session) => Path.GetDirectoryName(OrderJournal.Of(session))!;
 
@@ -567,8 +580,12 @@ public static class OrcaWorkerRecords
         {
             try
             {
-                foreach (var r in journal.Records().Where(r => Open.Contains(r.State) && r.Folder.Length > 0))
+                var open = journal.Records().Where(r => Open.Contains(r.State)).ToList();
+                foreach (var r in open.Where(r => r.Folder.Length > 0))
                     pointed.Add((r.Folder, $"order {r.Id} of {name}, {r.State.ToString().ToLowerInvariant()}, points to it"));
+                // A worktree an open order's earlier worker left is kept for that order's next worker, which works there.
+                foreach (var (order, tree) in WorkerOrder.Noted(name).Where(n => n.Tree.Length > 0 && open.Any(r => r.Id == n.Order)))
+                    pointed.Add((tree, $"order {order} of {name} is still open and keeps it for its next worker"));
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException) { }
         }
@@ -644,7 +661,11 @@ public static class OrcaWorkerRecords
         return notes;
     }
 
+<<<<<<< HEAD
     [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; a worker worktree left with uncommitted files is noted with the order its worker call named, its next worker works there, and that order's end clears it, dropping the Unity editor's own rewrites and moving every other file under the order's <id>_left, and while that order is open in any session's journal, any state but done or cancelled, the sweep leaves it; one that holds uncommitted changes or commits missing from origin with no note, or only the note of an order done or cancelled, no agent in any tab there or nst agent session on its task, no open order or undelivered worker record pointing to it, and no file in it changed for 30 minutes, is cleared the same way an ended order's is: the Unity editor's own rewrites dropped, every other uncommitted file and a patch of every tracked change moved under Home's tmp/orders/<session>/swept_left/<worktree name>, keeping their paths, a HEAD on no branch kept as branch nst-left/<worktree name>, then the worktree removed, in one line naming where its files went and each file; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: a kept worktree's note is said again only when why it is kept changes, whichever sweep or nst process says it, as worktree-notes.json beside nst's state keeps the last note for each", 3)]
+=======
+    [NstAction("worktree-sweep", "run once the sweep the producer runs every SweepMs and after each order ends: remove each worktree under Orca's workspaces folder named consumer-worker-, made by nst for a consumer main's worker, that no open order of any session's journal and no undelivered worker record points to, made over ten minutes ago, with no agent in any tab there or nst agent session on its task, no uncommitted change and no commit missing from origin, closing its empty shell tabs and nst's hidden Unity editor there first and keeping its branch, as orca worktree rm does; one whose folder git no longer knows and that holds no file leaves Orca's list the same way; one named so in a repository's folder there that git knows and Orca does not list is removed under the same checks by git worktree remove, without --force, in its main checkout; a worker worktree left with uncommitted files is noted with the order its worker call named, its next worker works there, and that order's end clears it, dropping the Unity editor's own rewrites and moving every other file under the order's <id>_left, so the sweep keeps it while that order is open; one that holds uncommitted files or commits missing from origin and that no open order, no order's note and no undelivered worker record names, with no agent in any tab there, made over ten minutes ago and with no file in it changed for 30 minutes, the editor's own Library, Temp, Logs, UserSettings and obj left out, as one a worker left before workers kept their order, is cleared the same way: the Unity editor's own rewrites dropped, every other file copied, keeping its path, with a patch of every tracked change as tracked.patch, under Home's tmp/orders/<session>/swept_left/<worktree name>, a HEAD on no branch kept as branch nst-left/<worktree name>, and the worktree removed, its branch kept, through orca worktree rm when Orca lists it, else git worktree remove, with a line naming where its files went and which; worktrees under any other name, made by hand or by another tool, are never touched; one whose folder git no longer knows and that still stands, empty, has the processes holding it that nst or a worker started, such as a Unity helper whose current folder it is, ended first, and any other holder named and left; prints a line per worktree removed, and per one kept, with why, once: a kept worktree's note is said again only when why it is kept changes, whichever sweep or nst process says it, as worktree-notes.json beside nst's state keeps the last note for each", 3)]
+>>>>>>> origin/v4/4-retrieval-3
     public static int SweepOnce(TextWriter output)
     {
         var machine = Settings.Machine();
