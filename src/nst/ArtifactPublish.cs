@@ -232,7 +232,13 @@ public static partial class ArtifactPublish
         var sent = files.Where(f => publishes.Any(c => c.Input.Contains(f, StringComparison.Ordinal) || c.Input.Contains(JsonValue.Create(f).ToJsonString().Trim('"'), StringComparison.Ordinal))).ToList();
         output.WriteLine($"files named in the publish calls: {sent.Count} of {files.Count}");
         foreach (var missing in files.Except(sent)) output.WriteLine($"  not named in any publish call: {missing}");
-        if (stray.Count > 0) output.WriteLine($"nst: a publish call went to {string.Join(", ", stray)}, not {(url.Length == 0 ? "a new address" : url)}; look at it on claude.ai");
+        if (stray.Count > 0)
+        {
+            output.WriteLine($"nst: a publish call went to {string.Join(", ", stray)}, not {(url.Length == 0 ? "a new address" : url)}; look at it on claude.ai");
+            static string Head(string s) => s.Length > 400 ? s[..400] + "..." : s;
+            foreach (var c in publishes.Where(c => !Aimed(c))) output.WriteLine($"  its input: {Head(c.Input)}");
+            if (run.Made.Length > 0) output.WriteLine($"  create_from_type's result: {Head(run.Made)}");
+        }
         var address = Match(AnswerUrl(), run.Result) is { Length: > 0 } said ? said : run.Urls.LastOrDefault() ?? url;
         if (IdOf(address).Length == 0) { output.WriteLine("nst: the run named no https://claude.ai/artifact/ address, so none is recorded"); return 1; }
         if (guarded.Contains(IdOf(address))) { output.WriteLine($"nst: the run named {address}, a protected artifact; it is not recorded, look at it on claude.ai"); return 1; }
@@ -507,7 +513,7 @@ public static partial class ArtifactPublish
 
     /// <summary>What a run's stream shows: the tools it loaded, the Artifact calls it made, the artifact addresses and slugs their results
     /// named, and its final reply.</summary>
-    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, string Result);
+    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, string Result, string Made = "");
 
     /// <summary>Reads the stream-json lines of a run: the init event's tools, each tool_use of tool, the addresses and slugs in the
     /// results of those calls, and the result event's text.</summary>
@@ -559,7 +565,9 @@ public static partial class ArtifactPublish
                             seen.Created.AddRange(ArtifactUrl().Matches(said).Select(m => m.Groups[1].Value)
                                 .Concat(IdIn().Matches(said).Select(m => m.Groups[1].Value))
                                 // A publish may name the artifact it made by the slug create_from_type returned, as upload_asset does.
-                                .Concat(SlugIn().Matches(said).Select(m => m.Groups[1].Value)).Distinct());
+                                .Concat(SlugIn().Matches(said).Select(m => m.Groups[1].Value))
+                                .Concat(Uuid().Matches(said).Select(m => m.Value)).Distinct());
+                        if (of == "create_from_type") seen = seen with { Made = seen.Made + said };
                     }
                 }
         }
@@ -650,6 +658,10 @@ public static partial class ArtifactPublish
 
     [GeneratedRegex(@"slug\\?""?\s*[:=]\s*\\?""?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")]
     private static partial Regex SlugIn();
+
+    /// <summary>A UUID, the shape of an artifact's slug.</summary>
+    [GeneratedRegex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.CultureInvariant)]
+    private static partial Regex Uuid();
 
     [GeneratedRegex(@"(?m)^\s*NST-DONE\s*$")]
     private static partial Regex DoneLine();
