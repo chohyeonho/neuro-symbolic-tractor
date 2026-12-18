@@ -754,8 +754,9 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         var label = isMain ? r.Tab! : Label(r.Id, earlier, own);
         if (InOrca(session, machine) is { } tabs)
         {
-            if (tabs.Find(label) is { } running && running.Running()) { output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
+            // A consumer main checks its own tab only after the other tabs on its session closed, in ReopenMain.
             if (isMain) return ReopenMain(output, tabs, journal, r, label, consumer, session);
+            if (tabs.Find(label) is { } running && running.Running()) { output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
             tabs.Close(label);
             try
             {
@@ -801,6 +802,13 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
                 if (tabs.Find(other) is not null) { output.WriteLine($"nst: {other} runs the same session {consumer} and is still open after it was closed, so {label} was not opened"); return 1; }
                 output.WriteLine($"nst: closed {other}, which ran the same session {consumer} as {label}");
                 closed.Add(other);
+            }
+            // Its consumer runs only when its own tab runs it: Orca names an agent in that tab and the session's process is alive. A
+            // session that ran only in a tab closed above does not count.
+            if (tabs.Find(label) is OrcaAgent own && tabs.AgentIn(label) && own.Running())
+            {
+                output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}");
+                return 1;
             }
             var main = OrcaPlaces.Checkout(r.Folder) ?? throw new InvalidOperationException($"{r.Folder} is in no git repository, so no consumer main opens for it");
             var (agent, same) = tabs.Revive(main, label, AgentPanes.ConsumerMainRole, Settings.Positive(OrcaChain.ReviveKey), consumer);
