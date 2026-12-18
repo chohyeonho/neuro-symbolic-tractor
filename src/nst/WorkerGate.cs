@@ -9,8 +9,11 @@ using System.Text.Json.Nodes;
 namespace Nst;
 
 /// <summary>How many consumer workers of one Unity repository run at once, so the hidden editors they start never ask for more memory
-/// than the machine has: the cap is how many editors the free memory holds at the time of each launch, counting back the memory the
-/// editors of the running workers already hold, and at least one, so work never stops. A worker over the cap waits in the queue before
+/// than the machine has: the cap is how many editor shares (the UnityEditorShareMB setting) the free memory and the memory nst's
+/// running hidden editors hold together come to, and at least one, so work never stops; the editors that run and the editors promised
+/// to workers already admitted, of every repository's queue, are taken from it, and a worker is admitted only into what is left, its
+/// share reserved by its slot file under the queue's mutex before the next ticket is judged, so launches that come together never
+/// spend the same free memory twice. A worker over the cap waits in the queue before
 /// its worktree and tab are made, and starts once a running one ends. The gate is the repository's, for every nst process that hires a
 /// worker there: a running worker is a slot file and a waiting one a ticket file in a folder of the repository's under nst's state, read
 /// and written under a mutex of the repository's.</summary>
@@ -63,13 +66,13 @@ public sealed class WorkerGate
     /// is known, goes on the ticket, so DropOrder takes the ticket back when that order is cancelled or ends.</summary>
     public string Enter(string label, Func<string> launch, Action<string> deliver, long order = 0)
     {
-        int place, running, cap;
+        int place;
+        EditorCount count;
         using (Hold())
         {
             var (slots, tickets) = State();
-            cap = Cap(slots);
-            running = slots.Count;
-            if (tickets.Count == 0 && running < cap)
+            count = Count(slots);
+            if (tickets.Count == 0 && count.Room > 0)
             {
                 WriteSlot(label, "");
                 place = 0;
@@ -99,7 +102,7 @@ public sealed class WorkerGate
             try { return launch(); }
             catch { Release(label); throw; }
         }
-        return $"nst queued the worker {label} for {main}: {running} of the {cap} workers its free memory holds hidden Unity editors for run now, "
+        return $"nst queued the worker {label} for {main}: {count.Said}, "
             + $"so it holds place {place} in the queue, and its worktree and tab are made once a running worker ends. "
             + "Its answer comes to you as a line of nst's once its turn ends, so do not wait for it: end this turn and answer now.";
     }
@@ -140,7 +143,9 @@ public sealed class WorkerGate
                 using (Hold())
                 {
                     var (slots, tickets) = State();
-                    var room = Cap(slots) - slots.Count;
+                    // Each worker admitted below reserves its share by its slot file before the next ticket is judged: the room is
+                    // counted once under the mutex and spent one ticket at a time.
+                    var room = Count(slots).Room;
                     lock (queueGate)
                     {
                         var (queue, _) = queues[key];
@@ -233,9 +238,30 @@ public sealed class WorkerGate
         catch (InvalidOperationException) { return null; }
     }
 
-    /// <summary>How many workers may run now: as many hidden editors as the free memory holds, the editors of the running workers counted back.</summary>
-    static int Cap(List<Entry> slots) =>
-        OperatingSystem.IsWindows() ? UnityActions.EditorRoom([.. slots.Select(s => s.Worktree).Where(w => w.Length > 0)]) : int.MaxValue;
+    /// <summary>What the cap counts now for this gate: the hidden editors nst started that run, the memory they hold, and the editors
+    /// promised to the workers admitted, this gate's slots, which the mutex holds still, and every other gate's.</summary>
+    EditorCount Count(List<Entry> slots) =>
+        OperatingSystem.IsWindows() ? UnityActions.CountEditors([.. slots.Select(s => s.Worktree), .. SlotTrees(folder)]) : EditorCount.Open;
+
+    /// <summary>The worktree of each worker every repository's queue admitted, "" for one whose worktree is not made yet: each slot file
+    /// whose hiring process still runs, except those of the gate at except, which its caller reads itself.</summary>
+    public static IReadOnlyList<string> SlotTrees(string? except = null)
+    {
+        var found = new List<string>();
+        var root = Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "worker-gate");
+        if (!Directory.Exists(root)) return found;
+        try
+        {
+            foreach (var gate in Directory.EnumerateDirectories(root))
+            {
+                if (except is not null && OrcaPlaces.Same(gate, except)) continue;
+                foreach (var file in Directory.EnumerateFiles(gate, "run-*.json"))
+                    if (Read(file) is { } e && OrcaSeat.Runs(e.Pid, e.Started)) found.Add(e.Worktree);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return found;
+    }
 
     string SlotFile(string label) => Path.Combine(folder, $"run-{label}.json");
 
@@ -457,45 +483,111 @@ public static class OrcaTitle
 
 public static partial class UnityActions
 {
-    /// <summary>What the worker queue and the editor start both count, read the same way for both: every hidden editor nst started that
-    /// runs, on any checkout, and the physical memory free now in MB, null when Windows does not say.</summary>
-    static (List<(int Pid, string Project)> Editors, ulong? Free) Budget() => (AllNstEditors(), FreeMb());
+    /// <summary>The memory one hidden editor is counted to take, in MB, the share the worker queue and the editor start reserve for it:
+    /// the UnityEditorShareMB setting, whose source Directory.Build.props names beside its value.</summary>
+    static ulong ShareMb => (ulong)Settings.Positive("UnityEditorShareMB");
 
-    /// <summary>How many hidden editors the workers of a repository may hold now: the free memory, with the memory the editors nst started
-    /// in worktrees already hold counted back, over what one editor needs, and at least one. A worker this admits holds its slot, which
-    /// <see cref="StartRoom"/> honours, so its editor is never refused for memory: when memory is short the worker waits in the queue.</summary>
-    public static int EditorRoom(IReadOnlyList<string> worktrees)
+    /// <summary>What the worker queue and the editor start both count, read the same way for both: every hidden editor nst started that
+    /// runs on any checkout, starting ones too, since its process is there from its start; the memory each holds now, its Unity process and
+    /// the Unity helpers whose command line names its project, each at most one share, so an editor still loading is never counted with
+    /// memory it has not taken yet; the physical memory free now; and, of admitted, the worktree of each worker a queue admitted, "" for
+    /// one not made yet, those whose worktree no running editor lies in, which are promised an editor.</summary>
+    public static EditorCount CountEditors(IReadOnlyList<string> admitted)
     {
-        var (editors, free) = Budget();
-        var trees = worktrees.Select(Norm).ToList();
-        var held = editors.Count(e => trees.Any(t => Within(e.Project, t)));
-        return (int)Math.Max(1, ((free ?? 0) + (ulong)held * NeededMb) / NeededMb);
+        var editors = AllNstEditors();
+        var share = ShareMb;
+        var held = HeldMb(editors).Aggregate(0UL, (sum, mb) => sum + Math.Min(share, mb));
+        var promised = admitted.Count(w => w.Length == 0 || !editors.Any(e => Within(e.Project, Norm(w))));
+        // Each repository's resident check editor holds one editor's place always: while it runs it is among the editors, and while it is
+        // down, as between its end and the producer's sweep that starts it again, its share is promised to it, so no worker takes it.
+        promised += ResidentProjects().Count(p => !editors.Any(e => string.Equals(e.Project, Norm(p), StringComparison.OrdinalIgnoreCase)));
+        return new(FreeMb(), held, editors.Count, promised, share);
+    }
+
+    /// <summary>The project of every resident check editor nst keeps, as its check list names them, each whose folder stands.</summary>
+    static IReadOnlyList<string> ResidentProjects()
+    {
+        var file = CheckList();
+        try { return File.Exists(file) ? [.. File.ReadAllLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && Directory.Exists(l))] : []; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>The working set in MB of each of editors: its Unity process and every Unity helper, such as its asset import worker, its
+    /// IL post-processing runner, its build backend and Burst's compiler, whose command line names its project. Processes are read once.</summary>
+    static ulong[] HeldMb(List<(int Pid, string Project)> editors)
+    {
+        var held = new ulong[editors.Count];
+        if (editors.Count == 0) return held;
+        foreach (var process in Process.GetProcesses())
+            using (process)
+            {
+                string name;
+                long bytes;
+                try { name = process.ProcessName; bytes = process.WorkingSet64; }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { continue; }
+                var own = editors.FindIndex(e => e.Pid == process.Id);
+                if (own < 0)
+                {
+                    if (!name.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("bee_backend", StringComparison.OrdinalIgnoreCase)
+                        && !name.Equals("bcl", StringComparison.OrdinalIgnoreCase)) continue;
+                    var line = CommandLine(process.Id);
+                    own = editors.FindIndex(e => Names(line, e.Project));
+                    if (own < 0) continue;
+                }
+                held[own] += (ulong)Math.Max(0, bytes) / (1024 * 1024);
+            }
+        return held;
     }
 
     /// <summary>Whether a hidden editor may start on project now, by the rule the worker queue shares, and the line saying why: it may when
     /// no hidden editor nst started runs on any checkout, since at least one must always be able to run; when project lies in the worktree
-    /// of a worker a repository's queue admitted, since the queue counted that worker's editor against the free memory when it admitted
-    /// it; and else only when the free memory holds one editor, or Windows does not say how much is free.</summary>
+    /// of a worker a repository's queue admitted, since the queue reserved that worker's share when it admitted it; when Windows does not
+    /// say how much is free; and else only when the cap has room for one editor more beside those running and those promised to admitted
+    /// workers, so a start outside the queue never takes a share the queue promised.</summary>
     public static (bool May, string Why) StartRoom(string project)
     {
         var at = Norm(project);
-        var (editors, free) = Budget();
-        var admitted = editors.Count == 0 ? null : WorkerGate.Admitted().Where(w => Within(at, Norm(w.Worktree))).Select(w => w.Label).FirstOrDefault();
-        return StartRule(at, editors.Count, admitted, free);
+        var count = CountEditors(WorkerGate.SlotTrees());
+        var admitted = count.Running == 0 ? null : WorkerGate.Admitted().Where(w => Within(at, Norm(w.Worktree))).Select(w => w.Label).FirstOrDefault();
+        return StartRule(at, count, admitted);
     }
 
-    /// <summary>The rule of <see cref="StartRoom"/> on what it counted: project, how many hidden editors nst started run, the label of the
-    /// admitted worker whose worktree project lies in or null, and the free memory in MB or null when Windows does not say.</summary>
-    public static (bool May, string Why) StartRule(string project, int editors, string? admitted, ulong? free)
+    /// <summary>The rule of <see cref="StartRoom"/> on what it counted: project, the count, and the label of the admitted worker whose
+    /// worktree project lies in or null.</summary>
+    public static (bool May, string Why) StartRule(string project, EditorCount count, string? admitted)
     {
-        var said = free is { } mb ? $"{mb} MB of memory is free" : "the free memory could not be read";
-        if (editors == 0)
-            return (true, $"{said}, but no hidden editor nst started runs on any checkout, so this one starts whatever the free memory, since at least one must always be able to run");
+        if (count.Running == 0)
+            return (true, $"{count.Said}, but no hidden editor nst started runs on any checkout, so this one starts whatever the free memory, since at least one must always be able to run");
         if (admitted is not null)
-            return (true, $"{said}, but {project} lies in the worktree of the worker {admitted}, which the worker queue admitted with its editor counted, so its editor starts whatever the free memory");
-        if (free is not { } left || left >= NeededMb) return (true, $"{said}, enough for an editor start of about {NeededMb} MB");
-        return (false, $"only {left} MB of memory is free and an editor start needs about {NeededMb} MB; {editors} hidden editors nst started run and {project} is in no worktree of a worker the queue admitted, so no editor was started");
+            return (true, $"{count.Said}, and {project} lies in the worktree of the worker {admitted}, whose share the worker queue reserved when it admitted it, so its editor starts");
+        if (count.Free is null) return (true, $"{count.Said}, so the editor starts as before the count");
+        if (count.Room > 0) return (true, $"{count.Said}, so one more fits");
+        return (false, $"{count.Said}, and {project} is in no worktree of a worker the queue admitted, so there is no room for its editor");
     }
+}
+
+/// <summary>What the worker queue and the editor start count, by the one rule both share: Free, the physical memory free now in MB, null
+/// when Windows does not say; HeldMb, what the hidden editors nst started hold now, each at most one share; Running, how many of them run,
+/// starting ones too; Promised, how many editors workers already admitted are promised, none of which runs yet, and each resident check editor that is down; ShareMb, one editor's
+/// share. Cap, how many editors the memory holds, is (Free + HeldMb) over ShareMb and at least one, and Room, what is left of it for one
+/// more, is Cap less Running and Promised, so with nothing running or promised there is always room for the first.</summary>
+public sealed record EditorCount(ulong? Free, ulong HeldMb, int Running, int Promised, ulong ShareMb)
+{
+    /// <summary>The count where there is no gate, off Windows: room without end.</summary>
+    public static readonly EditorCount Open = new(ulong.MaxValue / 2, 0, 0, 0, 1);
+
+    public int Cap => (int)Math.Min(int.MaxValue, Math.Max(1UL, ((Free ?? 0) + HeldMb) / Math.Max(1UL, ShareMb)));
+
+    public int Room => Math.Max(0, Cap - Running - Promised);
+
+    /// <summary>The count in one line, for the queue's answer and the editor start's.</summary>
+    public string Said =>
+        $"{(Free is { } mb ? $"{mb} MB of memory is free" : "the free memory could not be read")} and the {Running} hidden editors nst started hold {HeldMb} MB, "
+        + $"so the memory holds {Cap} editors of about {ShareMb} MB; {Running} run and {Promised} more are promised to workers the queue admitted or to a resident check editor that is down";
+}
+
+public static partial class UnityActions
+{
 
     /// <summary>Ends the Unity helper processes that still run on folder once its editor closed, such as its asset import worker, shader
     /// compiler and build backend: each logs to the worktree's own Logs folder, so it is no editor nst lists, and one left running holds
