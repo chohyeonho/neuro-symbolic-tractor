@@ -64,10 +64,10 @@ whose name is the repository's with each `-` and `_` as a space, either case, el
 such folder is refused, naming them. With none, the refusal says to fill `PrBodyFolders` or put that `repo:` line there.
 
 When that `_index.md`'s front matter also holds a line `pr: open-now`, `draft-request` waits on no tick: it opens the PR
-at once, ready, into the base, and puts the entry `develop에 합치는 PR: <title>` under `추천대로 하고 있는 것` in his decision
-list, written as `decide` writes one (`Decide.Keep`), its options `열어서 develop에 합친다` (taken) and `합치지 않는다(닫는다)`,
-each with the PR's link and the body's wiki link, so a tick of the other later shows as work to carry out; its last line
-names the PR's number and address, for the merge. A `pr: open-now` line below the front matter counts for nothing, and a
+at once, ready, into the base, and puts nothing in his decision list, which holds judgements only: the record
+`develop에 합치는 PR: <title>`, `열어서 develop에 합친다` (taken) and `합치지 않는다(닫는다)`, each with the PR's link and the
+body's wiki link, is kept inner, in `decisions-internal.md` and under `## 속 사정 결정` of the folder's order's result
+document when there is one; its last line names the PR's number and address, for the merge. A `pr: open-now` line below the front matter counts for nothing, and a
 repository without it waits on his tick, as before.
 
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
