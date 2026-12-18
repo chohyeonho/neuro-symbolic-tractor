@@ -112,8 +112,13 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
 
     /// <summary>The message nst opens a new session with: it carries what nst with no arguments prints, so the engine holds what nst
     /// is and the principles it works by from its first message, with no call to fetch them.</summary>
-    public static string FirstAct() =>
-        "nst opened this session. This is what nst with no arguments prints; you hold it from here, so you need not run it:\n" + BareOutput() + "\nAnswer in one short line that you are ready.";
+    /// <remarks>A consumer's opening also tells it that the next message is its work, to start at once, since a consumer that took its
+    /// task for one more readiness check answered it with a ready line and stopped (orders 76 and 78, 2026-12-18).</remarks>
+    public static string FirstAct(string role = "") =>
+        "nst opened this session. This is what nst with no arguments prints; you hold it from here, so you need not run it:\n" + BareOutput()
+        + (role == AgentPanes.ConsumerTab
+            ? "\nAnswer in one short line that you are ready. The next message is the work the producer hands you: it is no readiness check, so start it at once with your tools and carry it to its end."
+            : "\nAnswer in one short line that you are ready.");
 
     /// <summary>What nst with no arguments prints, read from the actions that own that text, as one block with \n line ends.</summary>
     static string BareOutput()
@@ -167,21 +172,21 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     }
 
     /// <summary>This harness with check as its turn check in place of its own.</summary>
-    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching };
+    public Harness Checked(Func<IReadOnlyList<ToolCall>, string, string, string?>? check) => new(start, runAction, maxRounds, workerDepth) { TurnCheck = check, Researching = Researching, Hire = Hire };
 
     /// <summary>This harness, with its turn check, handing the engine before each line what grounds gives, then what recalled gives;
     /// decisions is the full path of the list where the owner ticks an option to decide, which the weighing line names.</summary>
     public Harness Remembering(Func<string, string, string> recalled, Func<string, string>? grounds = null, string decisions = "") =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = recalled, Grounds = grounds, Decisions = decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered, Hire = Hire };
 
     /// <summary>This harness, with its turn check, recall and ground, handing the engine what firstPass gives with each line of the owner's.</summary>
     public Harness Drafting(Func<string, string, DateTime, string> firstPass) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = firstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered, Hire = Hire };
 
     /// <summary>This harness, with all it hands, handing the engine first at each turn's start what ticks gives: his ticks in the
     /// decision list that changed since the last turn, so they reach the engine with no one relaying them.</summary>
     public Harness Watching(Func<string> ticks) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = ticks, Unanswered = Unanswered };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = ticks, Unanswered = Unanswered, Hire = Hire };
 
     /// <summary>What nst hands the engine first at each turn's start, whatever line begins it, such as the boxes of the decision
     /// list whose tick changed since the last turn; empty hands nothing.</summary>
@@ -190,10 +195,19 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>This harness, with all it hands, putting what unanswered gives at the top of every round's results: the lines of his
     /// no answer has named yet, so a line he wrote is in front of the engine until it answers it, whatever happened to the line before.</summary>
     public Harness Hearing(Func<string> unanswered) =>
-        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = unanswered };
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = unanswered, Hire = Hire };
 
     /// <summary>What nst puts at the top of every round's results, such as the lines of his no answer has named yet; empty puts nothing.</summary>
     public Func<string>? Unanswered { get; init; }
+
+    /// <summary>This harness, with all it hands, opening each worker the model asks for through hire, given its folder, its task and
+    /// whether it only researches, which returns the worker's answer, such as in an Orca tab of its own.</summary>
+    public Harness Hiring(Func<string, string, bool, string> hire) =>
+        new(start, runAction, maxRounds, workerDepth) { TurnCheck = TurnCheck, Recalled = Recalled, Grounds = Grounds, Decisions = Decisions, FirstPass = FirstPass, Researching = Researching, Ticks = Ticks, Unanswered = Unanswered, Hire = hire };
+
+    /// <summary>How this session's workers start when not inside it: given the folder, the task and whether the worker only researches, it
+    /// returns the worker's answer; null runs each worker inside the session.</summary>
+    public Func<string, string, bool, string>? Hire { get; init; }
 
     /// <summary>Starts the engine of a worker the model says only researches; null starts it as any other worker.</summary>
     public EngineStarter? Researching { get; init; }
@@ -353,6 +367,8 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (call.Args.Count != 2 && !research) return (1, $"worker takes two args, the folder and the task, and a third, {AgentPanes.ResearchFlag}, only when the worker only researches");
             var place = Path.GetFullPath(call.Args[0]);
             if (!Directory.Exists(place)) return (1, $"{place} is not a folder");
+            // A session that opens its workers in tabs of their own, as a producer in Orca does, hands the task to one there.
+            if (Hire is { } hire) return (0, "worker answered:\n" + hire(place, call.Args[1], research));
             using var engine = (research ? Researching ?? start : start)(place);
             var inner = new Harness(start, runAction, maxRounds, workerDepth - 1);
             return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
