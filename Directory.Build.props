@@ -45,6 +45,11 @@
     <!-- clone ends a git clone of an outside repository that outlasts CloneTimeoutMs, ten minutes, room for a shallow clone of a
          large Unity project. -->
     <NstSetting Include="CloneTimeoutMs" Value="600000" />
+    <!-- download ends a fetch of one file that outlasts DownloadTimeoutMs, five minutes, room for a release asset on a slow line,
+         and refuses a file over DownloadMaxBytes, 50 MB, well over a font or a picture and under anything that belongs in a
+         clone instead. -->
+    <NstSetting Include="DownloadTimeoutMs" Value="300000" />
+    <NstSetting Include="DownloadMaxBytes" Value="52428800" />
     <!-- How many characters of a session's earlier lines nst gives a new engine when claude holds no session of that id, as after
          a session an earlier engine ran: the newest lines that fit, well inside claude's context. -->
     <NstSetting Include="EarlierChars" Value="120000" />
