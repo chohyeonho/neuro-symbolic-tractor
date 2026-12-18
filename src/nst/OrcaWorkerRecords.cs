@@ -9,9 +9,10 @@ namespace Nst;
 /// <summary>One worker run in an Orca tab as nst keeps it on disk until its answer is delivered: the worker's label, its Orca terminal,
 /// its nst agent session, its worktree (null for a producer's worker), its whole task, the label of the main that hired it, when it
 /// started, whether its line was delivered, the process that hired it (whose thread delivers the line while it runs), and the line once
-/// a sweep cleared the worker but found no tab of its parent to take it.</summary>
+/// a sweep cleared the worker but found no tab of its parent to take it, and the order its main worked on when it hired it, 0 when
+/// none was known, as for a producer's worker.</summary>
 public sealed record WorkerRecord(string Label, string Handle, string Session, string? Worktree, string Task, string Parent,
-    DateTimeOffset Started, bool Delivered, int OwnerPid, DateTimeOffset OwnerStarted, string? Line);
+    DateTimeOffset Started, bool Delivered, int OwnerPid, DateTimeOffset OwnerStarted, string? Line, long Order = 0);
 
 /// <summary>The records of the workers in Orca tabs of one agents' session, one JSON file each beside the session's tab files, so a
 /// worker whose main's process ended or restarted while it worked still has its answer delivered and its tab and worktree cleared: the
@@ -40,11 +41,94 @@ public static class OrcaWorkerRecords
     /// <summary>The folder Orca makes its worktrees under.</summary>
     public static string Workspaces => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "orca", "workspaces");
 
-    /// <summary>A new record of worker label, hired by this process for parent.</summary>
-    public static WorkerRecord New(string label, string session, string? worktree, string task, string parent)
+    /// <summary>A new record of worker label, hired by this process for parent while it works on order, 0 when none is known.</summary>
+    public static WorkerRecord New(string label, string session, string? worktree, string task, string parent, long order = 0)
     {
         using var me = Process.GetCurrentProcess();
-        return new(label, "", session, worktree, task, parent, DateTimeOffset.Now, false, me.Id, new DateTimeOffset(me.StartTime), null);
+        return new(label, "", session, worktree, task, parent, DateTimeOffset.Now, false, me.Id, new DateTimeOffset(me.StartTime), null, order);
+    }
+
+    /// <summary>The order the main labelled parent works on now, as the order journal of session holds it, 0 when it holds none: the
+    /// earliest handed of the orders still out with that main, since a main takes its orders one at a time in the order they came.</summary>
+    public static long OrderOf(string session, string parent)
+    {
+        try
+        {
+            return new OrderJournal(OrderJournal.Of(session)).Records()
+                .Where(x => (x.Tab ?? $"consumer-{x.Id}") == parent && x.State is OrderState.Handing or OrderState.Handed)
+                .OrderBy(x => x.HandedAt ?? DateTimeOffset.MaxValue).ThenBy(x => x.Id).Select(x => x.Id).FirstOrDefault();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return 0; }
+    }
+
+    /// <summary>Ends every worker hired for order that is still out: its hidden Unity editor closes, its nst agent and the claude under it
+    /// are ended, its tab closes and its worktree is cleared as an answered worker's, and its record is dropped, so the thread that hired
+    /// it delivers nothing more; then its waiting tickets leave the worker queue. A worktree that holds work stays and goes into kept with
+    /// why. Returns a line per worker ended and per ticket taken back.</summary>
+    /// <remarks>A record a thread or a sweep has taken is being delivered, its worker done, and is left to it.</remarks>
+    public static IReadOnlyList<string> EndOrder(IOrca orca, string session, long order, List<(string Tree, string Why)> kept)
+    {
+        var notes = new List<string>();
+        if (order <= 0) return notes;
+        foreach (var (r, taken, _) in All(session))
+        {
+            if (r.Order != order || r.Delivered || taken || !Claim(session, r.Label)) continue;
+            var tree = r.Worktree is { } t && Directory.Exists(t) ? t : null;
+            if (tree is not null && OperatingSystem.IsWindows())
+            {
+                try { UnityActions.CloseIn(TextWriter.Null, tree); }
+                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
+            }
+            var ended = r.Session.Length > 0 ? EndAgent(r.Session) : 0;
+            try { Close(orca, r); }
+            catch (Exception e) when (e is InvalidOperationException or IOException) { }
+            string? why = null;
+            if (tree is not null)
+            {
+                try { why = OrcaWorktrees.Leave(orca, tree); }
+                catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { why = ChatWindow.Line(e.Message); }
+                if (why is not null) kept.Add((tree, why));
+            }
+            Done(session, r.Label);
+            notes.Add($"the worker {r.Label} of order {order}: {ended} process{(ended == 1 ? "" : "es")} of its nst agent ended, its tab closed"
+                + (tree is null ? "" : why is null ? $", its worktree {tree} removed" : $", its worktree {tree} stays: {why}"));
+        }
+        if (OperatingSystem.IsWindows()) notes.AddRange(WorkerGate.DropOrder(order));
+        return notes;
+    }
+
+    /// <summary>Appends to o's result document, made when it is missing, a ## 남은 worktree section naming each worktree of o's workers
+    /// that stayed with why, one a line, so the reader knows what is left to clear; none is no section.</summary>
+    public static void LeftWorkers(OrderRecord o, IReadOnlyList<(string Tree, string Why)> kept)
+    {
+        if (kept.Count == 0 || (o.Report ?? o.Document) is not { Length: > 0 } document || Path.GetDirectoryName(document) is not { } dir || !Directory.Exists(dir)) return;
+        var text = new StringBuilder("\n\n## 남은 worktree\n\n");
+        foreach (var (tree, why) in kept) text.Append(tree).Append(": ").Append(why).Append('\n');
+        try { File.AppendAllText(document, text.ToString(), new UTF8Encoding(false)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Ends, with every process under it, the nst agent whose command line names session id, the one a worker's tab runs, so
+    /// its claude ends too; returns how many such agents it ended.</summary>
+    static int EndAgent(string id)
+    {
+        if (!OperatingSystem.IsWindows()) return 0;
+        var ended = 0;
+        foreach (var p in Process.GetProcesses())
+            using (p)
+            {
+                try
+                {
+                    if (p.Id == Environment.ProcessId) continue;
+                    var line = UnityActions.CommandLine(p.Id);
+                    if (!line.Contains(id, StringComparison.OrdinalIgnoreCase) || !line.Contains(" agent ", StringComparison.OrdinalIgnoreCase)) continue;
+                    p.Kill(entireProcessTree: true);
+                    p.WaitForExit(10000);
+                    ended++;
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            }
+        return ended;
     }
 
     /// <summary>Writes record r, whole; false when the disk took nothing.</summary>
@@ -59,7 +143,7 @@ public static class OrcaWorkerRecords
             {
                 ["label"] = r.Label, ["handle"] = r.Handle, ["session"] = r.Session, ["worktree"] = r.Worktree, ["task"] = r.Task,
                 ["parent"] = r.Parent, ["started"] = r.Started.ToString("O", CultureInfo.InvariantCulture), ["delivered"] = r.Delivered,
-                ["ownerPid"] = r.OwnerPid, ["ownerStarted"] = r.OwnerStarted.ToString("O", CultureInfo.InvariantCulture), ["line"] = r.Line,
+                ["ownerPid"] = r.OwnerPid, ["ownerStarted"] = r.OwnerStarted.ToString("O", CultureInfo.InvariantCulture), ["line"] = r.Line, ["order"] = r.Order,
             };
             var next = $"{file}.{Guid.NewGuid():N}.partial";
             File.WriteAllText(next, o.ToJsonString(), new UTF8Encoding(false));
@@ -79,8 +163,9 @@ public static class OrcaWorkerRecords
                 DateTimeOffset.TryParse(Text(name), CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : DateTimeOffset.MinValue;
             var delivered = o["delivered"] is JsonValue d && d.TryGetValue<bool>(out var yes) && yes;
             var pid = o["ownerPid"] is JsonValue p && p.TryGetValue<int>(out var n) ? n : 0;
+            var order = o["order"] is JsonValue w && w.TryGetValue<long>(out var id) ? id : 0;
             return new(Text("label") ?? "", Text("handle") ?? "", Text("session") ?? "", Text("worktree"), Text("task") ?? "", Text("parent") ?? "",
-                Time("started"), delivered, pid, Time("ownerStarted"), Text("line"));
+                Time("started"), delivered, pid, Time("ownerStarted"), Text("line"), order);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
     }

@@ -59,8 +59,9 @@ public sealed class WorkerGate
 
     /// <summary>Starts worker label now with launch, returning what launch returns, when the cap has room and no worker waits before it;
     /// else queues it and returns at once what the worker call answers: its place in the queue. A queued launch runs on a thread of its
-    /// own once its turn comes; when it fails, deliver gets a line saying why.</summary>
-    public string Enter(string label, Func<string> launch, Action<string> deliver)
+    /// own once its turn comes; when it fails, deliver gets a line saying why. order, the order the hiring main works on, 0 when none
+    /// is known, goes on the ticket, so DropOrder takes the ticket back when that order is cancelled or ends.</summary>
+    public string Enter(string label, Func<string> launch, Action<string> deliver, long order = 0)
     {
         int place, running, cap;
         using (Hold())
@@ -79,7 +80,9 @@ public sealed class WorkerGate
                 // ticket without the launch behind it.
                 lock (queueGate)
                 {
-                    Write(Path.Combine(folder, $"wait-{DateTime.UtcNow.Ticks.ToString("D19", CultureInfo.InvariantCulture)}-{label}.json"), Own(label, ""));
+                    var ticket = Own(label, "");
+                    ticket["order"] = order;
+                    Write(Path.Combine(folder, $"wait-{DateTime.UtcNow.Ticks.ToString("D19", CultureInfo.InvariantCulture)}-{label}.json"), ticket);
                     var (queue, polling) = queues.GetOrAdd(key, _ => (new Queue<Queued>(), false));
                     queue.Enqueue(new(label, launch, deliver));
                     if (!polling)
@@ -122,6 +125,16 @@ public sealed class WorkerGate
         {
             Thread.Sleep(PollMs);
             var started = new List<Queued>();
+            var dropped = new List<Queued>();
+            void Tell()
+            {
+                foreach (var q in dropped)
+                {
+                    try { q.Deliver($"nst: the queued worker {q.Label} for {main} was dropped before it started, since the order it was hired for was cancelled or ended, so its task was not done"); }
+                    catch (Exception) { }
+                }
+                dropped.Clear();
+            }
             try
             {
                 using (Hold())
@@ -138,6 +151,9 @@ public sealed class WorkerGate
                             Delete(t.File);
                             tickets.Remove(t);
                         }
+                        // A queued launch whose ticket is gone, taken back by DropOrder when its order was cancelled or ended, never starts.
+                        var held = tickets.Where(t => t.Pid == Environment.ProcessId).Select(t => t.Label).ToHashSet(StringComparer.Ordinal);
+                        dropped.AddRange(queue.Where(q => !held.Contains(q.Label)));
                         foreach (var t in tickets.Take(Math.Max(0, room)))
                         {
                             if (t.Pid != Environment.ProcessId || !mine.TryGetValue(t.Label, out var q)) continue;
@@ -145,11 +161,12 @@ public sealed class WorkerGate
                             WriteSlot(t.Label, "");
                             started.Add(q);
                         }
-                        var left = new Queue<Queued>(queue.Where(q => !started.Contains(q)));
+                        var left = new Queue<Queued>(queue.Where(q => !started.Contains(q) && !dropped.Contains(q)));
                         queues[key] = (left, left.Count > 0);
                         if (left.Count == 0)
                         {
                             Run(started);
+                            Tell();
                             return;
                         }
                     }
@@ -158,6 +175,7 @@ public sealed class WorkerGate
             // A step that failed is tried again on the next; nothing here may end the process the poller runs in.
             catch (Exception) { }
             Run(started);
+            Tell();
         }
     }
 
@@ -257,6 +275,45 @@ public sealed class WorkerGate
     {
         try { File.Delete(file); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Takes back every waiting ticket of order, of every repository's gate, under that gate's mutex, so the queued worker it
+    /// stands for never starts: the poller of the process that queued it sees its ticket gone and tells its main so. Returns a line per
+    /// ticket taken back.</summary>
+    public static IReadOnlyList<string> DropOrder(long order)
+    {
+        var notes = new List<string>();
+        if (order <= 0) return notes;
+        var root = Path.Combine(Path.GetDirectoryName(Settings.Full(Settings.Value("MachineFile")))!, "worker-gate");
+        if (!Directory.Exists(root)) return notes;
+        foreach (var gate in Directory.EnumerateDirectories(root))
+        {
+            var name = Path.GetFileName(gate);
+            if (name.Length < 13) continue;
+            var mutex = new Mutex(false, @"Local\nst-worker-gate-" + name[^12..]);
+            try
+            {
+                try { if (!mutex.WaitOne(MutexMs)) continue; }
+                catch (AbandonedMutexException) { }
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(gate, "wait-*.json"))
+                    {
+                        try
+                        {
+                            if (Settings.Json(File.ReadAllText(file)) is not JsonObject o || o["order"] is not JsonValue v || !v.TryGetValue<long>(out var of) || of != order) continue;
+                            var label = o["label"] is JsonValue l && l.TryGetValue<string>(out var s) ? s : Path.GetFileName(file);
+                            File.Delete(file);
+                            notes.Add($"the queued worker {label} of order {order} was taken out of the worker queue of {name[..^13]} before it started");
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
+                    }
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+            finally { mutex.Dispose(); }
+        }
+        return notes;
     }
 
     /// <summary>Holds the repository's mutex, so two processes never admit a worker into the same free slot.</summary>

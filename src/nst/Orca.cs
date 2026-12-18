@@ -545,7 +545,9 @@ public static class OrcaWorkers
     /// <summary>A consumer main's worker: a new worktree of folder's repository from the commit folder stands on, a child of the
     /// repository's own checkout, with the worker's tab in it; once the worker answered and its tab closed, the empty shell tabs in the
     /// worktree close and the worktree is removed when git status shows it clean, else kept with its uncommitted files named.</summary>
-    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, string session, string parent)
+    /// <remarks>order is the order the main works on when it hires the worker, 0 when none is known, kept with the worker so the order's
+    /// cancel or end ends it.</remarks>
+    public static string Consumers(IOrca orca, OrcaTabs tabs, string folder, string task, bool research, int resultMs, Action<string> deliver, string session, string parent, long order = 0)
     {
         var main = OrcaPlaces.Checkout(folder) ?? throw new InvalidOperationException($"{folder} is in no git repository, so no worktree can be made for its worker");
         var label = Label(OrcaWorkerRecords.WorkerLead[..^1]);
@@ -565,10 +567,10 @@ public static class OrcaWorkers
                 try { return OrcaWorktrees.Leave(orca, tree); }
                 finally { gate?.Release(label); }
             }
-            try { return Run(tabs, tree, label, told, research, resultMs, deliver, Cleared, session, parent, tree); }
+            try { return Run(tabs, tree, label, told, research, resultMs, deliver, Cleared, session, parent, tree, order); }
             catch (InvalidOperationException) { OrcaWorktrees.Remove(orca, tree); throw; }
         }
-        return gate is null ? Launch() : gate.Enter(label, Launch, deliver);
+        return gate is null ? Launch() : gate.Enter(label, Launch, deliver, order);
     }
 
     /// <summary>Opens the worker tab label in place, hands it task, and returns what the caller's worker call answers; after the answer,
@@ -576,10 +578,10 @@ public static class OrcaWorkers
     /// session for parent, the label of the main that hires it, is written before the tab opens and dropped once the line is delivered,
     /// so a sweep delivers the line and clears the tab when this process ends first.</summary>
     static string Run(OrcaTabs tabs, string place, string label, string task, bool research, int resultMs, Action<string> deliver, Func<string?>? after,
-        string session, string parent, string? tree)
+        string session, string parent, string? tree, long order = 0)
     {
         var id = Guid.NewGuid().ToString();
-        var record = OrcaWorkerRecords.New(label, id, tree, task, parent);
+        var record = OrcaWorkerRecords.New(label, id, tree, task, parent, order);
         var kept = OrcaWorkerRecords.Put(session, record);
         OrcaAgent agent;
         try { agent = tabs.Start(place, label, research ? AgentPanes.ResearchWorkerRole : AgentPanes.WorkerRole, id); }
@@ -612,7 +614,7 @@ public static class OrcaWorkers
 /// <summary>The producer main's side of the sessions in Orca: each journaled order goes to the consumer main of the order's repository,
 /// opened under the repository's own checkout when none is up, and the order is done when that main tells the producer the order's
 /// result document.</summary>
-public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries, Func<IReadOnlyList<string>>? sweep = null)
+public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, Action<string> tell, int tries, Func<IReadOnlyList<string>>? sweep = null, string? session = null)
 {
     /// <summary>When the worker records were last swept.</summary>
     DateTime swept = DateTime.MinValue;
@@ -778,6 +780,21 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
             journal.Put(r with { State = OrderState.Done, Report = line, Result = text.Length > 4000 ? text[..4000] + " ..." : text, Reported = true });
             // The worktrees its workers left go on the chain's next step, a second from now, not SweepMs later.
             swept = DateTime.MinValue;
+            // A worker the main hired for the order and that still runs ends with it, on a thread of its own, so the inbox goes on.
+            if (session is { } of)
+            {
+                var done = r with { Report = line };
+                new Thread(() =>
+                {
+                    try
+                    {
+                        var kept = new List<(string Tree, string Why)>();
+                        foreach (var note in OrcaWorkerRecords.EndOrder(orca, of, done.Id, kept)) tell($"nst: order {done.Id} is done, so nst ended {note}");
+                        OrcaWorkerRecords.LeftWorkers(done, kept);
+                    }
+                    catch (Exception) { }
+                }) { IsBackground = true, Name = $"order {done.Id} workers" }.Start();
+            }
         }
     }
 }

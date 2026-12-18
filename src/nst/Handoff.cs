@@ -568,7 +568,14 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
     }
 
     [NstAction("order-again", "hand order id out again, as a new try of the same order: a left order, or a failed one that ended with no result, such as one whose consumer main tab closed before it told; a done or cancelled order, or one still queued or out with a consumer, is refused", 3)]
-    public static int Again(TextWriter output, string id) => Again(output, Journal(), id);
+    public static int Again(TextWriter output, string id)
+    {
+        var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
+        var journal = new OrderJournal(OrderJournal.Of(session));
+        // A worker an earlier try of the order hired and that still runs ends before the new try is queued, so the two never work at once.
+        if (journal.Records().FirstOrDefault(x => x.Id.ToString(CultureInfo.InvariantCulture) == id.Trim()) is { } r && Again(r)) EndWorkers(output, session, journal, id, "handed out again as a new try");
+        return Again(output, journal, id);
+    }
 
     /// <summary>Whether order r may be handed again: a left order, or a failed one that ended with no result document.</summary>
     public static bool Again(OrderRecord r) => r.State == OrderState.Left || r.State == OrderState.Failed && r.Report is null;
@@ -588,11 +595,34 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         return 0;
     }
 
-    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that waits behind the order it works on is cancelled in the journal and the main is sent the cancel notice too, since its line may already be in the main's session, and a line of it not handed yet is skipped; the one it works on is cancelled by the notice to stop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin", 3)]
+    [NstAction("order-cancel", "cancel order id for reason, so it is never handed out again; a done order stays done; an order still queued is cancelled in the journal alone; an order out with a consumer tab of its own has that consumer ended first, its tab closed and the claude in it with it, and is cancelled only once the tab is gone; an order handed to a repository's consumer main never closes that main while another order stands on it: one that waits behind the order it works on is cancelled in the journal and the main is sent the cancel notice too, since its line may already be in the main's session, and a line of it not handed yet is skipped; the one it works on is cancelled by the notice to stop that work and go on with its next order, its tab closed only when no other order stands on it; each case prints what it did; then it prints, and keeps for order-status, what the consumer had committed since it was handed the order, on which branch and which commits are already on origin, so you know what to take back, since nst reverts nothing; the chat tab's handoff then removes its worktree as a finished worker's, when it holds no uncommitted change and no commit missing from origin; every worker a consumer main hired for the order ends with it, as when the order ends done or is handed again: its nst agent, the claude in its tab and the hidden Unity editor nst started in its worktree end, its tab closes and a waiting one leaves the worker queue, and a worktree of it that holds work stays, printed and named under ## 남은 worktree in the order's result document", 3)]
     public static int Cancel(TextWriter output, string id, string reason)
     {
         var session = AgentPanes.SessionName(AgentPanes.Home(Settings.Machine(), Environment.CurrentDirectory));
-        return Cancel(output, new OrderJournal(OrderJournal.Of(session)), id, reason, label => EndConsumer(session, label), ConsumerWork.Of, (label, text) => SendMain(session, label, text));
+        var journal = new OrderJournal(OrderJournal.Of(session));
+        var code = Cancel(output, journal, id, reason, label => EndConsumer(session, label), ConsumerWork.Of, (label, text) => SendMain(session, label, text));
+        if (code == 0) EndWorkers(output, session, journal, id, "cancelled");
+        return code;
+    }
+
+    /// <summary>Ends every worker a consumer main hired for order id of journal, now doing, such as cancelled: its nst agent, the claude
+    /// in its tab and the hidden Unity editor nst started in its worktree end and its tab closes, and its waiting ticket leaves the
+    /// worker queue; a worktree that holds work stays, named in output and in the order's result document under ## 남은 worktree.</summary>
+    static void EndWorkers(TextWriter output, string session, OrderJournal journal, string id, string doing)
+    {
+        if (!long.TryParse(id.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var order)) return;
+        var kept = new List<(string Tree, string Why)>();
+        IReadOnlyList<string> notes;
+        try { notes = OrcaWorkerRecords.EndOrder(OrcaCli.Of(Settings.Machine()), session, order, kept); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            output.WriteLine($"order [{order}]: nst could not end the workers hired for it: {ChatWindow.Line(e.Message)}");
+            return;
+        }
+        if (notes.Count == 0) output.WriteLine($"order [{order}]: no worker hired for it was still out");
+        foreach (var note in notes) output.WriteLine($"order [{order}]: it is {doing}, so nst ended {ChatWindow.Line(note)}");
+        foreach (var (tree, why) in kept) output.WriteLine($"order [{order}]: the worktree {tree} of its worker stays: {ChatWindow.Line(why)}; it is named under ## 남은 worktree in its result document");
+        if (journal.Records().FirstOrDefault(x => x.Id == order) is { } r) OrcaWorkerRecords.LeftWorkers(r, kept);
     }
 
     /// <summary>Marks order id of journal Cancelled for reason, with no consumer to end; refused for a done order.</summary>

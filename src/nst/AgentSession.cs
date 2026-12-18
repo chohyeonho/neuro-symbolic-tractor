@@ -495,7 +495,7 @@ public static partial class AgentSession
         var mains = new OrcaTabs(orca, session, OrcaTabs.Program(machine), files, startMs);
         // A worker whose main's process ended while it worked, and a consumer worker's tab no record names, are cleared on the chain's steps.
         var chain = new OrcaChain(orca, mains, new OrderJournal(OrderJournal.Of(session)), take,
-            Settings.Positive("OrderHandTries"), () => OrcaWorkerRecords.FromProducer(orca, files, session, mains, take));
+            Settings.Positive("OrderHandTries"), () => OrcaWorkerRecords.FromProducer(orca, files, session, mains, take), session);
         new Thread(() =>
         {
             while (true)
@@ -537,7 +537,9 @@ public static partial class AgentSession
             try { OrcaWorkerRecords.Sweep(orca, files, session, p => p == parent, p => p == parent ? deliver : null); }
             catch (Exception) { }
         }) { IsBackground = true, Name = "worker records" }.Start();
-        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent);
+        // The worker belongs to the order the main works on when it hires it, so that order's cancel or end ends the worker too.
+        return (place, task, research) => OrcaWorkers.Consumers(orca, workers, place, task, research, Settings.Positive("OrderResultMs"), deliver, session, parent,
+            OrcaWorkerRecords.OrderOf(session, parent));
     }
 
     /// <summary>Whether folder is a repository's own checkout and not a worktree of it: its root's .git is a folder.</summary>
