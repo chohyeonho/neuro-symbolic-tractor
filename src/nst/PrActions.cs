@@ -8,7 +8,7 @@ namespace Nst;
 /// <summary>The pull request actions, so the producer takes a purpose branch to a merged PR on its own and the owner's only part is
 /// one tick before its draft opens: draft-request asks for that tick in his decision list, his tick opens the draft when settle or
 /// settle-ticked drops the entry, review asks the reviewer program for a round and reads it back, findings answers each finding,
-/// merge leaves the merge comment and merges, close closes, and pr-check runs the PR check.</summary>
+/// merge leaves the merge comment and merges, close closes, pr-reopen reopens a closed one, and pr-check runs the PR check.</summary>
 /// <remarks>There is no action that opens a draft: the open option of a draft request, ticked in his list, is the only path. Every
 /// program runs with its flags fixed here, filled only from the action's inputs, in the current folder, with no shell. gh runs as
 /// the owner's account, except the reviewer program, which runs under the reviewer account's gh config.</remarks>
@@ -269,6 +269,60 @@ public static class PrActions
         output.WriteLine(code == 0 ? $"nst closed PR {pr}{(branch.Length > 0 ? " and deleted its branch" : "")}" : $"gh did not close PR {pr}: {ChatWindow.Line(said)}");
         return code;
     }
+
+    [NstAction("pr-reopen", "reopen closed pull request pr of the current folder's repository, as when it was closed before he asked for it merged: its state is read first, a merged PR refused in one line, an open one named as open and nothing done, ending 0; a closed one is reopened as the owner's account, as close runs gh, and reason, why, posted on it as a comment; when the reopen fails and the PR's head branch is gone from origin, that branch is made again on origin at the PR's head commit, which the output says, and the reopen tried again, unless that commit is not on origin or the head lies in a fork, said with why; prints the PR's number, title, its state after and the comment's address", 3)]
+    public static int PrReopen(TextWriter output, string pr, string reason)
+    {
+        if (!IsNumber(pr)) { output.WriteLine($"nst: pr is {pr}: give the pull request's number"); return 1; }
+        if (reason.Trim().Length == 0) { output.WriteLine("nst: give the reason, which becomes the comment on the reopened PR"); return 1; }
+        return Reopen(output, pr, reason.Trim(), Gh);
+    }
+
+    /// <summary>pr-reopen's work, with gh given, in order that a check answers for gh: a merged PR is refused and calls nothing
+    /// more, an open one is left as it is, a closed one is reopened, its head branch made again on origin at its head commit when
+    /// the reopen failed for want of it, and reason posted as a comment once it is open.</summary>
+    public static int Reopen(TextWriter output, string pr, string reason, Func<IReadOnlyList<string>, (int Code, string Text)> gh)
+    {
+        var read = gh(["pr", "view", pr, "--json", "number,title,state,headRefName,headRefOid,isCrossRepository,url"]);
+        if (read.Code != 0) { output.WriteLine($"gh could not read PR {pr}: {ChatWindow.Line(read.Text)}"); return 1; }
+        if (Parse(read.Text) is not JsonObject view) { output.WriteLine($"gh pr view printed no object for PR {pr}"); return 1; }
+        var (title, state) = (Text(view["title"]), Text(view["state"]));
+        switch (state)
+        {
+            case "MERGED": output.WriteLine($"nst: PR {pr} ({title}) is merged already, and a merged PR is not reopened"); return 1;
+            case "OPEN": output.WriteLine($"PR {pr} ({title}) is open already: nothing done"); return 0;
+            case "CLOSED": break;
+            default: output.WriteLine($"nst: PR {pr} ({title}) is {state}: only a closed PR is reopened"); return 1;
+        }
+        var reopened = gh(["pr", "reopen", pr]);
+        if (reopened.Code != 0)
+        {
+            var failed = ChatWindow.Line(reopened.Text);
+            var (branch, head) = (Text(view["headRefName"]), Text(view["headRefOid"]));
+            if (view["isCrossRepository"] is JsonValue fork && fork.ToString() == "true")
+            { output.WriteLine($"gh did not reopen PR {pr}: {failed}; its head lies in a fork, so nst does not make its branch {branch} again"); return 1; }
+            var named = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
+            if (named.Code != 0) { output.WriteLine($"gh did not reopen PR {pr}: {failed}; gh could not name the repository: {ChatWindow.Line(named.Text)}"); return 1; }
+            var repo = named.Text.Trim();
+            if (gh(["api", $"repos/{repo}/git/ref/heads/{branch}"]).Code == 0)
+            { output.WriteLine($"gh did not reopen PR {pr}, though its branch {branch} is on origin: {failed}"); return 1; }
+            if (head.Length == 0 || gh(["api", $"repos/{repo}/commits/{head}", "--jq", ".sha"]).Code != 0)
+            { output.WriteLine($"gh did not reopen PR {pr}: {failed}; its branch {branch} is gone from origin, and its head commit {Short(head)} is not on origin, so nst does not make the branch again"); return 1; }
+            var made = gh(["api", "-X", "POST", $"repos/{repo}/git/refs", "-f", $"ref=refs/heads/{branch}", "-f", $"sha={head}"]);
+            if (made.Code != 0) { output.WriteLine($"gh did not reopen PR {pr}: {failed}; nor could it make its branch {branch} again at {Short(head)}: {ChatWindow.Line(made.Text)}"); return 1; }
+            output.WriteLine($"nst made the PR's branch {branch} again on origin at its head commit {Short(head)}, since it was gone");
+            reopened = gh(["pr", "reopen", pr]);
+            if (reopened.Code != 0) { output.WriteLine($"gh did not reopen PR {pr} with its branch back: {ChatWindow.Line(reopened.Text)}"); return 1; }
+        }
+        var comment = gh(["pr", "comment", pr, "--body", reason]);
+        var now = gh(["pr", "view", pr, "--json", "state", "--jq", ".state"]);
+        output.WriteLine($"PR {pr}: {title}");
+        output.WriteLine($"state: {(now.Code == 0 ? now.Text.Trim() : "unread: " + ChatWindow.Line(now.Text))}");
+        output.WriteLine(comment.Code == 0 ? $"comment: {comment.Text.Trim()}" : $"comment: gh did not post it: {ChatWindow.Line(comment.Text)}");
+        return comment.Code;
+    }
+
+    static JsonNode? Parse(string text) { try { return JsonNode.Parse(text); } catch (System.Text.Json.JsonException) { return null; } }
 
     [NstAction("pr-check", "run the PR check in the current folder's repository and print what it found, one finding a line, exiting 1 when there is any: pr is a pull request's number, or several as 12,13, read from GitHub with its CI; or base...head, two refs, checked without GitHub against body, the PR body's file, skipping CI and comments; judge, as --judge, asks Jev in Blk about each pair of tests where one holds every call and assertion of the other, and drops the pairs it judges to guard different behaviour", 3)]
     public static int PrCheck(TextWriter output, string pr, string judge = "", string body = "")

@@ -112,6 +112,8 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
                 return 1;
             }
             if (aside is not null) TryDelete(aside);
+            foreach (var line in Prune(bin)) output.WriteLine(line);
+            foreach (var line in SweepExtractions()) output.WriteLine(line);
         }
         finally
         {
@@ -140,6 +142,59 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
         if (held is null) return;
         try { foreach (var old in Directory.GetFiles(Path.GetDirectoryName(exe)!, Path.GetFileName(exe) + ".old-*")) TryDelete(old); }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>How many of the nst exes installs replaced are kept beside nst.exe as nst.exe.bak-HHmm, newest first.</summary>
+    const int Backups = 5;
+
+    /// <summary>Deletes all but the Backups newest backups an install keeps in bin, so going back stays one rename while the backups,
+    /// one per install, never fill the disk; returns a line saying how many went, or none when none did. Only nst.exe.bak-* is
+    /// touched, never a copy named otherwise by hand.</summary>
+    static IReadOnlyList<string> Prune(string bin)
+    {
+        var old = new DirectoryInfo(bin).GetFiles(ExeName + ".bak-*").OrderByDescending(f => f.LastWriteTimeUtc).Skip(Backups).ToList();
+        var gone = 0;
+        foreach (var f in old)
+            try { f.Delete(); gone++; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return gone == 0 ? [] : [$"deleted {gone} older backups {ExeName}.bak-* in {bin}, keeping the {Backups} newest"];
+    }
+
+    /// <summary>How old a folder of the single-file extraction must be before the sweep tries it, so a start extracting now is left alone.</summary>
+    static readonly TimeSpan ExtractionAge = TimeSpan.FromMinutes(10);
+
+    /// <summary>Deletes the folders the .NET host extracted older nst exes into, under DOTNET_BUNDLE_EXTRACT_BASE_DIR or the temp
+    /// folder's .net, nst: one per exe installed, each the size of nst, which no install removed. A folder goes only when it can be
+    /// renamed aside first, which Windows refuses while any process has a file of it loaded or open, so the folder a running nst or
+    /// session loads from stays; the newest stays too, as the exe just installed was started from it. An exe that starts later from
+    /// a folder gone extracts it again. Returns a line saying how many went and how many stayed in use.</summary>
+    static IReadOnlyList<string> SweepExtractions()
+    {
+        if (!OperatingSystem.IsWindows()) return [];
+        var at = Environment.GetEnvironmentVariable("DOTNET_BUNDLE_EXTRACT_BASE_DIR") is { Length: > 0 } b ? b : Path.Combine(Path.GetTempPath(), ".net");
+        var root = new DirectoryInfo(Path.Combine(at, Path.GetFileNameWithoutExtension(ExeName)));
+        if (!root.Exists) return [];
+        var (gone, used) = (0, 0);
+        try
+        {
+            var all = root.GetDirectories().OrderByDescending(d => d.LastWriteTimeUtc).ToList();
+            var newest = all.FirstOrDefault(d => !d.Name.EndsWith(".gone", StringComparison.Ordinal));
+            foreach (var dir in all.Where(d => d != newest))
+            {
+                var aside = dir.FullName.EndsWith(".gone", StringComparison.Ordinal) ? dir.FullName : null;
+                if (aside is null)
+                {
+                    if (DateTime.UtcNow - dir.CreationTimeUtc < ExtractionAge) continue;
+                    aside = $"{dir.FullName}.{Guid.NewGuid():N}.gone";
+                    try { Directory.Move(dir.FullName, aside); }
+                    catch (Exception x) when (x is IOException or UnauthorizedAccessException) { used++; continue; }
+                }
+                try { Directory.Delete(aside, recursive: true); gone++; }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return gone == 0 ? [] : [$"deleted {gone} folders older nst exes were extracted into under {root.FullName}, leaving {used} a running nst loads from and the newest"];
     }
 
     const string HoldName = ".nst-install";
