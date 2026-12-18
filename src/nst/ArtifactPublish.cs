@@ -201,6 +201,7 @@ public static partial class ArtifactPublish
             }
         }
         if (assets.Count > 0) output.WriteLine($"{Upload} calls: {run.Calls.Count(c => c.Action == Upload)} for {assets.Count} pictures; ids returned: {(run.Blobs.Count > 0 ? string.Join(", ", run.Blobs) : "none read")}");
+        foreach (var line in Refusals(run.Refused, assets.Keys)) output.WriteLine(line);
         if (left > 0) output.WriteLine($"nst: {left} asset placeholders were not replaced by an uploaded /_blob/ id in the staging pages, so this publish counts as failed");
         if (failed is not null) { output.WriteLine($"nst: {failed}"); if (run.Calls.Any(c => c.Action == "publish")) output.WriteLine("a publish call was made before it stopped; look at it on claude.ai"); return 1; }
         if (run.Calls.Count == 0)
@@ -293,8 +294,8 @@ public static partial class ArtifactPublish
         var pictures = new StringBuilder();
         if (assets is { Count: > 0 })
         {
-            pictures.AppendLine($"   Before you publish: some pages write a picture as src=\"asset:<path>\", a placeholder that the published page cannot show. For each picture below, once each even when several pages name it, call {upload} on the artifact you publish to, giving the file {root}<path> as its schema asks, and read the /_blob/<32 hex digits> id its result gives.");
-            pictures.AppendLine($"   Then, with Edit, in each page listed under that picture, in this folder {root} alone, replace every src=\"asset:<path>\" with src=\"/_blob/<that id>\", nothing else changed. Edit no other file and nothing outside this folder. When an upload fails, publish nothing and say so. Publish only once no page holds asset:, the pages as you edited them; the pictures themselves are not among the files to publish.");
+            pictures.AppendLine($"   Before you publish: some pages write a picture as src=\"asset:<path>\", a placeholder that the published page cannot show. For each picture below call {upload} on the artifact you publish to, one call per picture, its files holding that one file {root}<path> alone as its schema asks, never two pictures in one call and never the same picture twice, even when several pages name it, one call after another, and read the /_blob/<32 hex digits> id its result gives.");
+            pictures.AppendLine($"   Then, with Edit, in each page listed under that picture, in this folder {root} alone, replace every src=\"asset:<path>\" with src=\"/_blob/<that id>\", nothing else changed. Edit no other file and nothing outside this folder. When an upload fails, such as for a size or count limit, still upload each other picture and replace its placeholders, leave the failed picture's src=\"asset:<path>\" as it is, publish nothing, and say which picture failed with its error word for word. Publish only once no page holds asset:, the pages as you edited them; the pictures themselves are not among the files to publish.");
             foreach (var (path, pages) in assets) pictures.AppendLine($"   - {path}, in {string.Join(", ", pages)}");
         }
         var where = url.Length == 0
@@ -425,14 +426,16 @@ public static partial class ArtifactPublish
         if (ask < 2) return null;
         // Claude Code draws the question as a Tool use line, the call's header (the tool's title, such as Claude Artifacts — Upload files
         // to this artifact Tool: (MCP), or server - upload_asset(...)), its inputs between dashed rules, then About the ... and its description.
+        // A question taller than the screen has its top scrolled off, the Tool use line first, as six pictures in one call did (order
+        // 248): then the header is the last line before the question that names the upload's title with Tool, and the inputs after it
+        // are all on the screen still; with no such line nothing is answered.
         var use = lines.FindLastIndex(ask - 1, l => l == "Tool use");
-        if (use < 0) return null;
-        var head = lines.FindIndex(use + 1, l => l.Length > 0);
-        if (head < 0 || head >= ask) return null;
+        var head = use < 0 ? -1 : lines.FindIndex(use + 1, l => l.Length > 0);
+        if (head < 0 || head >= ask || !Header(lines[head], server))
+            head = lines.FindLastIndex(ask - 1, l => TitleLine().IsMatch(l));
+        if (head >= 0 && !lines[head].Contains("(MCP)", StringComparison.Ordinal) && !(head + 1 < ask && lines[head + 1].StartsWith("(MCP)", StringComparison.Ordinal))) head = -1;
+        if (head < 0) return null;
         var header = lines[head];
-        var named = header.Contains(server, StringComparison.OrdinalIgnoreCase) || header.Contains(server.Replace('-', ' '), StringComparison.OrdinalIgnoreCase);
-        var upload = header.Contains(Upload, StringComparison.Ordinal) || UploadTitle().IsMatch(header);
-        if (!named || !upload || !header.Contains("(MCP)", StringComparison.Ordinal)) return null;
         var about = lines.FindIndex(head + 1, ask - head - 1, l => l.StartsWith("About the", StringComparison.Ordinal));
         var end = about < 0 ? ask : about;
         var call = string.Concat(lines.Skip(head + 1).Take(end - head - 1).Where(l => !DashLine().IsMatch(l)));
@@ -451,9 +454,19 @@ public static partial class ArtifactPublish
         return header + " " + call;
     }
 
+    /// <summary>Whether line is the header of an upload's question: it names the server, the upload by its name or title, and (MCP).</summary>
+    static bool Header(string line, string server) =>
+        (line.Contains(server, StringComparison.OrdinalIgnoreCase) || line.Contains(server.Replace('-', ' '), StringComparison.OrdinalIgnoreCase))
+        && (line.Contains(Upload, StringComparison.Ordinal) || UploadTitle().IsMatch(line)) && line.Contains("(MCP)", StringComparison.Ordinal);
+
     /// <summary>The title Claude Code shows for the claude-artifacts upload tool in its question, Upload files to this artifact.</summary>
     [GeneratedRegex(@"\bUpload files to this artifact\b", RegexOptions.CultureInvariant)]
     private static partial Regex UploadTitle();
+
+    /// <summary>The header line of the upload's question with its start cut or wrapped away, as ... Upload files to this artifact Tool: (MCP):
+    /// the title, then Tool, and no other text after it but (MCP).</summary>
+    [GeneratedRegex(@"\bUpload files to this artifact\s+Tool:?\s*(?:\(MCP\))?\s*$", RegexOptions.CultureInvariant)]
+    private static partial Regex TitleLine();
 
     /// <summary>A line of a question that is only a rule, dashes of any kind.</summary>
     [GeneratedRegex(@"^[\s─━╌╍┄┅┈┉\-]*$", RegexOptions.CultureInvariant)]
@@ -466,6 +479,34 @@ public static partial class ArtifactPublish
     /// <summary>The name of a tool other than an upload, as a question's block would show one: Bash, Edit, Write, Read or another call.</summary>
     [GeneratedRegex(@"\b(?:Bash|Edit|Write|Read|WebFetch|NotebookEdit|delete_\w+|publish_\w+|db_\w+)\s*\(", RegexOptions.CultureInvariant)]
     private static partial Regex OtherTool();
+
+    /// <summary>One line per refused upload: the picture its input named, of pictures, and the limit its error states, a size or a count,
+    /// or the error's words whole when they state no number of one; its placeholder stays, so the publish counts as failed.</summary>
+    internal static IEnumerable<string> Refusals(IEnumerable<(string Input, string Error)> refused, IEnumerable<string> pictures)
+    {
+        foreach (var (input, error) in refused)
+        {
+            static string Json(string s) => JsonValue.Create(s).ToJsonString().Trim('"');
+            var picture = pictures.FirstOrDefault(p => input.Contains(p, StringComparison.Ordinal) || input.Contains(Json(p), StringComparison.Ordinal))
+                ?? pictures.FirstOrDefault(p => input.Contains(Json(Path.GetFileName(p)), StringComparison.Ordinal) || input.Contains(Path.GetFileName(p), StringComparison.Ordinal))
+                ?? (input.Length > 200 ? input[..200] + "..." : input);
+            var limits = LimitIn().Matches(error).Select(m => m.Value.Trim()).Distinct().ToList();
+            var words = error.ReplaceLineEndings(" ").Trim();
+            yield return limits.Count > 0
+                ? $"nst: {Upload} refused {picture}: limit {string.Join(", ", limits)}; its placeholder stays, so this publish fails"
+                : $"nst: {Upload} refused {picture}: {(words.Length > 0 ? words : "no error text")}; its placeholder stays, so this publish fails";
+        }
+    }
+
+    /// <summary>A limit an upload's error states: a size such as 2 MB or 5242880 bytes, or a count such as 4 files.</summary>
+    [GeneratedRegex(@"\b\d+(?:[.,]\d+)?\s*(?:[KMGT]i?B|bytes?|files?|images?|assets?|pictures?)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex LimitIn();
+
+    /// <summary>The text of a tool result's content, a string or text parts, on one line.</summary>
+    static string ResultText(JsonNode? content) =>
+        content is JsonValue v && v.TryGetValue<string>(out var s) ? s
+        : content is JsonArray parts ? string.Join(' ', parts.OfType<JsonObject>().Select(p => Text(p, "text")).Where(t => t.Length > 0))
+        : content?.ToJsonString() ?? "";
 
     /// <summary>The one line typed first: read the brief at file and do it, with no double quote, which the shell line refuses.</summary>
     static string First(string file) => $"Read the file {file.Replace('\\', '/')} and do exactly what it says.";
@@ -513,14 +554,15 @@ public static partial class ArtifactPublish
 
     /// <summary>What a run's stream shows: the tools it loaded, the Artifact calls it made, the artifact addresses and slugs their results
     /// named, and its final reply.</summary>
-    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, string Result, string Made = "");
+    sealed record Seen(List<string> Loaded, List<Call> Calls, List<string> Urls, List<string> Slugs, List<string> Created, List<string> Blobs, List<(string Input, string Error)> Refused, string Result, string Made = "");
 
     /// <summary>Reads the stream-json lines of a run: the init event's tools, each tool_use of tool, the addresses and slugs in the
     /// results of those calls, and the result event's text.</summary>
     static Seen Read(string text, string tool)
     {
-        var seen = new Seen([], [], [], [], [], [], "");
+        var seen = new Seen([], [], [], [], [], [], [], "");
         var ours = new Dictionary<string, string>(StringComparer.Ordinal);
+        var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
         var result = "";
         foreach (var line in text.ReplaceLineEndings("\n").Split('\n'))
         {
@@ -544,6 +586,7 @@ public static partial class ArtifactPublish
                         var named = input is not null && Text(input, "url") is { Length: > 0 } u ? u : ArtifactUrl().Match(given).Value;
                         var called = action.Length > 0 ? action : input is null ? "" : Text(input, "action");
                         ours[Text(part, "id")] = called;
+                        inputs[Text(part, "id")] = given;
                         seen.Calls.Add(new Call(called, named, given));
                     }
                     else if (Text(part, "type") == "tool_result" && ours.TryGetValue(Text(part, "tool_use_id"), out var of))
@@ -553,7 +596,11 @@ public static partial class ArtifactPublish
                         {
                             var got = part["content"]?.ToJsonString() ?? "";
                             var ids = BlobRef().Matches(got).Select(m => m.Groups[1].Value).Concat(BlobBare().Matches(got).Select(m => m.Value));
-                            foreach (var blob in ids) if (!seen.Blobs.Contains(blob)) seen.Blobs.Add(blob);
+                            var any = false;
+                            foreach (var blob in ids) { any = true; if (!seen.Blobs.Contains(blob)) seen.Blobs.Add(blob); }
+                            // A refused upload, such as one over a size or count limit, is kept with its input and its error's words.
+                            if (!any || part["is_error"] is JsonValue e && e.TryGetValue<bool>(out var bad) && bad)
+                                seen.Refused.Add((inputs.GetValueOrDefault(Text(part, "tool_use_id"), ""), ResultText(part["content"])));
                             continue;
                         }
                         // Only the results of the calls that make or publish name this run's own artifact; a list names others too.
