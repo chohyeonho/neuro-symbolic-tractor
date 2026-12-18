@@ -49,6 +49,9 @@ public static class TestHome
             var own = Settings.Full(file);
             var keys = File.Exists(own) && Settings.Json(File.ReadAllText(own)) is JsonObject read ? read : [];
             keys[MachineSetup.HomeKey] = new JsonArray(home);
+            // As nst install and nst up write it into his file when it is missing, so a test home sees the same routing.
+            if (!keys.ContainsKey(MachineSetup.ToolRepositoriesKey) && MachineSetup.ToolDefault() is { } tools)
+                keys[MachineSetup.ToolRepositoriesKey] = new JsonArray([.. tools.Select(t => JsonValue.Create(t))]);
             Directory.CreateDirectory(Path.GetDirectoryName(machine)!);
             File.WriteAllText(machine, keys.ToJsonString(new() { WriteIndented = true }), new UTF8Encoding(false));
         }
