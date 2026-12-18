@@ -432,7 +432,8 @@ public static partial class ArtifactPublish
         var use = lines.FindLastIndex(ask - 1, l => l == "Tool use");
         var head = use < 0 ? -1 : lines.FindIndex(use + 1, l => l.Length > 0);
         if (use >= 0 && (head < 0 || head >= ask || !Header(lines[head], server))) return null;
-        if (use < 0) head = lines.FindLastIndex(ask - 1, l => TitleLine().IsMatch(l));
+        // Another question's own header on the screen, such as Bash command, means it is not the upload's, so no title line stands in.
+        if (use < 0 && !lines.Take(ask).Any(l => OtherHeads.Contains(l))) head = lines.FindLastIndex(ask - 1, l => TitleLine().IsMatch(l));
         if (head >= 0 && !lines[head].Contains("(MCP)", StringComparison.Ordinal) && !(head + 1 < ask && lines[head + 1].StartsWith("(MCP)", StringComparison.Ordinal))) head = -1;
         if (head < 0) return null;
         var header = lines[head];
@@ -453,6 +454,9 @@ public static partial class ArtifactPublish
         }
         return header + " " + call;
     }
+
+    /// <summary>The headers Claude Code draws over the questions of its own tools, which an upload's question never shows.</summary>
+    static readonly string[] OtherHeads = ["Bash command", "Edit file", "Create file", "Write file", "Read file", "Fetch", "Web Search", "Notebook edit"];
 
     /// <summary>Whether line is the header of an upload's question: it names the server, the upload by its name or title, and (MCP).</summary>
     static bool Header(string line, string server) =>
