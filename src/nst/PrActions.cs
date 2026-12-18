@@ -69,7 +69,72 @@ public static class PrActions
         return HashNumbers.Refusal("the body", string.Join('\n', lines));
     }
 
-    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path: when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused" + Decide.OtherList, 3)]
+    /// <summary>The machine file's key for the folder each repository's PR bodies are written in, a list of repository=folder
+    /// lines, the repository by its name or owner/name, as before-2026-jam=C:/Users/me/Documents/GitHub/DJ/.wiki/before 2026 jam/output/explanations.</summary>
+    public const string BodyFoldersKey = "PrBodyFolders";
+
+    /// <summary>The folder a repository's PR bodies are read from, since he reads them there, null when none is known: the machine
+    /// file's PrBodyFolders line for repo, by owner/name or by name, else output/explanations of the one wiki folder under Home's
+    /// .wiki whose name is the repository's name with each - and _ as a space, letters of either case, as before-2026-jam's is
+    /// .wiki/before 2026 jam.</summary>
+    public static string? ReadingPlace(string home, string? repo, IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    {
+        if (repo is not { Length: > 0 }) return null;
+        var name = repo[(repo.LastIndexOf('/') + 1)..];
+        if (machine.TryGetValue(BodyFoldersKey, out var lines))
+            foreach (var line in lines)
+            {
+                var at = line.IndexOf('=');
+                if (at <= 0) continue;
+                var key = line[..at].Trim();
+                if ((key.Equals(repo, StringComparison.OrdinalIgnoreCase) || key.Equals(name, StringComparison.OrdinalIgnoreCase)) && line[(at + 1)..].Trim() is { Length: > 0 } folder)
+                    return Settings.Full(folder);
+            }
+        var wiki = Path.Combine(home, ".wiki");
+        if (!Directory.Exists(wiki)) return null;
+        var found = Directory.GetDirectories(wiki).Where(d => WikiName(Path.GetFileName(d)) == WikiName(name)).ToList();
+        return found.Count == 1 ? Path.Combine(found[0], "output", "explanations") : null;
+    }
+
+    /// <summary>A name as the wiki's folder names are compared: each - and _ a space, in lower case.</summary>
+    static string WikiName(string name) => name.Replace('-', ' ').Replace('_', ' ').Trim().ToLowerInvariant();
+
+    /// <summary>Whether file lies in a tmp folder, Home's or any other, a place the work writes and throws away, so he never reads
+    /// a PR body there: under Home's tmp, or with a folder named tmp, of either case, anywhere on its path.</summary>
+    public static bool InTmp(string file, string home)
+    {
+        var full = Path.GetFullPath(file);
+        var tmp = Path.GetFullPath(Path.Combine(home, "tmp")).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (full.StartsWith(tmp, StringComparison.OrdinalIgnoreCase)) return true;
+        var folders = Path.GetDirectoryName(full)?.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries) ?? [];
+        return folders.Any(f => f.Equals("tmp", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>What draft-request does with its body file before it reads the repository: null when the body stands to go out, else
+    /// the one line it refused with. A body in a tmp folder is refused, nothing written, with the same name in the repository's
+    /// reading place offered, or the machine file's key to fill when none is known; a missing one gets the template and is refused;
+    /// a body left unfilled is refused.</summary>
+    public static string? BodyGate(string bodyFile, string home, string? repo, IReadOnlyDictionary<string, IReadOnlyList<string>> machine)
+    {
+        if (InTmp(bodyFile, home))
+        {
+            var place = ReadingPlace(home, repo, machine);
+            var name = repo is { Length: > 0 } r ? r[(r.LastIndexOf('/') + 1)..] : "<repository>";
+            return place is not null
+                ? $"nst: the body {bodyFile} is in a tmp folder, which the work throws away, while the owner reads PR bodies; write it in {name}'s reading place, as {Path.Combine(place, Path.GetFileName(bodyFile))}, then call draft-request again; nothing was written"
+                : $"nst: the body {bodyFile} is in a tmp folder, which the work throws away, while the owner reads PR bodies, and no reading place of {name} is known: add a line {name}=<folder> to {BodyFoldersKey} in the machine file, or make its wiki folder under {Path.Combine(home, ".wiki")}, then call draft-request again with a body there; nothing was written";
+        }
+        if (!File.Exists(bodyFile))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(bodyFile)!);
+            File.WriteAllText(bodyFile, Template, new UTF8Encoding(false));
+            return $"nst: there was no body file, so nst wrote the template to {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, under its comment, then call draft-request again; nothing was written to the list";
+        }
+        if (BodyRefusal(File.ReadAllText(bodyFile)) is { } badBody) return $"nst: {badBody} in {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written";
+        return null;
+    }
+
+    [NstAction("draft-request", "ask the owner to open the draft PR of branch, already pushed to origin, into develop: puts one entry, PR 초안 열기: and the title, under 체크해야 진행되는 것 in his decision list, with two options with keys, open (recommended) and not open; his tick of open is what opens the draft, when settle or settle-ticked drops the entry, and nothing else opens one, except that from a tool repository's current folder (one machine.json's ToolRepositories lists by its main checkout) the draft opens at once and is recorded inner, with no entry for him: title is the PR title, a short Korean noun phrase of at most 50 characters on one line with no period at its end; body is the PR body file's full path, refused in one line, nothing written, when it lies in a tmp folder, under Home's tmp or with a folder named tmp anywhere on its path, since the owner reads it, naming the same file in the repository's reading place, the machine file's PrBodyFolders line for it (repository=folder), else output/explanations of its wiki folder under Home's .wiki, its name with each - and _ as a space; when it is missing, nst writes it as the template of three sections, ## 무엇을 (what the branch changes, by file or behaviour), ## 왜 (why, the purpose) and ## 확인 (how a reader checks it, the test or the steps), each with a comment saying what to write, and refuses, so fill each section and call again; a body with a section empty or left as the comment, or with a bare #number, is refused" + Decide.OtherList, 3)]
     public static int DraftRequest(TextWriter output, string branch, string title, string body, string list = "")
     {
         if (branch.Trim().Length == 0 || branch.StartsWith('-') || branch.Any(char.IsWhiteSpace)) { output.WriteLine($"nst: branch is \"{branch}\": give the pushed branch's name"); return 1; }
@@ -77,14 +142,13 @@ public static class PrActions
         title = title.Trim();
         if (body.Trim().Length == 0 || !Path.IsPathFullyQualified(body)) { output.WriteLine($"nst: body is \"{body}\": give the PR body file's full path; nothing was written"); return 1; }
         var bodyFile = Path.GetFullPath(body);
-        if (!File.Exists(bodyFile))
+        var machine = Settings.Machine();
+        // The body is his to read, so it is refused in a tmp folder before any template is written there.
+        if (BodyGate(bodyFile, AgentPanes.Home(machine, Environment.CurrentDirectory), Living.Slug(Environment.CurrentDirectory, (dir, args) => Nst.PrCheck.Tool("git", dir, args)), machine) is { } refused)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(bodyFile)!);
-            File.WriteAllText(bodyFile, Template, new UTF8Encoding(false));
-            output.WriteLine($"nst: there was no body file, so nst wrote the template to {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, under its comment, then call draft-request again; nothing was written to the list");
+            output.WriteLine(refused);
             return 1;
         }
-        if (BodyRefusal(File.ReadAllText(bodyFile)) is { } badBody) { output.WriteLine($"nst: {badBody} in {bodyFile}: fill each section, ## 무엇을, ## 왜 and ## 확인, with lines of your own under its comment, then call again; nothing was written"); return 1; }
         var repo = Repo();
         // The PRs and issues the title names become links first, so a #number it names opens as one instead of being refused as a tag.
         var linked = Linked(repo, title);
