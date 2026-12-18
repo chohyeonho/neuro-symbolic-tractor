@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <!-- nst test reads the counts from the TRX report this writes. -->
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/nst/nst.csproj" />
