@@ -176,7 +176,8 @@ public static partial class ArtifactPublish
         var brief = Path.Combine(staging, PromptFile);
         try { File.WriteAllText(brief, Prompt(tool, kind, title, staging, files, url, assets), new UTF8Encoding(false)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.WriteLine($"nst: {brief} could not be written: {e.Message}"); return 1; }
-        var (failed, text, ended) = Converse(output, program[0], staging, args, First(brief), Settings.Positive("ArtifactPublishTimeoutMs"), Ended);
+        var (failed, text, ended) = Converse(output, program[0], staging, args, First(brief), Settings.Positive("ArtifactPublishTimeoutMs"), Ended,
+            assets.Count > 0 ? t => Allowed(t, staging, tool) : null);
         var run = Read(text, tool);
         foreach (var call in run.Calls) output.WriteLine($"{tool} call: action {call.Action}{(call.Url.Length > 0 ? $", url {call.Url}" : "")}");
         if (run.Result.Length > 0) { output.WriteLine("its reply:"); foreach (var line in run.Result.ReplaceLineEndings("\n").Split('\n')) output.WriteLine(line); }
@@ -331,8 +332,9 @@ public static partial class ArtifactPublish
 
     /// <summary>Runs program once in folder with args and prompt on its standard input, ended after limit ms: whether it ended, its exit
     /// code (null when it did not start, errors then saying why), its standard output and its standard error.</summary>
-    static (string? Failed, string Transcript, bool Ended) Converse(TextWriter output, string program, string folder, IReadOnlyList<string> flags, string first, int limit, Func<string, bool> done)
+    static (string? Failed, string Transcript, bool Ended) Converse(TextWriter output, string program, string folder, IReadOnlyList<string> flags, string first, int limit, Func<string, bool> done, Func<string, string?>? approve = null)
     {
+        var answered = "";
         var orca = OrcaCli.Of(Settings.Machine());
         var id = Guid.NewGuid().ToString();
         string place, line;
@@ -372,6 +374,18 @@ public static partial class ArtifactPublish
                     screen = string.Join('\n', (shown["tail"] as JsonArray ?? []).Select(l => l is JsonValue v && v.TryGetValue<string>(out var s) ? s.TrimEnd() : "")).Trim();
                 }
                 catch (InvalidOperationException e) { return ($"the tab could not be read: {e.Message}", text, false); }
+                if (Asking().IsMatch(screen) && approve?.Invoke(text) is { Length: > 0 } pending)
+                {
+                    // A question nst itself may answer: every call waiting on it is one it allows, read from the transcript.
+                    if (pending != answered)
+                    {
+                        try { orca.Call("terminal", "send", "--terminal", handle, "--text", "1"); }
+                        catch (InvalidOperationException e) { return ($"the question of {pending} could not be answered: {e.Message}", text, false); }
+                        output.WriteLine($"nst answered Yes to the question of {pending}, a call it allows on files of {folder} alone");
+                        answered = pending;
+                    }
+                    continue;
+                }
                 if (Asking().IsMatch(screen)) return ($"claude stopped at a question, so nothing more runs; the tab shows:\n{screen}", text, false);
                 if (status == "exited") return ($"the tab's terminal exited before the turn ended; it showed:\n{screen}", text, false);
             }
@@ -385,6 +399,43 @@ public static partial class ArtifactPublish
     }
 
     /// <summary>The one line typed first: read the brief at file and do it, with no double quote, which the shell line refuses.</summary>
+    /// <summary>The ids of the calls a transcript shows waiting on their result, when each is one nst answers Yes to by itself: an
+    /// upload_asset whose every path is a file under folder, which Claude Code asks about though it is allowed, or an Edit of a page under
+    /// folder; null when none waits or any other does, so a question of anything else still stops the run.</summary>
+    static string? Allowed(string transcript, string folder, string tool)
+    {
+        var inside = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+        bool Under(string p) { try { return Path.IsPathFullyQualified(p) && Path.GetFullPath(p).StartsWith(inside, StringComparison.OrdinalIgnoreCase); } catch (ArgumentException) { return false; } }
+        static IEnumerable<string> Paths(JsonNode? node) => node switch
+        {
+            JsonObject o => o.SelectMany(p => (p.Key is "path" or "file_path") && p.Value is JsonValue v && v.TryGetValue<string>(out var s) ? [s] : Paths(p.Value)),
+            JsonArray a => a.SelectMany(Paths),
+            _ => [],
+        };
+        var uses = new Dictionary<string, (string Name, JsonObject? Input)>(StringComparer.Ordinal);
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in transcript.ReplaceLineEndings("\n").Split('\n'))
+        {
+            JsonNode? node;
+            try { node = line.Trim().Length == 0 ? null : JsonNode.Parse(line); }
+            catch (JsonException) { continue; }
+            if (node is not JsonObject item || item["message"]?["content"] is not JsonArray content) continue;
+            foreach (var part in content.OfType<JsonObject>())
+                if (Text(part, "type") == "tool_use") uses[Text(part, "id")] = (Text(part, "name"), part["input"] as JsonObject);
+                else if (Text(part, "type") == "tool_result") done.Add(Text(part, "tool_use_id"));
+        }
+        var pending = uses.Where(u => !done.Contains(u.Key)).ToList();
+        if (pending.Count == 0) return null;
+        foreach (var (_, (name, input)) in pending)
+        {
+            var paths = Paths(input).ToList();
+            var ok = Of(name, tool) == Upload ? paths.Count > 0 && paths.All(Under)
+                : name == "Edit" && paths.Count == 1 && Under(paths[0]) && Page(paths[0]);
+            if (!ok) return null;
+        }
+        return string.Join(",", pending.Select(p => $"{p.Value.Name} {p.Key}"));
+    }
+
     static string First(string file) => $"Read the file {file.Replace('\\', '/')} and do exactly what it says.";
 
     /// <summary>Whether a transcript holds the end of the run's turn: an assistant reply with the line Done, or one that ended the turn.</summary>
