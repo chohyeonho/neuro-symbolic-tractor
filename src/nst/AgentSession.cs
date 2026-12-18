@@ -257,13 +257,23 @@ public static partial class AgentSession
             (DateTime At, string Text, string? Re) Joined((DateTime At, string Text, string? Re) first)
             {
                 if (first.Re is not null) return (first.At, first.Text.Trim(), first.Re);
-                var message = new StringBuilder(first.Text);
+                var message = new StringBuilder(Kept(first.Text) ?? "");
                 while (lines.TryTake(out var more, PasteMs))
                 {
                     if (more.Re is not null) { later.Enqueue(more); break; }
-                    message.Append('\n').Append(more.Text);
+                    if (Kept(more.Text) is { } piece) message.Append('\n').Append(piece);
                 }
                 return (first.At, message.ToString().Trim(), null);
+            }
+            // A consumer main is never handed the line of an order the journal holds cancelled or done, read just before it is handed:
+            // each order line a turn takes is looked at alone, so one taken together with another order's line is skipped too. The skip
+            // shows in its tab and goes into the session's order log, and null is returned in its place; any other line, a cancel notice
+            // too, is returned as it came.
+            string? Kept(string piece)
+            {
+                if (role != AgentPanes.ConsumerMainRole || Skip(folder, piece) is not { } skip) return piece;
+                screen.WriteLine(skip);
+                return null;
             }
             // The window's lines of his that wait in lines or are being worked on, so the window is never read into them twice.
             var pending = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
@@ -329,20 +339,15 @@ public static partial class AgentSession
             while (true)
             {
                 (DateTime At, string Text, string? Re) next;
-                if (later.TryDequeue(out var held)) next = held;
+                // Every line a turn takes goes through Kept, a held one as each line Joined puts together, so a cancelled or done
+                // order's line is skipped wherever it stands in the turn, and a turn left with no line is not started.
+                if (later.TryDequeue(out var held)) next = held.Re is null ? (held.At, (Kept(held.Text) ?? "").Trim(), null) : held;
                 else if (lines.TryTake(out var first, Timeout.Infinite)) next = Joined(first);
                 else break;
                 var (at, text, re) = next;
                 // A line of the window's ends here when its reply was posted while it waited, as by a say in an earlier turn.
                 if (re is not null && given is not null && !Unanswered(given, re)) { pending.TryRemove(re, out _); continue; }
                 if (text.Length == 0) continue;
-                // A consumer main is never handed the line of an order the journal holds cancelled or done, read just before it is
-                // handed: the skip shows in its tab and goes into the session's order log, and the next line comes.
-                if (role == AgentPanes.ConsumerMainRole && re is null && Skip(folder, text) is { } skip)
-                {
-                    screen.WriteLine(skip);
-                    continue;
-                }
                 Report(screen, "working");
                 // The window's lines this turn took go back to its reading when the turn ends, so one left without its reply comes again.
                 using var release = new Finally(() =>
