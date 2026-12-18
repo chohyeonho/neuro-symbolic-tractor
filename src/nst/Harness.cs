@@ -430,7 +430,11 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             if (Hire is { } hire) return (0, hire(place, call.Args[1], research));
             using var engine = (research ? Researching ?? start : start)(place);
             var inner = new Harness(start, runAction, maxRounds, workerDepth - 1);
-            return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text })));
+            // An in-process worker's actions run in the worker role, so it changes his decision list no more than a tab's worker does.
+            var was = OwnHand.Acting.Value;
+            OwnHand.Acting.Value = AgentPanes.WorkerRole;
+            try { return (0, "worker answered:\n" + inner.Ask(engine, call.Args[1], place, step => show?.Invoke(step with { Text = "  [worker] " + step.Text }))); }
+            finally { OwnHand.Acting.Value = was; }
         }
         if (call.Action == Look) return Looked(call);
         // A picture opened with read, as one his line named that nst copied under tmp/attachments, comes to the engine as a picture,
@@ -459,6 +463,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        if (OwnHand.ForChild() is { } role) info.Environment[OwnHand.RoleVariable] = role;
         using var p = Process.Start(info) ?? throw new InvalidOperationException("nst did not start");
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();
