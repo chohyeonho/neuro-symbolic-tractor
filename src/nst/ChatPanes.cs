@@ -13,23 +13,43 @@ public static class ChatPanes
     /// <summary>How long the view waits between looks at the ledger.</summary>
     const int LookMs = 200;
 
+    /// <summary>What clears a pane and its scrollback and puts the cursor at its top, so a pane shows only what nst draws next.</summary>
+    public const string Clear = "\x1b[2J\x1b[3J\x1b[H";
+
     /// <summary>The name the owner goes by in the chat: the machine file's OwnerName, else "owner".</summary>
     static string OwnerWord(IReadOnlyDictionary<string, IReadOnlyList<string>> machine) =>
         machine.TryGetValue("OwnerName", out var name) && name.Count == 1 && name[0].Length > 0 ? name[0] : "owner";
 
     /// <summary>Draws the ledger's lines on screen from a thread of its own until stop is set: the last Shown at once, then each
-    /// new one as it comes, as [HH:MM] who: text, a text of several lines indented under its first.</summary>
+    /// new one as it comes, as [HH:MM] who: text, a text of several lines indented under its first, and each reply right under the
+    /// message of his it answers. A reply that comes after other lines cannot go under its message by being added at the bottom, so
+    /// the screen is drawn again, its last Shown lines in that order.</summary>
     public static Thread View(WindowLedger ledger, TextWriter screen, string owner, CancellationToken stop)
     {
         var thread = new Thread(() =>
         {
-            var last = "";
-            var first = ledger.After("");
-            if (first.Count > 0) last = first[^1].Id;
-            foreach (var m in first.TakeLast(Shown)) Draw(screen, m, owner);
+            var seen = new List<WindowLedger.Message>(ledger.After(""));
+            var last = seen.Count > 0 ? seen[^1].Id : "";
+            var drawn = Threaded(seen);
+            Draw(screen, drawn.TakeLast(Shown), owner);
             while (!stop.IsCancellationRequested)
             {
-                foreach (var m in ledger.After(last)) { Draw(screen, m, owner); last = m.Id; }
+                var come = ledger.After(last);
+                if (come.Count > 0)
+                {
+                    seen.AddRange(come);
+                    last = come[^1].Id;
+                    var now = Threaded(seen);
+                    // Lines that only add at the bottom are added; a reply that goes higher up draws the screen again.
+                    if (now.Count >= drawn.Count && now.Take(drawn.Count).Select(t => t.Line.Id).SequenceEqual(drawn.Select(t => t.Line.Id)))
+                        Draw(screen, now.Skip(drawn.Count), owner);
+                    else
+                    {
+                        screen.Write("\x1b[2J\x1b[3J\x1b[H");
+                        Draw(screen, now.TakeLast(Shown), owner);
+                    }
+                    drawn = now;
+                }
                 stop.WaitHandle.WaitOne(LookMs);
             }
         }) { IsBackground = true, Name = "chat view" };
@@ -37,12 +57,50 @@ public static class ChatPanes
         return thread;
     }
 
-    static void Draw(TextWriter screen, WindowLedger.Message m, string owner)
+    /// <summary>The messages in the order the view draws them: each in the order posted, except a reply, which stands right after the
+    /// message of his it answers and the replies to it before it; Under tells it is drawn there. A reply whose message is not among
+    /// them stays where it was posted.</summary>
+    internal static List<(WindowLedger.Message Line, bool Under)> Threaded(IReadOnlyList<WindowLedger.Message> all)
+    {
+        var ids = all.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        var replies = all.Where(m => m.Re is { } re && re != m.Id && ids.Contains(re)).GroupBy(m => m.Re!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var order = new List<(WindowLedger.Message, bool)>();
+        foreach (var m in all)
+        {
+            if (m.Re is { } re && re != m.Id && ids.Contains(re)) continue;
+            order.Add((m, false));
+            if (replies.TryGetValue(m.Id, out var under)) order.AddRange(under.Select(r => (r, true)));
+        }
+        return order;
+    }
+
+    static void Draw(TextWriter screen, IEnumerable<(WindowLedger.Message Line, bool Under)> lines, string owner)
+    {
+        foreach (var (m, under) in lines) Draw(screen, m, owner, under);
+    }
+
+    /// <summary>The head say puts on a reply: his line's time, HH:mm:ss, then a space.</summary>
+    static readonly System.Text.RegularExpressions.Regex ReplyHead = new(@"\A\d{2}:\d{2}:\d{2} ", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    static void Draw(TextWriter screen, WindowLedger.Message m, string owner, bool under)
     {
         var time = DateTime.TryParse(m.At, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at.ToString("HH:mm", CultureInfo.InvariantCulture) : "--:--";
         var who = m.Kind == "in" ? owner : m.Who;
-        var text = m.Text.ReplaceLineEndings("\n").Replace("\n", "\n        ");
-        screen.WriteLine($"[{time}] {who}: {text}");
+        var lead = under ? "  └ " : "";
+        // A reply drawn under its line already stands by the line's time, so the time say put at its head is not drawn again.
+        var words = under && ReplyHead.Match(m.Text) is { Success: true } head ? m.Text[head.Length..] : m.Text;
+        var text = words.ReplaceLineEndings("\n").Replace("\n", "\n        " + (under ? "    " : ""));
+        screen.WriteLine($"{lead}[{time}] {who}: {text}");
+    }
+
+    [NstAction("chat-view", "print the last lines of a chat window as the chat tab's view draws them, each reply right under the message of his it answers: window, a folder, reads a chat window kept in nst's shape, such as skim's, instead of nst's own; count, a number from 1, how many lines, 30 when left out")]
+    public static int ViewOnce(TextWriter output, string window = "", string count = "30")
+    {
+        var folder = HisLines.Window(window);
+        if (!Directory.Exists(Path.Combine(folder, "msgs"))) { output.WriteLine($"{folder} holds no chat window (no msgs folder)"); return 1; }
+        if (!int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var many) || many < 1) { output.WriteLine($"count {count} is not a whole number from 1"); return 1; }
+        Draw(output, Threaded(new WindowLedger(folder).After("")).TakeLast(many), OwnerWord(Settings.Machine()));
+        return 0;
     }
 
     [NstAction("chat-input", "run the chat tab's input pane in this terminal: Enter sends the line to the chat, Shift+Enter or Alt+Enter starts a new line, and Ctrl+V or Alt+V pastes the clipboard's picture as its saved path", 8)]
@@ -55,7 +113,9 @@ public static class ChatPanes
         var owner = OwnerWord(machine);
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         var line = new StringBuilder();
-        output.Write("> ");
+        // The pane shows only the line being typed: the launch line the shell echoed goes now, and a sent line goes once sent,
+        // as the chat pane above shows it.
+        output.Write(Clear + "> ");
         while (true)
         {
             var key = Console.ReadKey(intercept: true);
@@ -71,10 +131,9 @@ public static class ChatPanes
                     continue;
                 }
                 var text = line.ToString().Trim();
-                output.WriteLine();
                 if (text.Length > 0) ledger.Owner(owner, text);
                 line.Clear();
-                output.Write("> ");
+                output.Write(Clear + "> ");
                 continue;
             }
             if (key.KeyChar == '\x16' || (key.Key == ConsoleKey.V && alt && !ctrl))

@@ -70,6 +70,9 @@ public sealed class ClaudeEngine : IEngine
     readonly Process process;
     readonly StringBuilder errors = new();
 
+    /// <summary>How many characters of claude's newest error lines an engine keeps.</summary>
+    const int ErrorsKept = 16384;
+
     /// <summary>The claude session this engine talks in.</summary>
     public string Session { get; }
 
@@ -88,7 +91,11 @@ public sealed class ClaudeEngine : IEngine
         var holds = Holds(Session);
         // A session claude does not hold, such as one an earlier engine ran, starts blank in claude, so nst's own lines of it go first.
         carried = holds || string.IsNullOrWhiteSpace(earlier) ? null : earlier;
-        var args = Command(program, system, Session, holds);
+        // The system prompt goes in a file, since one argument holding it outgrows the 32767 characters of a Windows command line.
+        prompt = PromptFile(Session, system);
+        var args = Command(program, prompt, Session, holds);
+        // In an Orca terminal claude loads Orca's status hook plugin, so Orca shows the tab working while a turn runs and done after it.
+        if (OrcaSeat.InOrca && OrcaStatusPlugin() is { } plugin) args = [.. args, "--plugin-dir", plugin];
         var start = new ProcessStartInfo(program[0], args)
         {
             WorkingDirectory = folder,
@@ -102,12 +109,42 @@ public sealed class ClaudeEngine : IEngine
         foreach (var (name, value) in Variables) start.Environment[name] = value;
         try { process = Process.Start(start) ?? throw new InvalidOperationException($"{program[0]} did not start"); }
         catch (Win32Exception e) { throw new InvalidOperationException($"the engine {program[0]} cannot start: {e.Message}", e); }
-        process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) lock (errors) errors.AppendLine(line); };
+        // Only the newest of claude's error lines are kept, enough to say why it stopped, so a session of hours does not hold them all.
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not { } line) return;
+            lock (errors)
+            {
+                errors.AppendLine(line);
+                if (errors.Length > ErrorsKept) errors.Remove(0, errors.Length - ErrorsKept);
+            }
+        };
         process.BeginErrorReadLine();
     }
 
-    /// <summary>claude's arguments after its program: the kept flags, the fixed ones, the denied rules, the session, and nst's system prompt.</summary>
-    public static IReadOnlyList<string> Command(IReadOnlyList<string> program, string system, string session, bool resume)
+    /// <summary>The folder of Orca's status hook plugin, which Orca names to every terminal in ORCA_CLAUDE_HOOK_PLUGIN_DIR; null when it
+    /// names none or the folder is gone. claude starts with none of this machine's settings or plugins, so without it Orca sees no turn
+    /// begin or end and shows the tab idle while its agent works.</summary>
+    public static string? OrcaStatusPlugin() =>
+        Environment.GetEnvironmentVariable("ORCA_CLAUDE_HOOK_PLUGIN_DIR") is { Length: > 0 } dir && Directory.Exists(dir) ? dir : null;
+
+    /// <summary>The file this engine's claude reads nst's system prompt from, under SystemPromptDir; removed once claude ended.</summary>
+    readonly string prompt;
+
+    /// <summary>Writes system, nst's system prompt, to the file of session under SystemPromptDir, replacing an earlier one, so a
+    /// session resumed starts with the prompt as it stands now; returns the file's full path.</summary>
+    public static string PromptFile(string session, string system)
+    {
+        var folder = Settings.Full(Settings.Value("SystemPromptDir"));
+        Directory.CreateDirectory(folder);
+        var file = Path.Join(folder, session + ".md");
+        File.WriteAllText(file, system, new UTF8Encoding(false));
+        return file;
+    }
+
+    /// <summary>claude's arguments after its program: the kept flags, the fixed ones, the denied rules, the session, and the file
+    /// holding nst's system prompt.</summary>
+    public static IReadOnlyList<string> Command(IReadOnlyList<string> program, string promptFile, string session, bool resume)
     {
         var kept = new List<string>();
         for (var i = 1; i < program.Count; i++)
@@ -117,7 +154,7 @@ public sealed class ClaudeEngine : IEngine
             value ??= i + 1 < program.Count ? program[++i] : null;
             if (value is not null) kept.AddRange([flag, value]);
         }
-        return [.. kept, .. Fixed, "--disallowedTools", .. Denied, resume ? "--resume" : "--session-id", session, "--system-prompt", system];
+        return [.. kept, .. Fixed, "--disallowedTools", .. Denied, resume ? "--resume" : "--session-id", session, "--system-prompt-file", promptFile];
     }
 
     /// <summary>Whether claude holds a session under id: its transcript is in one of claude's project folders.</summary>
@@ -179,5 +216,6 @@ public sealed class ClaudeEngine : IEngine
         try { process.StandardInput.Close(); } catch (IOException) { }
         if (!process.WaitForExit(5000)) process.Kill(entireProcessTree: true);
         process.Dispose();
+        try { File.Delete(prompt); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

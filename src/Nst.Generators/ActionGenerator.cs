@@ -16,7 +16,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
     const string LinesProperty = "NstMaxOutputLines";
     const string CharsProperty = "NstMaxOutputChars";
 
-    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is public or internal, static and not generic, in a type that is public or internal and not generic; it returns int and takes a TextWriter first, then only string or int parameters passed by value");
+    static readonly DiagnosticDescriptor Shape = Rule("NST001", "An [NstAction] method is public or internal, static and not generic, in a type that is public or internal and not generic; it returns int and takes a TextWriter first, then only string or int parameters passed by value, the last of them a params string[] when it takes any number of arguments");
     static readonly DiagnosticDescriptor Duplicate = Rule("NST002", "Two [NstAction] methods share the name '{0}'");
     static readonly DiagnosticDescriptor ConsoleUse = Rule("NST003", "An [NstAction] method writes to its TextWriter, never to Console, so the caller that passed the writer gets all it prints");
     static readonly DiagnosticDescriptor NoCap = Rule("NST004", "The trusted limit {0} is not set in Directory.Build.props");
@@ -188,7 +188,14 @@ public sealed class ActionGenerator : IIncrementalGenerator
     {
         public string Name = "", Type = "";
         public string? Default;
+        /// <summary>Whether it is the last parameter, params string[], that takes every argument after the ones before it, however many.</summary>
+        public bool Rest;
+        /// <summary>The parameter as a usage line names it: &lt;name&gt; when needed, [name] when it may be left out, [name...] when it takes any number.</summary>
+        public string Shown => Rest ? $"[{Name}...]" : Default is null ? $"<{Name}>" : $"[{Name}]";
     }
+
+    /// <summary>Whether type is string[], the only array an action takes, as its last parameter with params.</summary>
+    static bool IsStrings(ITypeSymbol type) => type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_String };
 
     static Action Describe(IMethodSymbol method, AttributeData attribute, MethodDeclarationSyntax syntax, SemanticModel model)
     {
@@ -208,7 +215,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
         var shaped = method.IsStatic && !method.IsGenericMethod && Reachable(method) && method.ReturnType.SpecialType == SpecialType.System_Int32
             && ps.Length > 0 && ps[0].Type.ToDisplayString() == "System.IO.TextWriter"
             && ps.All(p => p.RefKind == RefKind.None)
-            && ps.Skip(1).All(p => p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
+            && ps.Skip(1).All(p => p.IsParams ? p.Ordinal == ps.Length - 1 && IsStrings(p.Type) : p.Type.SpecialType is SpecialType.System_String or SpecialType.System_Int32);
         if (!shaped) action.Problems.Add(Diagnostic.Create(Shape, action.Where));
         if (!IsName(action.Name)) action.Problems.Add(Diagnostic.Create(BadName, action.Where, action.Name));
         foreach (var p in ps.Skip(1))
@@ -216,7 +223,8 @@ public sealed class ActionGenerator : IIncrementalGenerator
             {
                 Name = p.Name,
                 Type = p.Type.SpecialType == SpecialType.System_Int32 ? "int" : "string",
-                Default = !p.HasExplicitDefaultValue ? null
+                Rest = p.IsParams,
+                Default = p.IsParams ? "global::System.Array.Empty<string>()" : !p.HasExplicitDefaultValue ? null
                     : p.ExplicitDefaultValue is string s ? SymbolDisplay.FormatLiteral(s, quote: true)
                     : p.ExplicitDefaultValue is int i ? i.ToString(CultureInfo.InvariantCulture)
                     : "null",
@@ -271,19 +279,23 @@ public sealed class ActionGenerator : IIncrementalGenerator
         foreach (var a in actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()))
         {
             var required = a.Parameters.Count(p => p.Default is null);
-            cases.Append($"                case {SymbolDisplay.FormatLiteral(a.Name, quote: true)} when args.Length >= {1 + required} && args.Length <= {1 + a.Parameters.Count}:\n                {{\n");
+            // An action whose last parameter takes the rest has no most arguments.
+            var most = a.Parameters.Any(p => p.Rest) ? "" : $" && args.Length <= {1 + a.Parameters.Count}";
+            cases.Append($"                case {SymbolDisplay.FormatLiteral(a.Name, quote: true)} when args.Length >= {1 + required}{most}:\n                {{\n");
             for (var i = 0; i < a.Parameters.Count; i++)
             {
                 var p = a.Parameters[i];
                 var given = $"args.Length > {i + 1}";
-                cases.Append(p.Type == "int"
+                cases.Append(p.Rest
+                    ? $"                    string[] a{i} = {given} ? args[{i + 1}..] : {p.Default};\n"
+                    : p.Type == "int"
                     ? $"                    int a{i} = {p.Default ?? "0"};\n                    if ({given} && !int.TryParse(args[{i + 1}], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out a{i})) break;\n"
                     : $"                    string a{i} = {given} ? args[{i + 1}] : {p.Default ?? "\"\""};\n");
             }
             // Typed as TextWriter, the writer cannot pick a generic overload of the action's name over the action itself.
             cases.Append($"                    return {a.Call}((global::System.IO.TextWriter)output{string.Concat(Enumerable.Range(0, a.Parameters.Count).Select(i => $", a{i}"))});\n                }}\n");
         }
-        string Line(Action a, string indent) => indent + "nst " + string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Default is null ? $"<{p.Name}>" : $"[{p.Name}]"))) + "  " + a.Help;
+        string Line(Action a, string indent) => indent + "nst " + string.Join(" ", new[] { a.Name }.Concat(a.Parameters.Select(p => p.Shown))) + "  " + a.Help;
         bool Kept(Action a) => a.Principle >= 1 && a.Principle <= principles.Length;
         // nst with no arguments, the first thing a session sees, prints what nst is and then the first principle lines as they
         // are; nst help is the plain list of commands. The principle an action keeps is only in the machine-read model below.
@@ -291,9 +303,15 @@ public sealed class ActionGenerator : IIncrementalGenerator
         var listed = new List<string> { "usage:" };
         listed.AddRange(actions.Select(a => Line(a, "  ")));
         var usage = string.Join(",\n            ", listed.Select(l => SymbolDisplay.FormatLiteral(l, quote: true)));
+        // Each action's own shape, so a call with wrong arguments answers with that action's usage line and what was wrong, not the
+        // whole list: the first action of a name, as the cases above call it.
+        var shapes = string.Join(",\n            ", actions.Where(a => a.Problems.Count == 0).GroupBy(a => a.Name).Select(g => g.First()).Select(a =>
+            $"({SymbolDisplay.FormatLiteral(a.Name, quote: true)}, {a.Parameters.Count(p => p.Default is null)}, new string[] {{ "
+            + string.Join(", ", a.Parameters.Select(p => SymbolDisplay.FormatLiteral(p.Shown, quote: true)))
+            + " }, new bool[] { " + string.Join(", ", a.Parameters.Select(p => p.Type == "int" ? "true" : "false")) + " }, " + (a.Parameters.Any(p => p.Rest) ? "true" : "false") + ")"));
         var model = "[" + string.Join(",", actions.Select(a =>
             $"{{\"name\":{Json(a.Name)},\"help\":{Json(a.Help)},\"principle\":{(Kept(a) ? a.Principle : 0)},\"parameters\":[" + string.Join(",", a.Parameters.Select(p =>
-                $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}}}")) + "]}")) + "]";
+                $"{{\"name\":{Json(p.Name)},\"type\":\"{p.Type}\",\"optional\":{(p.Default is null ? "false" : "true")}{(p.Rest ? ",\"rest\":true" : "")}}}")) + "]}")) + "]";
 
         context.AddSource("NstActions.g.cs", $$"""
             namespace Nst
@@ -318,6 +336,13 @@ public sealed class ActionGenerator : IIncrementalGenerator
                         {{usage}}
                     };
 
+                    /// <summary>Each action's name, how many of its parameters it needs, its parameters as its usage line names them,
+                    /// which of them are whole numbers, and whether its last takes any number of arguments: what a call with wrong arguments is told.</summary>
+                    static readonly (string Name, int Required, string[] Parameters, bool[] Whole, bool AnyNumber)[] Shapes =
+                    {
+                        {{shapes}}
+                    };
+
                     /// <summary>What nst is and does, printed first, above the principle lines.</summary>
                     public static readonly string[] About =
                     {
@@ -339,7 +364,7 @@ public sealed class ActionGenerator : IIncrementalGenerator
 
                     static readonly object Gate = new object(); // Console is one per process, so one call runs at a time.
 
-                    /// <summary>Runs the action args name; unknown or ill-formed calls print usage and return 1, and an action that throws
+                    /// <summary>Runs the action args name; an unknown or ill-formed call prints what was wrong and that action's usage line and returns 1, and an action that throws
                     /// prints the exception's message and returns 1. Its writer and Console share the caps while it runs.</summary>
                     public static int Run(string[] args, global::System.IO.TextWriter writer)
                     {
@@ -383,11 +408,69 @@ public sealed class ActionGenerator : IIncrementalGenerator
                                     return 0;
                                 default: break;
                             }
-                            foreach (var line in Usage) output.WriteLine(line);
-                            output.WriteLine("  nst actions --json  every action as JSON");
-                            return args.Length == 1 && args[0] is "--help" or "help" ? 0 : 1;
+                            if (args.Length == 0 || args[0] is "--help" or "help")
+                            {
+                                foreach (var line in Usage) output.WriteLine(line);
+                                output.WriteLine("  nst actions --json  every action as JSON");
+                                return args.Length == 1 ? 0 : 1;
+                            }
+                            return Wrong(args, output);
                         }
                         catch (global::System.Exception e) { output.WriteReason(e.Message); return 1; }
+                    }
+
+                    /// <summary>Answers a call no case took in two lines, what was wrong and that action's own usage line, or, for a name no
+                    /// action has, in one line, so the caller sees at once what to change.</summary>
+                    static int Wrong(string[] args, global::Nst.NstCappedWriter output)
+                    {
+                        var name = args[0];
+                        if (name == "actions")
+                        {
+                            output.WriteLine("nst actions: it takes only --json");
+                            output.WriteLine("usage: nst actions --json");
+                            return 1;
+                        }
+                        foreach (var shape in Shapes)
+                        {
+                            if (shape.Name != name) continue;
+                            var given = args.Length - 1;
+                            var most = shape.Parameters.Length;
+                            string wrong;
+                            if (given > most && !shape.AnyNumber)
+                            {
+                                string flag = null;
+                                for (var i = 1 + most; i < args.Length && flag is null; i++)
+                                    if (args[i].StartsWith("-", global::System.StringComparison.Ordinal) && args[i].Length > 1) flag = args[i];
+                                var extra = new global::System.Collections.Generic.List<string>();
+                                for (var i = 1 + most; i < args.Length; i++) extra.Add("'" + Cut(args[i]) + "'");
+                                wrong = flag is not null ? $"unknown flag '{Cut(flag)}'"
+                                    : $"too many arguments: {given} given, it takes at most {most}; left over: {string.Join(" ", extra)}";
+                            }
+                            else if (given < shape.Required)
+                                wrong = "missing " + string.Join(" ", shape.Parameters, given, shape.Required - given);
+                            else
+                            {
+                                wrong = "its arguments do not fit it";
+                                for (var i = 0; i < given && i < shape.Whole.Length; i++)
+                                    if (shape.Whole[i] && !int.TryParse(args[i + 1], global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out _))
+                                    {
+                                        wrong = $"{shape.Parameters[i]} must be a whole number, not '{Cut(args[i + 1])}'";
+                                        break;
+                                    }
+                            }
+                            output.WriteLine($"nst {name}: {wrong}");
+                            output.WriteLine("usage: nst " + name + (most > 0 ? " " + string.Join(" ", shape.Parameters) : ""));
+                            return 1;
+                        }
+                        output.WriteLine($"nst: no action is named '{Cut(name)}'; nst help lists the commands");
+                        return 1;
+                    }
+
+                    /// <summary>A word of the call as the answer quotes it: one line, at most 60 characters.</summary>
+                    static string Cut(string word)
+                    {
+                        var line = word.Replace("\r", " ").Replace("\n", " ");
+                        return line.Length <= 60 ? line : line.Substring(0, 57) + "...";
                     }
                 }
             }

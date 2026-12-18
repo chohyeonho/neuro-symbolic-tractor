@@ -26,9 +26,6 @@ public static partial class UnityActions
     /// <summary>The desktop the editor is created on, which no one sees, so it never takes the focus from his windows.</summary>
     const string HiddenDesktop = "nst_unity_hidden";
 
-    /// <summary>The free memory an editor start needs: the editor and its first import measured about 7.3 GB.</summary>
-    const ulong NeededMb = 8192;
-
     /// <summary>How many of the log's last lines an editor that ended early shows, enough for the lines before it stopped.</summary>
     const int LastLines = 30;
 
@@ -45,18 +42,23 @@ public static partial class UnityActions
 
     sealed record Server(int Pid, int Port, string Token);
 
-    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, only with about 8 GB of memory free; one not ready within one call keeps starting, and the same call again waits on it", 8)]
+    [NstAction("unity-editor", "start the hidden Unity editor on a checkout and wait until its pipeline server answers ready: checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, no editor starts there: it answers that the repository's resident check editor is used, in the check worktree (the editor folder of the repository's Orca workspace, which nst makes from the repository's own checkout when it is missing and no sweep removes), and starts or waits on that editor instead; an editor that already has the checkout open is reused and nothing is started; the editor is the version the project names, on a hidden desktop, and takes one share of memory, the UnityEditorShareMB setting, about 4.5 GB: when the free memory and what the hidden editors nst started hold, the resident check editor among them, leave no share beside those editors and the resident check editors that are down, each promised its share, the hidden editors nst started in worktrees where no working order or worker stands are closed first, one line each, and the memory is checked again, yet the editor starts whatever the free memory when no hidden editor nst started runs on any checkout, since at least one must always be able to run, or when it is the repository's resident check editor, which always runs; no worker is counted, since a worker starts no editor; else none starts, a line saying why; one not ready within one call keeps starting, and the same call again waits on it", 8)]
     public static int Editor(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-editor runs only on Windows, where the hidden editor starts"); return 1; }
         var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
+        if (CheckPlace(output, project) is { } check)
+        {
+            output.WriteLine($"{project} is a worker's worktree, which starts no editor of its own: its checks use the repository's check editor on {check.Project}, through unity-test and unity-recompile called on this worktree, one at a time");
+            project = check.Project;
+        }
         using var http = new HttpClient { Timeout = RequestTimeout };
         if (Open(output, http, project, "unity-editor", Deadline()) is not { } server) return 1;
         output.WriteLine($"the editor on {project} is ready: pid {server.Pid}, port {server.Port}");
         return 0;
     }
 
-    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; the editor already up is reused, else one starts on a hidden desktop; a run that outlasts one call keeps going, and the same call again reads it", 8)]
+    [NstAction("unity-test", "run EditMode or PlayMode tests of a Unity checkout through its hidden editor and print the result file, the passed, failed and skipped counts and each failed test's name and message, ending 1 when any fails: checkout is the Unity project's folder, a full path; mode is EditMode or PlayMode; filter, when given, runs only the tests it names, an assembly by default; kind is Assembly, Category for a group, or TestName for a name or its namespace, each a case-insensitive part of the name; on a linked worktree of a Unity repository, as a worker's, the run goes to the repository's one resident check editor: the check editor is first brought out of play mode, ExitPlaymode asked and waited on and asked once more when the editor enters play mode again by itself, and its EditorSceneManager.playModeStartScene cleared, an editor that stays in play mode leaving the check worktree's commit as it was and the turn ended with 'the check editor stayed in play mode: ...', then the worktree's HEAD commit is checked out, detached, in the check worktree, its packages resolved again by the check editor's Package Manager first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, a line saying whether they were and a failed resolve told as package resolve failed apart from the compile, with the time it took, Client.List's errorCode and message, the Package Manager and git lines the editor log gained since the resolve was asked, and each git or path package of the manifest with the packageId and source it is registered under, or that none is (the editor starts with git on its PATH, GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never, an editor already up getting them only from its next start), its scripts compiled, in full with a clean build cache when the editor still holds an earlier commit's failed compile, the errors shown being that compile's alone, each as file:line:column code message in the commit's paths, those of a file under Assets/ the commit does not hold left out and counted in one line, and the tests run there, one call at a time in the repository's queue, nothing of the worktree committed or stashed and an uncommitted change named; a unity-test call never joins unity-recompile's batch and always runs alone on its own HEAD, since a failed test names no file to tell it to one call's commit, and it waits behind a running batch as behind any turn; a call behind another returns at once with its place, and the same call again runs or reads it in its turn, so commit first and go on meanwhile; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs, as unity-editor's does; a run that outlasts one call keeps going, and the same call again reads it", 8)]
     public static int Test(TextWriter output, string checkout, string mode, string filter = "", string kind = "Assembly")
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-test runs only on Windows, where the hidden editor starts"); return 1; }
@@ -77,10 +79,24 @@ public static partial class UnityActions
         };
         if (filterType.Length == 0) { output.WriteLine($"kind is Assembly, Category or TestName, not {kind}"); return 1; }
         filter = filter.Trim();
+        // From a worker's worktree the run goes to the repository's resident check editor, in its turn.
+        if (CheckPlace(output, project) is { } check)
+            return Turn(output, check, "unity-test", [testMode, filter, filterType], (o, p, d) => TestOn(o, p, testMode, serverMode, filter, filterType, d));
+        return Final(TestOn(output, project, testMode, serverMode, filter, filterType, Deadline()));
+    }
+
+    /// <summary>A call's code as it ends: 2, a run still going at the deadline, is 1 for the caller.</summary>
+    static int Final(int code) => code == Going ? 1 : code;
+
+    /// <summary>The code a run on the editor still going at the call's deadline ends with, so the check queue keeps its turn.</summary>
+    const int Going = 2;
+
+    /// <summary>Runs the tests on project's editor until they end or the deadline comes, starting the editor when it is not up.</summary>
+    static int TestOn(TextWriter output, string project, string testMode, string serverMode, string filter, string filterType, DateTime deadline)
+    {
         var what = filter.Length == 0 ? $"every {testMode} test" : $"the {testMode} tests whose {filterType} names {filter}";
-        var deadline = Deadline();
         using var http = new HttpClient { Timeout = RequestTimeout };
-        if (Open(output, http, project, "unity-test", deadline) is not { } server) return 1;
+        if (Open(output, http, project, "unity-test", deadline) is not { } server) return Held(project) || Up(project) is not null ? Going : 1;
 
         if (Running(http, server, project, testMode, filter, filterType)) output.WriteLine($"a run of {what} is already going in this editor; reading it");
         else
@@ -98,52 +114,16 @@ public static partial class UnityActions
         return Await(output, http, project, testMode, deadline);
     }
 
-    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing any compile error: checkout is the Unity project's folder, a full path; the editor already up is reused, else one starts on a hidden desktop", 8)]
+    [NstAction("unity-recompile", "make the hidden editor of a Unity checkout compile its scripts again, as after a branch switch changed them on disk, and wait until it ends, printing the errors of that compile alone, each as file:line:column code message, or completed when none came, and a compile request the editor did not take naming, when it says so, that it was in play mode and in which scene, never an earlier compile's line of the editor's log: a checkout whose editor still holds an earlier commit's failed compile is compiled again in full, with a clean build cache, and an error of a file under Assets/ that the checked-out commit does not hold is left out, their count told in one line; checkout is the Unity project's folder, a full path; on a linked worktree of a Unity repository, as a worker's, the compile runs on the repository's one resident check editor, on the worktree's HEAD commit checked out detached in the check worktree once the check editor is brought out of play mode and its play mode start scene cleared, as unity-test's is, its packages resolved again first when its Packages/manifest.json or Packages/packages-lock.json is not the last checked commit's, as unity-test's are, a failed resolve told with the same git package diagnosis, one turn at a time in the queue unity-test shares, a call behind another returning at once with its place, as unity-test's does; when its turn comes while other unity-recompile calls wait, they all run as one batch instead of a turn each: the check worktree checks out the repository's integration tip, origin/develop, else the branch origin/HEAD names, else origin/main, else origin/master, and merges each call's HEAD onto it in the order they came into one throwaway commit, detached, on no branch and pushed nowhere, its packages resolved and its scripts compiled once; each error goes to the one call whose commit changed its file since the tip, an error that cannot be told to one call, in a file several calls changed or in none of theirs, has each call it may be (those several, else every call) that has no error of its own run again alone on its own HEAD in its turn, a call whose merge conflicts is told so with its files and left out of the batch, and the others pass; each call's same call again reads its own share, and each batch, its calls with their worktree and commit and what each was told, is written under batches in the repository's check queue folder, unity-check beside nst's machine file; a call alone in the queue, or in a repository with none of those branches, runs on its own HEAD as before; on any other checkout the editor already up is reused, else one starts on a hidden desktop, with the hidden editors nst started in worktrees where no working order or worker stands closed first when too little memory is free, and it starts whatever the free memory when no hidden editor nst started runs, as unity-editor's does", 8)]
     public static int Recompile(TextWriter output, string checkout)
     {
         if (!OperatingSystem.IsWindows()) { output.WriteLine("unity-recompile runs only on Windows, where the hidden editor starts"); return 1; }
         var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout));
-        var deadline = Deadline();
-        using var http = new HttpClient { Timeout = RequestTimeout };
-        if (Open(output, http, project, "unity-recompile", deadline) is not { } server) return 1;
-        var reply = Exec(http, server, "script recompile", new JsonObject());
-        var first = Text(reply?["result"]?["status"]);
-        if (first == "up_to_date") { output.WriteLine($"the scripts of {project} were already compiled; nothing needed compiling"); return 0; }
-        if (first == "failed" || reply is not null && reply["success"]?.GetValue<bool>() != true && first.Length == 0)
-        {
-            output.WriteLine($"the editor did not compile: {(reply is null ? "no answer" : Said(reply))}");
-            CompileErrors(output, project);
-            return 1;
-        }
-        output.WriteLine($"the editor of {project} is compiling its scripts");
-        while (true)
-        {
-            Thread.Sleep(3000);
-            // A compile that succeeds reloads the domain, which takes the server down for a while; the port file then names it again.
-            if (Up(project) is { } now && Exec(http, now, "script recompile_status", new JsonObject())?["result"] is JsonObject status)
-            {
-                var state = Text(status["status"]);
-                if (state is "completed" or "up_to_date")
-                {
-                    if (status["failed"]?.GetValue<bool>() == true || status["compilationFailed"]?.GetValue<bool>() == true)
-                    {
-                        output.WriteLine($"the compile of {project} failed");
-                        if (status["errors"] is JsonArray errors)
-                            foreach (var error in errors.Take(20)) output.WriteLine($"  {(error is JsonObject o ? Text(o["message"]) is { Length: > 0 } m ? m : o.ToJsonString() : Text(error))}");
-                        else CompileErrors(output, project);
-                        return 1;
-                    }
-                    output.WriteLine($"the scripts of {project} compiled ({state})");
-                    return 0;
-                }
-            }
-            if (DateTime.UtcNow > deadline)
-            {
-                output.WriteLine($"the compile of {project} is still going in the editor; call unity-recompile again with the same checkout to read it");
-                return 1;
-            }
-        }
+        if (CheckPlace(output, project) is { } check) return Turn(output, check, "unity-recompile", [], null);
+        return Final(RecompileOn(output, project, Deadline()));
     }
+
+    // RecompileOn, the compile and its errors, is in UnityCompile.cs.
 
     /// <summary>When a call must end by itself: one tool call's cap less the margin.</summary>
     static DateTime Deadline() => DateTime.UtcNow + TimeSpan.FromMilliseconds(Settings.Positive("EngineToolTimeoutMs")) - Margin;
@@ -186,7 +166,7 @@ public static partial class UnityActions
             if (DateTime.UtcNow > deadline)
             {
                 output.WriteLine($"the {testMode} run is still going in the editor; call unity-test again with the same checkout and mode to read it");
-                return 1;
+                return Going;
             }
             Thread.Sleep(3000);
         }
@@ -349,34 +329,102 @@ public static partial class UnityActions
         desktop = IntPtr.Zero;
         var exe = Path.Combine(HubEditors, version, "Editor", "Unity.exe");
         if (!File.Exists(exe)) { output.WriteLine($"the editor {version} that {project} names is not installed: there is no {exe}"); return 0; }
-        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
-        if (GlobalMemoryStatusEx(ref memory) && memory.AvailPhys / (1024 * 1024) < NeededMb)
+        // The first editor is never refused for memory; any other starts only into a share no running editor and no resident check
+        // editor that is down holds. A refusal closes the idle editors first, which only happens when one runs, so the first editor never
+        // closes anything. A worker's worktree never comes here: its checks go to the resident check editor.
+        var (may, why) = StartRoom(project);
+        if (may) output.WriteLine(why);
+        else
         {
-            output.WriteLine($"only {memory.AvailPhys / (1024 * 1024)} MB of memory is free and an editor start needs about {NeededMb} MB, so no editor was started");
-            return 0;
+            // The repository's resident check editor is the one that must always run, so it starts whatever the memory and closes nothing.
+            if (IsCheckProject(project)) output.WriteLine($"{why}, yet {project} is the repository's resident check editor, which always runs, so it starts");
+            else
+            {
+                output.WriteLine($"{why}; the idle hidden editors nst started are closed first");
+                // Memory an ended editor held comes back to the free list within a few seconds.
+                if (CloseIdle(output, project) > 0) { Thread.Sleep(5000); (may, why) = StartRoom(project); output.WriteLine(why); }
+                else output.WriteLine("no hidden editor nst started stands idle in a worktree no order or worker works in");
+                if (!may) { output.WriteLine("so no editor was started"); return 0; }
+            }
         }
         var log = LogFile(project);
         Directory.CreateDirectory(Path.GetDirectoryName(log)!);
         var made = CreateDesktopW(HiddenDesktop, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero);
         if (made == IntPtr.Zero) { output.WriteLine($"cannot make the hidden desktop {HiddenDesktop} (error {Marshal.GetLastPInvokeError()})"); return 0; }
         var line = $"\"{exe}\" -projectPath \"{project}\" -logFile \"{log}\" {EditorFlags}";
-        var pid = Create(line, project, BreakawayFromJob | NewProcessGroup);
+        // The Package Manager clones a git package with the git on the editor's PATH, and on the hidden desktop nobody can answer a
+        // prompt or a credential window, so git is put on PATH and told never to ask.
+        var (environment, said) = EditorEnvironment(CurrentEnvironment(), File.Exists);
+        output.WriteLine(said);
+        var pid = Create(line, project, BreakawayFromJob | NewProcessGroup, environment);
         // A job that does not let its processes break away refuses the flag; the editor then starts inside it.
         var inJob = pid == 0 && Marshal.GetLastPInvokeError() == AccessDenied;
-        if (inJob) pid = Create(line, project, NewProcessGroup);
+        if (inJob) pid = Create(line, project, NewProcessGroup, environment);
         if (pid == 0) { output.WriteLine($"cannot start {exe} (error {Marshal.GetLastPInvokeError()})"); CloseDesktop(made); return 0; }
         desktop = made;
         output.WriteLine($"started the hidden editor {version} on {project}: pid {pid}, desktop {HiddenDesktop}{(inJob ? " (inside this session's job, which refused breakaway)" : "")}, log {log}, flags {EditorFlags}");
         return pid;
     }
 
-    static int Create(string line, string folder, uint flags)
+    /// <summary>Starts line in folder on the hidden desktop with environment as its whole environment block; returns its process id, or
+    /// 0 with the error CreateProcessW gave kept as the last P/Invoke error.</summary>
+    static int Create(string line, string folder, uint flags, IReadOnlyDictionary<string, string> environment)
     {
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>(), Desktop = HiddenDesktop };
-        if (!CreateProcessW(null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, folder, ref startup, out var info)) return 0;
-        CloseHandle(info.Thread);
-        CloseHandle(info.Process);
-        return info.ProcessId;
+        var block = Marshal.StringToHGlobalUni(EnvironmentBlock(environment));
+        try
+        {
+            var made = CreateProcessW(null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, flags | UnicodeEnvironment, block, folder, ref startup, out var info);
+            var error = Marshal.GetLastPInvokeError();
+            if (!made) { Marshal.FreeHGlobal(block); block = IntPtr.Zero; Marshal.SetLastPInvokeError(error); return 0; }
+            CloseHandle(info.Thread);
+            CloseHandle(info.Process);
+            return info.ProcessId;
+        }
+        finally { if (block != IntPtr.Zero) Marshal.FreeHGlobal(block); }
+    }
+
+    /// <summary>nst's own environment, which the editor would inherit.</summary>
+    static Dictionary<string, string> CurrentEnvironment()
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
+            if (e.Key is string k && k.Length > 0 && !k.StartsWith('=')) env[k] = e.Value as string ?? "";
+        return env;
+    }
+
+    /// <summary>A Unicode environment block: each NAME=VALUE sorted by name, case-insensitively, as Windows asks, each ended by a null,
+    /// the block ended by one more, which StringToHGlobalUni adds.</summary>
+    public static string EnvironmentBlock(IReadOnlyDictionary<string, string> environment) =>
+        string.Concat(environment.OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase).Select(e => $"{e.Key}={e.Value}\0")) + (environment.Count == 0 ? "\0" : "");
+
+    /// <summary>The places git.exe is looked for when PATH holds none, Git for Windows' own folders first.</summary>
+    static IEnumerable<string> GitPlaces(IReadOnlyDictionary<string, string> env)
+    {
+        string? Of(string name) => env.TryGetValue(name, out var v) && v.Length > 0 ? v : null;
+        foreach (var root in new[] { Of("ProgramFiles"), Of("ProgramW6432"), Of("ProgramFiles(x86)"), Of("LOCALAPPDATA") is { } local ? Path.Combine(local, "Programs") : null })
+            if (root is not null) { yield return Path.Combine(root, "Git", "cmd"); yield return Path.Combine(root, "Git", "bin"); }
+    }
+
+    /// <summary>The environment the hidden editor starts with: env, with the folder of a git.exe on PATH, found on PATH or else in Git for
+    /// Windows' folders, and GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never, so git on the hidden desktop never waits on a prompt or a
+    /// credential window; and the one line saying so. exists says whether a file is there.</summary>
+    public static (Dictionary<string, string> Environment, string Said) EditorEnvironment(IReadOnlyDictionary<string, string> env, Func<string, bool> exists)
+    {
+        var made = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
+        var path = made.TryGetValue("PATH", out var p) ? p : "";
+        var onPath = path.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault(d => exists(Path.Combine(d, "git.exe")));
+        string git;
+        if (onPath is not null) git = $"git {Path.Combine(onPath, "git.exe")} is on its PATH";
+        else if (GitPlaces(env).FirstOrDefault(d => exists(Path.Combine(d, "git.exe"))) is { } found)
+        {
+            made["PATH"] = path.Length == 0 ? found : $"{found};{path}";
+            git = $"git {Path.Combine(found, "git.exe")} was not on PATH, so its folder was put first on the editor's PATH";
+        }
+        else git = $"no git.exe was found on PATH nor in {string.Join(", ", GitPlaces(env))}, so the editor cannot fetch a git package";
+        made["GIT_TERMINAL_PROMPT"] = "0";
+        made["GCM_INTERACTIVE"] = "never";
+        return (made, $"the editor's environment: {git}; GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never, so git never waits on a prompt or a credential window on the hidden desktop");
     }
 
     /// <summary>Runs a server command, and returns its reply envelope, or null when the server did not answer.</summary>
@@ -420,6 +468,7 @@ public static partial class UnityActions
     const uint GenericAll = 0x10000000;
     const uint BreakawayFromJob = 0x01000000;
     const uint NewProcessGroup = 0x00000200;
+    const uint UnicodeEnvironment = 0x00000400;
     const int AccessDenied = 5;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

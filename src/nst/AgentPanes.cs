@@ -17,6 +17,16 @@ public sealed class AgentPanes(Herdr herdr)
     /// <summary>The role nst agent takes for a consumer that only researches: a consumer in all but its engine, which is SonnetProgram.</summary>
     public const string ResearchRole = "research";
 
+    /// <summary>The role nst agent takes for a producer's worker opened in a tab of its own, as a producer in Orca opens each: it gets the
+    /// plain prompt an in-process worker gets, with Harness.ToolWork, that a tool repository's work is carried out by recommendation
+    /// without asking 현호님 and nst keeps its decisions inner, no opening turn, and answers its one task; research-worker runs it on SonnetProgram.</summary>
+    public const string WorkerRole = "worker", ResearchWorkerRole = "research-worker";
+
+    /// <summary>The role nst agent takes for a repository's consumer main in Orca: it stays up for that repository, takes every order the
+    /// producer main hands it, splits each among consumer workers it opens in worktree tabs of their own, and reports each order's result
+    /// up to the producer main.</summary>
+    public const string ConsumerMainRole = "consumer-main";
+
     /// <summary>The argument with which the producer says, as it opens a consumer or a worker, that it only researches.</summary>
     public const string ResearchFlag = "--research";
 
@@ -274,23 +284,39 @@ public sealed class AgentPanes(Herdr herdr)
         // fish reads \\ and \' inside single quotes; the POSIX shells read nothing there but the closing quote.
         string Fish(string a) => "'" + a.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
         string Posix(string a) => "'" + a.Replace("'", "'\\''") + "'";
+        // An nst agent session that restarts itself to give its memory back ends with AgentRestart.RestartCode, and the line runs it
+        // again while it does, in the same terminal, so its tab and title stay; cmd has no loop on one line, so there it runs once.
+        var code = AgentRestart.RestartCode;
+        var loops = Loops(program);
+        string Ps(string run) => loops ? $"do {{ {run} }} while ($LASTEXITCODE -eq {code})" : run;
+        string Sh(string run) => loops ? $"while :; do {run}; [ $? -eq {code} ] || break; done" : run;
+        string Fi(string run) => loops ? $"while true; {run}; test $status -eq {code}; or break; end" : run;
         var line = shell switch
         {
             "powershell" or "pwsh" => (folder is null ? "" : $"Set-Location -LiteralPath '{PowerShellQuoted(folder)}' -ErrorAction Stop; ")
-                + "& " + string.Join(' ', program.Select((a, i) => i > 0 ? PowerShellArgument(a) : "'" + PowerShellQuoted(a) + "'")),
+                + Ps("& " + string.Join(' ', program.Select((a, i) => i > 0 ? PowerShellArgument(a) : "'" + PowerShellQuoted(a) + "'"))),
             "cmd" => (folder is null ? "" : $"cd /d \"{folder}\" && ") + string.Join(' ', program.Select(a => "\"" + a + "\"")),
-            "fish" => (folder is null ? "" : $"cd {Fish(folder)} && ") + string.Join(' ', program.Select(Fish)),
+            "fish" => (folder is null ? "" : $"cd {Fish(folder)} && ") + Fi(string.Join(' ', program.Select(Fish))),
             // Git Bash and MSYS2 rewrite path-like arguments such as --prefix=/opt for Windows programs unless told not to.
             // A plain program name stands unquoted, so the shell expands it as an alias, as PowerShell's & does quoted;
             // after the prefix's assignments it is never read as a reserved word such as if.
             "sh" or "bash" or "zsh" or "dash" or "ksh" or "mksh" or "ash" or "yash" =>
-                (folder is null ? "" : $"cd -- {Posix(folder)} && ") + NoPathConversion
-                + string.Join(' ', program.Select((a, i) => i == 0 && PlainName.IsMatch(a) ? a : Posix(a))),
+                (folder is null ? "" : $"cd -- {Posix(folder)} && ") + Sh(NoPathConversion
+                + string.Join(' ', program.Select((a, i) => i == 0 && PlainName.IsMatch(a) ? a : Posix(a)))),
             _ => throw new InvalidOperationException($"nst does not know how {shell}, the pane's shell, quotes arguments, so it sends no AgentProgram."),
         };
         if (shell == "cmd" && line.Length > CmdLineMax)
             throw new InvalidOperationException($"cmd runs no line longer than {CmdLineMax} characters, and AgentProgram makes one of {line.Length}.");
         return line;
+    }
+
+    /// <summary>Whether program is this nst running an agent session, as NstProgram gives it, whose line loops on a restart.</summary>
+    static bool Loops(IReadOnlyList<string> program)
+    {
+        if (program.Count < 2) return false;
+        var name = Path.GetFileNameWithoutExtension(program[0]);
+        var at = name.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? 2 : name.Equals("nst", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
+        return at > 0 && program.Count > at + 1 && program[at] == "agent" && program[at + 1] != AgentRestart.RecallRole;
     }
 
     /// <summary>Whether program runs as a Windows batch file: named .cmd or .bat, or, without an extension, first found by PATHEXT as one, on PATH for a bare name or at its path, from folder when relative.</summary>

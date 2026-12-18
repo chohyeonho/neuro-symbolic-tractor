@@ -271,8 +271,13 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
 
     void Print(ChatRecord m, string answer)
     {
-        // The answer names the time of the line it answers, so that line counts as answered and leaves the unanswered lines.
-        Show($"producer [{m.Id}]:\n{(m.At is { Length: >= 19 } at ? at[11..19] + " " : "")}{Escaped(answer)}\n\n");
+        // The answer is the reply to the message of his it was sent for, so that line counts as answered and it is drawn under it.
+        if (m.At is { Length: >= 19 } at)
+        {
+            try { pane.Reply(at, $"producer [{m.Id}]", Escaped(answer)); }
+            catch (IOException e) { throw new PaneClosed(e); }
+        }
+        else Show($"producer [{m.Id}]:\n{Escaped(answer)}\n\n");
         Put(m with { State = ChatState.Printed });
     }
 
@@ -331,7 +336,7 @@ public sealed partial class ChatWindow(IChatPane pane, IProducerLink producer, C
             // owner's lines to it, and the chat window answers into it.
             var pane = new WindowLedger(WindowLedger.Folder(session));
             // The view starts on a clear pane, so the line that launched it does not stay above the conversation.
-            output.Write("\x1b[2J\x1b[3J\x1b[H");
+            output.Write(ChatPanes.Clear);
             ChatPanes.View(pane, output, machine.TryGetValue("OwnerName", out var name) && name.Count == 1 ? name[0] : "owner", stopView.Token);
             // The chat holds only the owner and the producer: the handoff logs its lines and types a failed order into the producer's pane.
             var inbox = new ProducerInbox(new OrderLog(OrderLog.Of(session)), new HerdrAgent(herdr, session, AgentPanes.ProducerTab, files).Send);

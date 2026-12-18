@@ -4,8 +4,8 @@ using Microsoft.ML.Tokenizers;
 
 namespace Nst;
 
-/// <summary>Turns text into unit vectors with multilingual-e5-small on ONNX Runtime: on the GPU through DirectML when it opens,
-/// on the CPU otherwise. It generates nothing, so nst still runs no local generative model.</summary>
+/// <summary>Turns text into unit vectors with multilingual-e5-small on ONNX Runtime: on the CPU, or on the GPU through DirectML
+/// when a device is asked for and opens. It generates nothing, so nst still runs no local generative model.</summary>
 /// <remarks>XLM-R tokens, mean pooling, and "query: " and "passage: " prefixes; both files are pinned by SHA-256.</remarks>
 public sealed class Embedder : ITextEmbedder, IDisposable
 {
@@ -24,11 +24,12 @@ public sealed class Embedder : ITextEmbedder, IDisposable
 
     readonly InferenceSession session;
     readonly SentencePieceTokenizer tokenizer;
+    readonly PassageCache cache;
 
     /// <summary>dml when the model runs on the GPU, cpu otherwise.</summary>
     public string Device { get; }
 
-    /// <summary>Why the model runs on the CPU, or null when it runs on the GPU.</summary>
+    /// <summary>Why the model runs on the CPU though a DirectML device was asked for, or null.</summary>
     public string? Fallback { get; }
 
     [NstAction("model-install", "install the pinned embedding model and its tokenizer, refusing bytes whose SHA-256 is not the pinned one", 8)]
@@ -49,23 +50,38 @@ public sealed class Embedder : ITextEmbedder, IDisposable
     /// <summary>The installed model in the folder the settings name.</summary>
     public Embedder() : this(Home) { }
 
-    /// <summary>Opens the model installed under home, on the DirectML device of that number when it opens; a missing or changed
-    /// install is refused, never run.</summary>
-    public Embedder(string home, int directMlDevice = 0)
+    /// <summary>Opens the model installed under home on the CPU, or, when directMlDevice is given, on that DirectML device when it
+    /// opens; a missing or changed install is refused, never run.</summary>
+    /// <remarks>The CPU is the default: for a recall's one query and a few new passages it ran in half the time of DirectML and
+    /// without the few hundred MB the DirectML device takes to open.</remarks>
+    public Embedder(string home, int? directMlDevice = null)
     {
         var files = Files(home);
         if (files.FirstOrDefault(f => !Pin.Holds(f.Path, f.Sha)) is { } missing)
             throw new InvalidOperationException($"{missing.Path} is missing or not the pinned file; run nst model-install");
         var (model, vocabulary) = (files[0].Path, files[1].Path);
+        cache = new PassageCache(Path.Combine(home, $"passages-{files[0].Sha[..16].ToLowerInvariant()}.bin"));
         using (var stream = File.OpenRead(vocabulary)) tokenizer = SentencePieceTokenizer.Create(stream, true, true);
-        static SessionOptions Options() => new() { LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL };
+        // No memory pattern and no CPU arena: a pattern or an arena keeps the buffers of the largest batch shape run for the
+        // session's whole life, and DirectML runs neither memory patterns nor parallel execution.
+        static SessionOptions Options() => new()
+        {
+            LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_FATAL,
+            EnableMemoryPattern = false,
+            EnableCpuMemArena = false,
+            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+        };
+        if (directMlDevice is not { } device)
+        {
+            using var cpu = Options();
+            session = new InferenceSession(model, cpu);
+            Device = "cpu";
+            return;
+        }
         try
         {
             using var gpu = Options();
-            // DirectML runs neither memory patterns nor parallel execution.
-            gpu.EnableMemoryPattern = false;
-            gpu.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
-            gpu.AppendExecutionProvider_DML(directMlDevice);
+            gpu.AppendExecutionProvider_DML(device);
             session = new InferenceSession(model, gpu);
             Device = "dml";
         }
@@ -79,14 +95,42 @@ public sealed class Embedder : ITextEmbedder, IDisposable
     }
 
     /// <summary>One unit vector per text. A query and the passages it should find are embedded with query set and unset.</summary>
+    /// <remarks>A passage's vector is kept on disk by the hash of its text, so a passage is embedded once and a later call embeds
+    /// only the query and the passages new to it. The rest run in batches of at most Batch texts of near length, so no batch is
+    /// padded to the longest text of them all: the attention of one batch takes texts times heads times its length squared.</remarks>
     public float[][] Embed(IReadOnlyList<string> texts, bool query)
     {
         if (texts.Count == 0) return [];
+        var prefix = query ? "query: " : "passage: ";
+        var vectors = new float[texts.Count][];
+        var keys = query ? null : texts.Select(t => PassageCache.Key(prefix + t)).ToArray();
+        if (keys is not null)
+        {
+            var known = cache.Read(keys);
+            for (var i = 0; i < texts.Count; i++) vectors[i] = known.GetValueOrDefault(keys[i])!;
+        }
+        var todo = Enumerable.Range(0, texts.Count).Where(i => vectors[i] is null).ToList();
+        if (todo.Count == 0) return vectors;
         // The sentencepiece ids shifted to the XLM-R ids the model was trained on.
         static long ModelId(int id) => id switch { 0 => 3, 1 => 0, 2 => 2, _ => id + 1 };
-        var ids = texts.Select(t => tokenizer.EncodeToIds((query ? "query: " : "passage: ") + t, true, true, MaxTokens, out _, out _).Select(ModelId).ToArray()).ToArray();
+        var ids = todo.ToDictionary(i => i, i => tokenizer.EncodeToIds(prefix + texts[i], true, true, MaxTokens, out _, out _).Select(ModelId).ToArray());
+        foreach (var batch in todo.OrderBy(i => ids[i].Length).Chunk(Batch))
+        {
+            var got = Run([.. batch.Select(i => ids[i])]);
+            for (var k = 0; k < batch.Length; k++) vectors[batch[k]] = got[k];
+        }
+        if (keys is not null) cache.Add(todo.Select(i => (keys[i], vectors[i])));
+        return vectors;
+    }
+
+    /// <summary>How many texts one run of the model takes at most.</summary>
+    const int Batch = 8;
+
+    /// <summary>One unit vector per row of model ids, run as one batch padded to its longest row.</summary>
+    float[][] Run(long[][] ids)
+    {
         var length = ids.Max(i => i.Length);
-        var input = new long[texts.Count * length];
+        var input = new long[ids.Length * length];
         var mask = new long[input.Length];
         Array.Fill(input, Pad);
         for (var b = 0; b < ids.Length; b++)
@@ -94,7 +138,7 @@ public sealed class Embedder : ITextEmbedder, IDisposable
             Array.Copy(ids[b], 0, input, b * length, ids[b].Length);
             Array.Fill(mask, 1L, b * length, ids[b].Length);
         }
-        int[] shape = [texts.Count, length];
+        int[] shape = [ids.Length, length];
         var inputs = session.InputMetadata.Keys.Select(name => NamedOnnxValue.CreateFromTensor(name,
             new DenseTensor<long>(name switch { "input_ids" => input, "attention_mask" => mask, _ => new long[input.Length] }, shape))).ToList();
         using var results = session.Run(inputs);

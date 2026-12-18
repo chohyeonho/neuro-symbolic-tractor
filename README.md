@@ -49,6 +49,27 @@ session's transcript. Without them it prints which key it lacks and exits.
 `nst install` and `nst up` first write into the machine file each key nst knows that the file lacks: `AgentSessionFolder`
 and `AgentTranscriptFolder`. A key the file has is kept as it is.
 
+`read`, `look` and `copy`'s source also take the places nst may only read: the user's home's `.codex/generated_images`,
+where Codex saves the pictures its image_gen makes, and each folder the machine file's `ReadOnlyRoots` names, a list of
+full paths (`"ReadOnlyRoots": ["<folder>"]`). `write`, `edit`, `move` (from and to), `copy`'s target and `download` refuse
+them, even one under a work root.
+
+`draft-request` refuses a PR body in a tmp folder, the home's `tmp` or any folder named `tmp` on its path, since the owner
+reads it, and names the same file in the repository's reading place: the folder the machine file's `PrBodyFolders` line
+for it gives, a list of `repository=folder` lines with the repository by its name or owner/name
+(`"PrBodyFolders": ["<repository>=<folder>"]`), else `output/explanations` of the one wiki folder under the home's `.wiki`
+whose name is the repository's with each `-` and `_` as a space, either case, else of the one folder right under
+`.wiki` whose `_index.md` names it by a `repo:` line in its front matter, the lines between its first two `---` lines
+(`repo: before-2026-jam` in `.wiki/게임잼/_index.md`), by name or owner/name, either case, quotes allowed. More than one
+such folder is refused, naming them. With none, the refusal says to fill `PrBodyFolders` or put that `repo:` line there.
+
+When that `_index.md`'s front matter also holds a line `pr: open-now`, `draft-request` waits on no tick: it opens the PR
+at once, ready, into the base, and puts the entry `develop에 합치는 PR: <title>` under `추천대로 하고 있는 것` in his decision
+list, written as `decide` writes one (`Decide.Keep`), its options `열어서 develop에 합친다` (taken) and `합치지 않는다(닫는다)`,
+each with the PR's link and the body's wiki link, so a tick of the other later shows as work to carry out; its last line
+names the PR's number and address, for the merge. A `pr: open-now` line below the front matter counts for nothing, and a
+repository without it waits on his tick, as before.
+
 Each pane reads the machine file when it starts. `nst up` records the machine file a session started with, and when it finds
 the session running with another one, or with one it never recorded, it says that every pane must restart and how to stop
 the session. Without a terminal its JSON reply holds these as `wrote` and `restart`.
@@ -130,9 +151,13 @@ fixed in `src/nst/RepoActions.cs`, and an input goes only where git or dotnet re
 | Action | Runs |
 | --- | --- |
 | `status` | `git status` |
-| `diff` | `git diff` |
-| `build [project]` | `dotnet build`, or `dotnet build <project>` with the project made a full path that must exist |
-| `commit <message>` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added |
+| `diff [from] [to] [names]` | `git diff`, the uncommitted change; with two refs, `git diff <from> <to> --`, and `--name-only` for the names only, so two commits are compared without reading git's own files |
+| `merge-ref <ref...>` | `git merge --no-ff --no-edit <ref...>`: one merge commit with git's own message, whose parents are the branch and every ref; on a conflict the files show it, to fix and commit, or `merge-abort` |
+| `merge-abort` | `git merge --abort` |
+| `build [project]` | `dotnet build <file>`, where file is a project or solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in the current folder; any other file is refused in one line naming it and why, as is a build while a project, solution, `.props`, `.targets` or `.rsp` file of the repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.*` aside), while any file outside `bin/` and `obj/` of a project the build loads as an analyzer or a source generator (a `ProjectReference` with `OutputItemType` Analyzer or `ReferenceOutputAssembly` false, such as `src/Nst.Generators`, and the projects it references) is uncommitted or untracked, naming the files, or while a `Directory.Build` file sits above the repository, so a build runs only the build steps and the compiler code the repository has committed: commit first, then build |
+| `test <project>` | `dotnet test` on a test project that git tracks in the current folder's repository, refused as `build` refuses, with TRX results written to a folder of its own; it prints how many passed, failed and were skipped and each failure's name and message, and ends 1 when any fails or none ran |
+| `skim-deploy <branch>` | in the `~/.claude` main checkout (Claude Code's own folder, `CLAUDE_CONFIG_DIR` when set, read from the user's profile even under `nst test-home`): `git fetch origin`, refused when a file with an uncommitted change there changes on the branch too or a change is staged, any other uncommitted file, such as the logs tools write there, left as it is and named; then `origin/<branch>` goes into a worktree in the temp folder, skim is built in Release into its own `bin/out`, whose `skim.exe` the tests start, and the skim tests (`SkimTests`) run as `test` runs them; only when all pass, or every test that fails there fails on the checkout's own HEAD too (run the same way) or passes when run again there, so the branch breaks no test that held, `git merge --no-edit origin/<branch>` into its branch and `git push origin HEAD:refs/heads/<that branch>`; then, unless skim's stamp (`SkimStamp`) already names a commit holding HEAD's `tools/skim`, HEAD is built in a worktree and installed with the deployed `skim.exe deploy --from <that build> --commit <HEAD>`, the swap skim's watch makes when HEAD moves, so no watch need run, and the stamp it writes is printed as the outcome; a merge that conflicts is undone and its files named. The call fetches and reads `origin/<branch>`'s commit, then the rest runs in a detached nst process, outside the session's job where Windows allows, with each program it runs given `SkimDeployStepMs` and MSBuild node reuse and the compiler server off, so nothing of it outlives it holding the test folder; its record (step, end, exit code) and log are `skim-deploy/<branch>@<commit12>.json` and `.log` beside the machine file. A call that reaches its cap prints the output so far and returns, the run going on; the same call again reads it, and once it ended prints its output and exit code, for every later call too, until a new commit on the branch starts a new run. A call starts a run only under the folder's start lock and only while no run holds its run lock, so two calls never start two runs. Before a worktree is added, a test folder left at its place by an earlier run is cleared: `git worktree remove --force --force`, every read-only mark cleared and the folder deleted, any process whose program lies in it ended between tries, then `git worktree prune`; a folder that still cannot go is named with why in one line, in place of git's `already exists` |
+| `commit <message> [paths...]` | `git add -A`, then `git commit -m <message>`: the message is stored as written, with no credit line added; with paths after the message, `git add -A -- <paths>`, then `git commit -m <message> --only -- <paths>`, so only those paths are committed and every other change stays as it was; each path is read literally, and one with no change is named and refuses the commit |
 | `push <branch>` | `git push origin HEAD:refs/heads/<branch>`, never forced, so a detached HEAD makes the branch too |
 
 Each prints the last lines of what the program said that fit the output caps, since a build or a push says how it ended last.

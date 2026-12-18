@@ -10,7 +10,16 @@ The owner writes in plain words; the chat window has no command of its own for w
 message and, when it decides a consumer should do the work, makes a work order by running `nst order <folder> <purpose> <fixes> <done> [--research]`
 in its own pane, adding `--research` when the consumer only researches and changes nothing: fixes holds one fix per line, the place it changes then what changes there, and nst writes the task from
 the three inputs as a Purpose line, a `- ` line per fix and a When done line. The action checks the folder and the task's
-length, journals it, prints its id as JSON and returns at once.
+length, journals it, prints its id and its result document as JSON and returns at once.
+
+nst names each order's result document itself, `<Home>/tmp/orders/<session>/<id>_result.md`, unique per session and order
+id, makes its folder, and ends the task with a `Result document:` line giving that path, so no consumer writes over another
+order's result, as two producers numbering result documents by hand from the same clock once did. A result path the
+producer writes in fixes or done is not needed, and when given nst still uses its own: the task's last line tells the
+consumer to write there and not at a path written above. The order is done only once its consumer tells the producer that
+path; a turn that ends having told none, or another, sends the consumer back naming it. `nst order-status` prints that path,
+and says when it is not written yet. An order journaled before nst named one keeps the earlier check, any existing result
+document's path told.
 
 The handoff, which runs in the chat tab's process beside the chat window, drives every journaled order: it opens a
 consumer tab for the order, hands the task to the consumer agent there, reads the consumer's transcript, and prints
@@ -25,9 +34,59 @@ input through Herdr the way the handoff types the task, with `nst tell <tab> <li
 the full path of an existing result document and refuses any other text. A consumer tab runs `nst agent consumer`, whose
 prompt asks it to send its result document's path to the producer with `nst tell producer` when it is done; nst refuses
 neither the end of its turn nor the text it leaves in its own tab. The producer looks an order up itself with `nst order-status <id>`, which
-prints the order's state, its consumer tab, and its result or why it failed, from the order journal. When an order is done and
-no open order works in its folder, a folder that is a linked git worktree is removed with `git worktree remove`, its tab
-closed first and its branch kept; one holding files not committed stays, and one line names them.
+prints the order's state, its consumer tab, and its result or why it failed, from the order journal. On a repository's own checkout each order gets a
+new worktree, and a worktree the producer names is kept, with never two working sessions in one. When an order is done
+and no open order works in its folder, nst closes its consumer tab and the empty shell tabs on its worktree, and removes
+the worktree with `git worktree remove` once it holds no uncommitted change, leaving its branch; one that holds work
+stays, one line says why, and its result document gets a `## 남은 worktree` section naming the worktree and what stays in
+it. A repository's consumer main tab never closes. No worker is kept idle and no folder is kept as an empty slot; the
+`Idle` and `Slot` marks an older nst wrote are read only from older journals and cleared, with their workers cleared away
+the same way, on the first order that ends. `nst order-cancel <id> <reason>`
+stops an order's work: an order out with a consumer has its consumer tab closed, and the claude in it with it, before the
+journal marks it cancelled, and stays as it was when the tab cannot be closed. It prints, and keeps for `nst order-status`, what
+that consumer committed since it was handed the order, on which branch, and which commits are already on origin, so the
+producer knows what to take back; nst reverts nothing. The handoff then removes the cancelled order's worktree as a done
+order's, under the same checks. An order out with a repository's consumer main is never cancelled by closing the main
+while another order stands on it: the main is sent a cancel notice, headed `order [id] is cancelled`, whether the order is
+the one it works on or one that waits behind it, since a waiting order's line may already be in the main's session; it is
+queued as any line and reaches the main at its next turn. The main skips each cancelled or done order line a turn takes,
+not only the first.
+
+A consumer checks a change to orders end to end in a test home, never in the real session: `nst test-home <folder> <action> [args...]`
+runs the action with folder as the user's home, its machine file a copy of this machine's with Home set to folder, and
+passes on every arg after the action as given, any number, so `nst test-home <folder> order <folder> <purpose> <fixes> <done> <decided> [--research]`
+journals the order in the test home's own order journal and decision list, and the real session's journal gets nothing.
+
+A consumer can do only what nst's actions allow, so no action runs a command of the consumer's choosing. MSBuild runs
+whatever a project file, or a file it imports, says, such as an `Exec` task, so `nst build [project]` builds only a project or
+solution file that git tracks in the current folder's repository: the one named, the one in the folder named, or the one in
+the current folder. It refuses any other file, a build while a project, solution, `.props`, `.targets` or `.rsp` file of the
+repository is uncommitted or untracked (NuGet's own `obj/*.nuget.g.props` and `.targets` aside), and a `Directory.Build`
+or `Directory.Packages` file above the repository, each in one line naming the file and why. The compiler also runs code
+during a build: a project loaded as an analyzer or a source generator, a `ProjectReference` with `OutputItemType` Analyzer
+or `ReferenceOutputAssembly` false, such as `src/Nst.Generators` for nst, and every project it references in turn. So build
+also refuses while any file of such a project, outside its `bin/` and `obj/`, is uncommitted or untracked, naming the files;
+a consumer that changes a generator commits first and then builds, as with project files. A check that needs a live run
+goes through the action made for it, such as `nst test-home` for orders, never through a project file of its own. A check
+that needs a live Claude Code, such as whether a folder's settings deny grep or bring the owner's lines into a tool's result,
+runs `nst engine-check <folder> <prompt> [model]`: it starts Claude Code once, non-interactive, in a test home, a folder under
+one, or a scratch folder under Home's `tmp`, refusing any other, with the variables and denied rules nst gives every Claude
+Code it starts, Claude Code's shell and file tools (Bash, Read, Edit, Write, Glob, Grep), the folder's project and local settings, and a permission mode that reads and edits
+files only inside the folder and refuses a Bash call no setting allows; the model is haiku when not given, else sonnet or
+opus; it prints the exit code and the full output, stream events included, and ends a run past `EngineCheckTimeoutMs`,
+printing its output so far.
+
+`nst test <project>` runs `dotnet test` on a test project that git tracks in the current folder's repository, refusing any
+other file and any uncommitted MSBuild file as `nst build` does, and prints how many tests passed, failed and were skipped and
+each failure's name and message, ending 1 when any fails or none ran. A consumer that fixed skim deploys it with
+`nst skim-deploy <branch>`, since the `~/.claude` main checkout, whose HEAD skim is deployed from, is outside its folder.
+It refuses when a file with an uncommitted change in that checkout changes on the branch too, or a change is staged there,
+leaving any other uncommitted file, such as the logs tools write there all day, as it is. It runs the skim tests on
+`origin/<branch>` in a worktree of their own, with skim built into its `bin/out`, and only when they all pass, or every test
+failing there fails on the checkout's own HEAD too or passes when run again, so the branch breaks no test that held, merges
+`origin/<branch>` into the checkout's branch and pushes it. Then, unless skim's stamp already holds that HEAD, it builds HEAD
+and installs it with the deployed skim's own `deploy --from <build> --commit <HEAD>`, the swap skim's watch makes, so no
+watch need run, and prints the stamp. A merge that conflicts is undone and its files are named, and nothing is deployed.
 
 The clauses below describe the handoff through these parts:
 
@@ -61,7 +120,11 @@ after the task that ends the consumer's turn having sent the producer, with `tel
 document, which the record keeps beside the result. A turn ending before the task was taken, such as a fresh session's opening,
 is none of the order's. A turn that ends without that path is not the result: nst sends the consumer back to write its
 result document and prints an `nst: order K:` line saying so, which reaches the producer's input; after OrderHandTries
-such returns the order is Failed and its tab closed. The owner is asked nothing; the producer reads the consumer's tab
+such returns the order is Failed and its tab closed. The tell itself is what ends the order: the record keeps the path as
+soon as a look sees it, so a mark moved past the tell, as by a guard line after it, or a restart of the handoff never loses
+it, and an order whose consumer told its path is Done, never Failed. It is Done at the end of the turn that told it, with
+that turn's last words as the result; or, when the consumer keeps working instead, at its next message, its exit or the end
+of `OrderResultMs`, with a result line saying so, and its worker is then cleared away as any done order's is. The owner is asked nothing; the producer reads the consumer's tab
 itself with `nst consumer-tab <id>`, the last lines Herdr shows there, at most TabReadLines and within the output caps. A tool call the guard denied is an entry with role `denied`, whose text is
 the guard's reason.
 
@@ -116,7 +179,7 @@ line, its waits line and its end line were printed.
 
 - **C6** No consumer is free. While `ConsumerMax` orders are Handing or Handed, a Queued order is not tried. It prints
   one waits line, the first time it waits, and stays Queued. Orders leave the queue in id order as consumers come free.
-  A Done order's tab stays open for the owner to look at, and does not count.
+  A Done order's tab closes with its worktree's empty shell tabs, as the Scope says, and does not count.
 - **C7** The agents' session is gone, which shows as `SessionGone` from any tab or consumer call. The handoff prints one
   `nst:` line that names `nst up` and no order, and stops; `Step` returns false. No order changes state for it, and no try
   is spent: an order whose try it cut short goes back to the state it had before that try. The next start resumes them
@@ -149,12 +212,16 @@ line, its waits line and its end line were printed.
   - After `OrderHandTries` spent tries, the order is Failed. One failure line names the tries and the last reason. No
     consumer tab of the order stays open, and no consumer ever got its task.
 - **C13** The consumer exits mid-work, which shows as `Running()` false or as its tab no longer found. The handoff reads
-  the transcript once more. If the result is there, the order is Done and the result prints. Otherwise the order is
-  Failed, one failure line says the consumer exited before its result, and its tab is closed. The order is not handed
+  the transcript once more. If the result is there, or the consumer had told its result document before it exited, the
+  order is Done and the result prints. Otherwise the order is Failed, one failure line says the consumer exited before its result, and its tab is closed. The order is not handed
   again, since the consumer may have changed the folder. The other orders go on.
 - **C14** The result never comes. When `OrderResultMs` has passed since the order was handed, the handoff closes the
-  consumer's tab, and the order is Failed. One failure line names the order and the limit in milliseconds. A result
-  written after that never prints.
+  consumer's tab, and the order is Failed; a consumer that told its result document and is still working is Done instead,
+  and its worker is cleared away as any done order's is. A failure line names the order and the limit in milliseconds. A result written after that never prints.
+- **C14a** The consumer's tab is followed through the record its agent wrote under its own process id. A record is taken only
+  when that process runs and started no later than the record was written, so the record a closed tab's agent left behind
+  never names the next tab whose shell or agent Windows gave the same id: the handoff reads the transcript of the agent it
+  sent the task to.
 - **C15** The guard refuses a command. For each `denied` entry in the consumer's transcript, the handoff prints one guard
   line with the guard's reason. The refusal does not end the order: the consumer goes on, and the order ends by its
   result, its exit or its time. A refusal prints once, even across restarts.

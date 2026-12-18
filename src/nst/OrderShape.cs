@@ -19,6 +19,20 @@ public static class OrderShape
         return string.Join('\n', [$"Purpose: {purpose.Trim()}", .. lines, $"When done: {done.Trim()}", .. report]);
     }
 
+    /// <summary>The folder under Home's tmp that holds session's result documents, one per order, so no two orders of any
+    /// session share one.</summary>
+    public static string Documents(string home, string session) => Path.Combine(home, "tmp", "orders", session);
+
+    /// <summary>The result document nst names for order id of session: unique per session and id, so a consumer never writes
+    /// over another order's result, whatever the producer named in the task.</summary>
+    public static string Document(string home, string session, long id) =>
+        Path.Combine(Documents(home, session), id.ToString(System.Globalization.CultureInfo.InvariantCulture) + "_result.md");
+
+    /// <summary>task with the line that gives the consumer its result document, last, so it stands over any result path the
+    /// producer wrote above it.</summary>
+    public static string WithDocument(string task, string document) =>
+        task + $"\nResult document: {document}. nst named it for this order alone: write your result there, not at any result path written above, and send this path to the producer with tell.\n" + Decide.ForConsumer;
+
     /// <summary>Whether an order's text names a report: a path under an output/reports/ folder, or the word 보고서.</summary>
     static bool Names(string text) =>
         text.Replace('\\', '/').Contains("output/reports", StringComparison.OrdinalIgnoreCase) || text.Contains("보고서", StringComparison.Ordinal);
