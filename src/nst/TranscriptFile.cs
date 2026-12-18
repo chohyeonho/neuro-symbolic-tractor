@@ -3,7 +3,7 @@ using System.Text;
 namespace Nst;
 
 /// <summary>How every nst process opens an agent session's transcript under the agents' transcripts folder: a write shares the file
-/// for reading, writing and removal, and retries a few times when another process still holds it in a way it cannot share; a read
+/// for reading and removal, not for another write, and retries a few times when another process still holds it in a way it cannot share; a read
 /// shares it for reading, writing and removal, never as File.ReadAllLines or ReadAllText do, which share it for reading alone.</summary>
 /// <remarks>The producer's sweep read a running consumer main's transcript with File.ReadLines, which shares for reading only, while
 /// that main appended its next line; the append threw a sharing IOException, the main's process ended on it and its tab fell back to
@@ -12,6 +12,13 @@ public static class TranscriptFile
 {
     /// <summary>What a reader lets every other process do with the file while it reads.</summary>
     public const FileShare Readers = FileShare.ReadWrite | FileShare.Delete;
+
+    /// <summary>What a writer lets every other process do with the file while it writes: read and remove it, never write it, so a
+    /// second writer waits on the first, as a held file, and two appends never land on the same end of the file over each other.</summary>
+    /// <remarks>An append opens at the file's end and writes there: two writers open together could write at one end, the later over
+    /// the earlier, and leave the rest of a line as a line of its own that begins mid-record, such as with 'o'; a consumer main's start
+    /// ended on such a first byte when it was reopened after order 248, and its transcript's lines are now read past one.</remarks>
+    const FileShare Writing = FileShare.Read | FileShare.Delete;
 
     /// <summary>How many times a write is tried while the file is held, and how long it waits between tries.</summary>
     const int Tries = 5, PauseMs = 100;
@@ -35,7 +42,7 @@ public static class TranscriptFile
         {
             try
             {
-                using var stream = new FileStream(file, mode, FileAccess.Write, Readers);
+                using var stream = new FileStream(file, mode, FileAccess.Write, Writing);
                 stream.Write(bytes, 0, bytes.Length);
                 return;
             }

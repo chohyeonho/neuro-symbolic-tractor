@@ -30,7 +30,36 @@ public sealed class SessionRecord
         Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
         if (!resumed) TranscriptFile.Create(transcript);
         // A resumed transcript goes on from its last line, so its chain of lines stays whole.
-        else last = TranscriptFile.Lines(transcript).Select(l => JsonNode.Parse(l)?["uuid"]?.GetValue<string>()).LastOrDefault(u => u is not null);
+        else
+        {
+            var records = Records(transcript, out var broken, out var first);
+            last = records.Select(r => r["uuid"] is JsonValue u && u.TryGetValue<string>(out var s) ? s : null).LastOrDefault(u => u is not null);
+            // A broken line, as a piece of a line two writers wrote over each other, is skipped and named once, so the session still
+            // starts on its other lines instead of ending on the first byte of that piece.
+            if (broken > 0)
+                try { Console.Error.WriteLine($"nst: the transcript {transcript} holds {broken} line(s) that are not a JSON record, the first at line {first}; they are skipped"); }
+                catch (IOException) { }
+        }
+    }
+
+    /// <summary>The lines of the transcript file that are JSON objects, in order, with how many other lines that are not blank it holds
+    /// and the number of the first of them, 0 when none.</summary>
+    static List<JsonObject> Records(string file, out int broken, out int first)
+    {
+        var records = new List<JsonObject>();
+        (broken, first) = (0, 0);
+        var n = 0;
+        foreach (var raw in TranscriptFile.Lines(file))
+        {
+            n++;
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            JsonNode? node;
+            try { node = JsonNode.Parse(raw); }
+            catch (System.Text.Json.JsonException) { node = null; }
+            if (node is JsonObject o) records.Add(o);
+            else if (broken++ == 0) first = n;
+        }
+        return records;
     }
 
     /// <summary>The transcript file of session id.</summary>
@@ -40,9 +69,9 @@ public sealed class SessionRecord
     public IReadOnlyList<(string Who, string Text)> Earlier()
     {
         var lines = new List<(string, string)>();
-        foreach (var raw in TranscriptFile.Lines(transcript))
+        foreach (var record in Records(transcript, out _, out _))
         {
-            if (JsonNode.Parse(raw)?["message"] is not JsonObject m) continue;
+            if (record["message"] is not JsonObject m) continue;
             var role = m["role"]?.GetValue<string>();
             if (role == "user" && m["content"] is JsonValue said) lines.Add(("owner", said.GetValue<string>()));
             else if (role == "assistant" && m["content"] is JsonArray parts && parts.FirstOrDefault() is JsonObject part
