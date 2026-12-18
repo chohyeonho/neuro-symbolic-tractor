@@ -103,7 +103,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine(UnityChecking);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(DraftAsking);
-            text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
+            text.AppendLine(ReportShape.Required + " Write one by filling its template, the one your order names or document-form lays at its path; tell has a stranger's read rewrite it once, then refuses it until report-check passes.");
             text.AppendLine();
         }
         else if (role == AgentPanes.ConsumerTab)
@@ -118,7 +118,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine(UnityChecking);
             text.AppendLine(DraftAsking);
             text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
-            text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
+            text.AppendLine(ReportShape.Required + " Write one by filling its template, the one your order names or document-form lays at its path; tell has a stranger's read rewrite it once, then refuses it until report-check passes.");
             text.AppendLine();
         }
         else if (role is "" or AgentPanes.WorkerRole)
