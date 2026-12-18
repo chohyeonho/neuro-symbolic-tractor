@@ -70,6 +70,9 @@ public sealed class ClaudeEngine : IEngine
     readonly Process process;
     readonly StringBuilder errors = new();
 
+    /// <summary>How many characters of claude's newest error lines an engine keeps.</summary>
+    const int ErrorsKept = 16384;
+
     /// <summary>The claude session this engine talks in.</summary>
     public string Session { get; }
 
@@ -106,7 +109,16 @@ public sealed class ClaudeEngine : IEngine
         foreach (var (name, value) in Variables) start.Environment[name] = value;
         try { process = Process.Start(start) ?? throw new InvalidOperationException($"{program[0]} did not start"); }
         catch (Win32Exception e) { throw new InvalidOperationException($"the engine {program[0]} cannot start: {e.Message}", e); }
-        process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) lock (errors) errors.AppendLine(line); };
+        // Only the newest of claude's error lines are kept, enough to say why it stopped, so a session of hours does not hold them all.
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not { } line) return;
+            lock (errors)
+            {
+                errors.AppendLine(line);
+                if (errors.Length > ErrorsKept) errors.Remove(0, errors.Length - ErrorsKept);
+            }
+        };
         process.BeginErrorReadLine();
     }
 
