@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace Nst;
 
 /// <summary>The owner's decision list in Home's wiki, changed only by nst code, so no engine writes its Markdown, keys or marks:
-/// decide keeps a decision a session made by its own recommendation, tick and untick set one option's box, settle drops a decided
+/// decide keeps a decision a session made by its own recommendation, ask puts a question that waits on his tick, tick and untick set one option's box, settle drops a decided
 /// entry, and Ticks hands the producer the boxes whose tick changed since its last turn.</summary>
 /// <remarks>The list's form: under a <c>## </c> section, an item line <c>- **&lt;title&gt;**: &lt;source&gt;</c>, then one option
 /// line per choice, indented by a tab or spaces, <c>- [ ] &lt;key&gt; &lt;text&gt;</c> or <c>- [x] &lt;key&gt; &lt;text&gt;</c>, where
@@ -38,6 +38,21 @@ public static class Decide
         if (Unfit(new(what, taken, [.. options.Where(o => o.Trim().Length > 0)], why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
         var entry = Add(list, what, taken, options, why, DateTime.Now);
         output.WriteLine($"nst added to {list}:");
+        foreach (var line in entry) output.WriteLine(line);
+        return 0;
+    }
+
+    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it: what is the question, recommended the option you recommend, others the other options, one per line, at least one, why what the choice is for; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
+    public static int AskAction(TextWriter output, string what, string recommended, string others, string why, string list = "")
+    {
+        var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
+        if (options.Count == 0) { output.WriteLine("nst: others is empty: a question he chooses by ticking needs at least one option besides the recommended one; nothing was written"); return 1; }
+        if (Unfit(new(what, recommended, options, why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
+        list = List(list);
+        IReadOnlyList<string> entry;
+        try { entry = Ask(list, what, recommended, options, why, DateTime.Now, "nst ask"); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { output.WriteLine("nst: " + ChatWindow.Line(e.Message) + "; nothing was written"); return 1; }
+        output.WriteLine($"nst added to {list}, under {Waiting}:");
         foreach (var line in entry) output.WriteLine(line);
         return 0;
     }
@@ -124,7 +139,7 @@ public static class Decide
     public static string Told(IReadOnlyList<Decision> decisions) => decisions.Count == 0 ? ""
         : "Decided by recommendation, kept in his decision list where he may tick another option:\n" + string.Join('\n', decisions.Select(d => $"- {d.What}: {d.Taken}"));
 
-    /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw and draft-request reads, for their help.</summary>
+    /// <summary>How the optional list input of tick, untick, settle, settle-ticked, withdraw, draft-request and ask reads, for their help.</summary>
     public const string OtherList = "; list, a decision list file, works on that file instead of his, such as a copy in a test home";
 
     /// <summary>The full path of the decision list a call names, or his own when list is empty, so a check works on a copy and
