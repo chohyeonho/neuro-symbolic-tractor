@@ -45,6 +45,9 @@ public static class StrangerRead
             $"4. A conclusion missing from the top: before the first ## heading stands all he must know or choose, {top}. When the body holds a conclusion or a choice the top does not, bring it up there.",
             $"Length: {length}. When it is longer, shorten by moving, never by dropping: lose no fact. A fact that leaves the body goes to {last} or to the hidden layer.",
             $"Keep as they are: the first # title line, {kept}, every link's address, and every %% hidden line already there. Write no bare # followed by a number.",
+            report
+                ? "nst checks the report after you and refuses one that still holds any of these, so fix them too: take out a 틀 hint of the report template left in, the hidden %% 틀: line too, the one hidden line you do not keep; move a commit id or an order number written in the body, such as order 273 or 주문 273, to the hidden layer and say there what he sees instead; and make the top, under the title and before the first ## heading, three to twelve lines, by bringing a conclusion up or moving lines down under a heading."
+                : "nst checks the document after you and refuses one with no line of its own words above ## 무엇을, so when that top line is missing, write it.",
             "Change no other file and make none. When the document already reads so, change nothing. End with one line: rewrote, or unchanged.");
     }
 
@@ -52,15 +55,19 @@ public static class StrangerRead
     /// none when the reader already left this very text, one saying what the read did, or one saying it failed and nst goes on.</summary>
     /// <param name="report">Whether the document is a report; else it is an explanation document.</param>
     /// <param name="marks">The file that keeps the hash of each document as the reader left it.</param>
-    public static IReadOnlyList<string> Before(string path, bool report, Reader reader, string marks)
+    public static IReadOnlyList<string> Before(string path, bool report, Reader reader, string marks) => Before(path, report, reader, marks, out _);
+
+    /// <summary>Before, with failed set when the read did not run to its end, so the caller knows the document was not fixed.</summary>
+    public static IReadOnlyList<string> Before(string path, bool report, Reader reader, string marks, out bool failed)
     {
         var key = Path.GetFullPath(path).ToLowerInvariant();
+        failed = true;
         Outcome outcome;
         string before;
         try
         {
             before = Hash(path);
-            if (Marks(marks)[key] is JsonValue seen && seen.TryGetValue<string>(out var hash) && hash == before) return [];
+            if (Marks(marks)[key] is JsonValue seen && seen.TryGetValue<string>(out var hash) && hash == before) { failed = false; return []; }
             outcome = reader(path, Instruction(report, Path.GetFileName(path)));
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or Win32Exception) { return [Failed(path, e.Message)]; }
@@ -72,6 +79,7 @@ public static class StrangerRead
             all[key] = after;
             if (Path.GetDirectoryName(marks) is { Length: > 0 } folder) Directory.CreateDirectory(folder);
             File.WriteAllText(marks, all.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            failed = false;
             return [after == before
                 ? $"nst: the stranger's read left {path} as it was"
                 : $"nst: the stranger's read rewrote {path}{(outcome.Said.Length > 0 ? " (" + ChatWindow.Line(outcome.Said) + ")" : "")}: read it again before you say what it holds"];
