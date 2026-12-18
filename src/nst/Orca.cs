@@ -392,10 +392,11 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
     /// line that starts role on the tab's session, resuming it with its earlier lines as consumer-reopen does, is typed at the shell
     /// prompt the tab fell back to; when the tab is gone, a new tab opens in place on that session, or on a new one when none is kept.
     /// Returns the running agent and whether it runs in the same tab; an agent not running within waitMs throws.</summary>
-    public (OrcaAgent Agent, bool SameTab) Revive(string place, string label, string role, int waitMs)
+    public (OrcaAgent Agent, bool SameTab) Revive(string place, string label, string role, int waitMs, string? session = null)
     {
         var kept = Kept().FirstOrDefault(p => p.Label == label);
-        var id = kept is { Session.Length: > 0 } ? kept.Session : Guid.NewGuid().ToString();
+        // A session given, as consumer-reopen gives the order's, wins over the one the tab file keeps.
+        var id = session is { Length: > 0 } ? session : kept is { Session.Length: > 0 } ? kept.Session : Guid.NewGuid().ToString();
         if (kept is { Handle.Length: > 0 } && Live().ContainsKey(kept.Handle))
         {
             var line = Prefix() + AgentPanes.Line("powershell", program(role, id), place);
@@ -419,6 +420,21 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
         return new OrcaAgent(place.Handle, place.Session, files);
     }
 
+    /// <summary>Whether Orca sees an agent in the tab labelled label itself: its terminal, as orca terminal list shows it, names an
+    /// agentIdentity. A session whose agent runs only in another tab leaves this false, so a reopen never takes that for its own.</summary>
+    public bool AgentIn(string label)
+    {
+        if (Kept().FirstOrDefault(p => p.Label == label) is not { Handle.Length: > 0 } place) return false;
+        var tab = OrcaCli.Items(orca.Call("terminal", "list"), "terminals").FirstOrDefault(t => OrcaCli.Text(t, "handle") == place.Handle);
+        return tab?["agentIdentity"] switch
+        {
+            null => false,
+            JsonValue v => !v.TryGetValue<string>(out var s) || s.Trim().Length > 0,
+            JsonObject o => o.Count > 0,
+            _ => true,
+        };
+    }
+
     public void Close(string label)
     {
         foreach (var place in Kept().Where(p => p.Label == label))
@@ -427,6 +443,14 @@ public sealed class OrcaTabs(IOrca orca, string key, Func<string, string, IReadO
             catch (InvalidOperationException) when (!Live().ContainsKey(place.Handle)) { }
         }
         Drop(label);
+    }
+
+    /// <summary>The labels of the tabs still open whose agent runs on nst agent session id, all but except, so a reopen closes any
+    /// other tab on the same session first: two processes on one session break its transcript.</summary>
+    public IReadOnlyList<string> On(string id, string except)
+    {
+        var live = Live();
+        return [.. Kept().Where(p => p.Label != except && p.Session == id && live.ContainsKey(p.Handle)).Select(p => p.Label).Distinct()];
     }
 
     public IReadOnlyList<FolderTerminal> Terminals(string folder) => OrcaWorktrees.Terminals(orca, folder);
@@ -680,18 +704,27 @@ public sealed class OrcaChain(IOrca orca, OrcaTabs tabs, OrderJournal journal, A
         {
             throw new ReviveFailed($"{label}'s agent was not running, and nst's revive of it, in its tab or a new one, failed within {limit} ms: {e.Message}", e);
         }
+        var again = Rehand(journal, agent, label, next.Id).ToList();
+        again.Add(next.Id);
+        tell($"nst: {label}'s agent was not running; nst started it again {(same ? "in its tab" : "in a new tab, since its tab was gone")} and handed it orders {string.Join(", ", again)}");
+        return agent;
+    }
+
+    /// <summary>Hands the consumer main agent of label again, oldest first, every order journal holds as handed to it and neither done,
+    /// cancelled nor reported, each under its own record and id, all but skip; a line of one that still waits in the main's inbox is
+    /// not sent twice. Returns the ids handed. The producer's chain and consumer-reopen both revive a main through this.</summary>
+    public static IReadOnlyList<long> Rehand(OrderJournal journal, OrcaAgent agent, string label, long? skip = null)
+    {
         var waiting = agent.Waiting();
         var again = new List<long>();
-        foreach (var o in journal.Records().Where(o => o.Id != next.Id && o.State == OrderState.Handed && o.Tab == label && !o.Reported).OrderBy(o => o.Id))
+        foreach (var o in journal.Records().Where(o => o.Id != skip && o.State == OrderState.Handed && o.Tab == label && !o.Reported).OrderBy(o => o.Id))
         {
             var line = $"order [{o.Id}] for {o.Folder}:\n{o.Task}";
             if (!waiting.Contains(line.ReplaceLineEndings("\n").Trim())) agent.Send(line);
             journal.Put(o with { Session = agent.Session, HandedAt = DateTimeOffset.Now, Tries = o.Tries + 1 });
             again.Add(o.Id);
         }
-        again.Add(next.Id);
-        tell($"nst: {label}'s agent was not running; nst started it again {(same ? "in its tab" : "in a new tab, since its tab was gone")} and handed it orders {string.Join(", ", again)}");
-        return agent;
+        return again;
     }
 
     /// <summary>The line nst writes instead of handing a consumer main text, an order line as Hand sends it, when journal holds that

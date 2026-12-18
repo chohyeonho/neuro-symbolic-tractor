@@ -732,7 +732,7 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         catch (InvalidOperationException e) { return e.Message; }
     }
 
-    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply", 3)]
+    [NstAction("consumer-reopen", "open order id's consumer tab again after it closed: the same label in the same folder, resuming that consumer's session with its earlier lines; session, such as nst-2dcc83ffbe42, names the earlier session the order came from, whose order is then opened even when this session holds the same id, under a label naming that session, printed as tab in the reply; an order a consumer main had, its tab consumer-main-<repo>, opens again as that consumer main, in its tab or a new one of its label, on its kept session, after any other tab on that session, such as consumer-<id>, is closed and named, and every order still handed to it and unreported is handed to it again under its own id, oldest first, the ids printed", 3)]
     public static int Reopen(TextWriter output, string id, string session = "")
     {
         var machine = Settings.Machine();
@@ -749,9 +749,13 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         }
         if (r.Session is null) journal.Put(r with { Session = consumer });
         // An earlier session's order whose id this session holds too takes a label of its own, so it never takes that order's tab.
-        var label = Label(r.Id, earlier, own);
+        // An order a consumer main had, its tab consumer-main-<repo>, opens again as that consumer main, never as a consumer-<id> tab.
+        var isMain = earlier is null && OrcaChain.IsMain(r.Tab);
+        var label = isMain ? r.Tab! : Label(r.Id, earlier, own);
         if (InOrca(session, machine) is { } tabs)
         {
+            // A consumer main checks its own tab only after the other tabs on its session closed, in ReopenMain.
+            if (isMain) return ReopenMain(output, tabs, journal, r, label, consumer, session);
             if (tabs.Find(label) is { } running && running.Running()) { output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}{(label == Label(r) ? "" : " " + earlier)}"); return 1; }
             tabs.Close(label);
             try
@@ -777,6 +781,40 @@ public sealed class Handoff(IChatPane pane, IConsumerTabs tabs, OrderJournal jou
         {
             var (pane, folder) = panes.Consumer(AgentPanes.NstProgram("agent", Role(r), consumer), session, r.Folder, label);
             Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["pane"] = pane, ["folder"] = folder, ["consumer"] = consumer, ["orderOf"] = earlier ?? session });
+            return 0;
+        }
+        catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
+    }
+
+    /// <summary>Opens again the consumer main label that order r was handed to, on its kept session consumer: any other tab running that
+    /// session, such as a consumer-<id> tab an earlier reopen opened, closes first, since two processes on one session break its
+    /// transcript; the main starts again in its tab at its shell prompt, or a new tab of its label when it is gone, with role consumer
+    /// main; then every order still handed to it and unreported is handed again under its own id, oldest first, as the producer's
+    /// chain does on a revive.</summary>
+    static int ReopenMain(TextWriter output, OrcaTabs tabs, OrderJournal journal, OrderRecord r, string label, string consumer, string session)
+    {
+        try
+        {
+            var closed = new JsonArray();
+            foreach (var other in tabs.On(consumer, label))
+            {
+                tabs.Close(other);
+                if (tabs.Find(other) is not null) { output.WriteLine($"nst: {other} runs the same session {consumer} and is still open after it was closed, so {label} was not opened"); return 1; }
+                output.WriteLine($"nst: closed {other}, which ran the same session {consumer} as {label}");
+                closed.Add(other);
+            }
+            // Its consumer runs only when its own tab runs it: Orca names an agent in that tab and the session's process is alive. A
+            // session that ran only in a tab closed above does not count.
+            if (tabs.Find(label) is OrcaAgent own && tabs.AgentIn(label) && own.Running())
+            {
+                output.WriteLine($"nst: {label} is open in Orca and its consumer runs; read it with consumer-tab {r.Id}");
+                return 1;
+            }
+            var main = OrcaPlaces.Checkout(r.Folder) ?? throw new InvalidOperationException($"{r.Folder} is in no git repository, so no consumer main opens for it");
+            var (agent, same) = tabs.Revive(main, label, AgentPanes.ConsumerMainRole, Settings.Positive(OrcaChain.ReviveKey), consumer);
+            var handed = OrcaChain.Rehand(journal, agent, label);
+            output.WriteLine($"nst: {label} started again as consumer main on session {consumer} {(same ? "in its tab" : "in a new tab, since its tab was gone")}; handed again: {(handed.Count == 0 ? "none" : string.Join(", ", handed))}");
+            Reply.Write(output, new JsonObject { ["session"] = session, ["tab"] = label, ["terminal"] = agent.Handle, ["folder"] = main, ["consumer"] = consumer, ["role"] = AgentPanes.ConsumerMainRole, ["closed"] = closed, ["handed"] = new JsonArray([.. handed.Select(h => (JsonNode)h)]), ["orderOf"] = session });
             return 0;
         }
         catch (InvalidOperationException e) { output.WriteLine("nst: " + ChatWindow.Line(e.Message)); return 1; }
