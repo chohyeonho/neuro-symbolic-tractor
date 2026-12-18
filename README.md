@@ -169,11 +169,15 @@ hook still calls it on every commit; no model calls it.
 
 The editor keeps one status file per project, `Temp/pipeline_test_status.json`, which names no mode, filter, kind or commit.
 So `unity-test` ties a result to the run its call started: it keeps that run's mode, filter, kind, commit and start in
-`Temp/nst_test_run.json`, checks that the editor took `test run` and began the run (the status file gone or written anew, the
-request file not another run's) and reads a finished status only when it was written after the request. An earlier run's
-result is never read: an editor that gives no answer or begins no run within 30 seconds is said so in one line and the call
-ends 1. A run that outlasts one call is resumed only by a call with the same mode, filter, kind and commit. The result line
-names the commit, when the run started and how many tests ran under the filter and kind:
+`Temp/nst_test_run.json`, takes a `test run` the editor answered with success as started, and reads a finished status only
+when it was written after the request and neither it nor the request file names another mode, filter or kind. Nothing leans
+on what the editor's pipeline package does with the status file when it takes a run: it may delete it at once or leave the
+earlier run's until the new run ends, and either way the earlier run's result is never read. An editor that gives no answer
+to `test run`, or answers success false, is said so in one line and the call ends 1 at once. While no status written after
+the request has come, the call waits as on a running test; a run that outlasts one call is resumed only by a call with the
+same mode, filter, kind and commit, and when the editor wrote no result within 30 minutes of the run's start, the call ends 1
+with one line saying the editor took the run and wrote no result. The result line names the commit, when the run started and
+how many tests ran under the filter and kind:
 
 ```
 EditMode on C:\work\game\editor at 7723ad6, run started 2026-12-19 04:31:07: 22 tests run under TestName TailGatherTests, 22 passed, 0 failed, 0 skipped, 0 inconclusive (completed)

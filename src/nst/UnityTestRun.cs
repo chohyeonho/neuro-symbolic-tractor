@@ -3,18 +3,19 @@ using System.Text.Json.Nodes;
 namespace Nst;
 
 /// <summary>One test run on an editor, tied to the call that started it: the editor keeps one status file per project,
-/// Temp/pipeline_test_status.json, which names no mode, filter, kind or commit, so a finished status is read as a call's result only
-/// when it was written after that call's run was asked for.</summary>
-/// <remarks>The pipeline package deletes the status file when it takes an asynchronous 'test run' and writes it again when the run
-/// ends, so a status file that is still the one from before the request is an earlier run's: the editor did not take the request, or
-/// took it and began no run. nst keeps the run it started in Temp/nst_test_run.json, its key (mode, filter, kind, commit), its start
-/// and the status file's write time from before it, so a later call of the same key resumes it and no other call does.</remarks>
+/// Temp/pipeline_test_status.json, which names no commit and may name no mode, filter or kind, so a finished status is read as a
+/// call's result only when it was written after that call's run was asked for.</summary>
+/// <remarks>Nothing here leans on what the pipeline package does with the status file when it takes a run, since its copies differ
+/// and not every one can be read: one may delete the file at once, another may leave the earlier run's file as it is until the new
+/// run ends. A 'test run' the editor answered with success is taken as started; the earlier run's status is passed over by its write
+/// time alone, however long it stays, and the call waits for a status written after the request as it waits on a running test. nst
+/// keeps the run it started in Temp/nst_test_run.json, its key (mode, filter, kind, commit), its start and the status file's write
+/// time from before it, so a later call of the same key resumes it and no other call does; a run the editor took that wrote no
+/// result by the resume limit is said so in one line and the call ends 1.</remarks>
 public static partial class UnityActions
 {
-    /// <summary>How long an editor may take to begin a run it was asked for before the call ends 1.</summary>
-    static readonly TimeSpan StartWait = TimeSpan.FromSeconds(30);
-
-    /// <summary>How long after its start a run that ended unread is still read by the next call of its key.</summary>
+    /// <summary>How long after its start a run is still resumed by the next call of its key: one that ended unread is read within
+    /// it, and one the editor took that wrote no result is waited on until it.</summary>
     static readonly TimeSpan ResumeWithin = TimeSpan.FromMinutes(30);
 
     /// <summary>A run nst started: its key, when it was asked for, and when the status file from before it was written, null when
@@ -43,8 +44,9 @@ public static partial class UnityActions
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>Whether the status file is one written since the run was asked for, and so not an earlier run's.</summary>
-    static bool Fresh(string project, TestRunRecord run) => WrittenAt(StatusFile(project)) is { } written && (run.Before is null || written > run.Before);
+    /// <summary>Whether the status file was written after the run was asked for, and so is not an earlier run's: after the time kept
+    /// just before 'test run', and after the write time of the status file that was there then.</summary>
+    static bool Fresh(string project, TestRunRecord run) => WrittenAt(StatusFile(project)) is { } written && written > run.Started && (run.Before is null || written > run.Before);
 
     /// <summary>Whether the editor's request file, which it keeps while a run goes, names this mode, filter and kind: null when there is none.</summary>
     static bool? RequestIs(string project, string testMode, string filter, string filterType)
@@ -62,35 +64,50 @@ public static partial class UnityActions
         return filter.Length == 0 || string.Equals(Text(request["filterType"]), filterType, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The run an earlier call started under this key, mode, filter, kind and commit, that is still going or ended unread, so
-    /// it is read and not started again; null when there is none, as for another filter, kind or commit.</summary>
-    static TestRunRecord? Resumed(string project, string key, string testMode, string filter, string filterType, Func<string, JsonObject, JsonNode?> exec)
+    /// <summary>Whether a status carries mode, filter or kind fields that are another run's: a field it does not carry tells nothing.</summary>
+    static bool NamesAnother(JsonObject status, string testMode, string serverMode, string filter, string filterType)
+    {
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        if (status["mode"] is JsonValue mode && Text(mode) is var m && !Same(m, testMode) && !Same(m, serverMode)) return true;
+        if (status["filter"] is JsonValue named && Text(named) != filter) return true;
+        if (filter.Length == 0) return false;
+        foreach (var field in (string[])["filterType", "filter-type", "kind"])
+            if (status[field] is JsonValue kind && !Same(Text(kind), filterType)) return true;
+        return false;
+    }
+
+    /// <summary>The run an earlier call started under this key, mode, filter, kind and commit, that is still going, ended unread or
+    /// has written no result yet, so it is read and not started again; null when there is none, as for another filter, kind or
+    /// commit, when the editor's request file names another run, or when its unread result is older than within.</summary>
+    static TestRunRecord? Resumed(string project, string key, string testMode, string filter, string filterType, TimeSpan within, Func<string, JsonObject, JsonNode?> exec)
     {
         const System.Globalization.DateTimeStyles Round = System.Globalization.DateTimeStyles.RoundtripKind;
         if (ReadObject(RunFile(project)) is not { } kept || Text(kept["key"]) != key) return null;
         if (!DateTime.TryParse(Text(kept["started"]), null, Round, out var started)) return null;
         DateTime? before = DateTime.TryParse(Text(kept["before"]), null, Round, out var b) ? b.ToUniversalTime() : null;
         var run = new TestRunRecord(key, started.ToUniversalTime(), before);
-        var request = RequestIs(project, testMode, filter, filterType);
-        if (request == true && Text(exec("test status", new JsonObject { ["detail"] = "summary" })?["result"]?["status"]) == "running") return run;
-        if (request is null && DateTime.UtcNow - run.Started < ResumeWithin && Fresh(project, run)) return run;
-        return null;
+        if (RequestIs(project, testMode, filter, filterType) == false) return null;
+        if (DateTime.UtcNow - run.Started < within) return run;
+        if (Text(exec("test status", new JsonObject { ["detail"] = "summary" })?["result"]?["status"]) == "running") return run;
+        // Past the limit: a result left unread that long is run again, and a run that wrote none is said so by AwaitRun.
+        return Fresh(project, run) ? null : run;
     }
 
     /// <summary>Runs the tests of testMode that filter of filterType names, on the editor exec talks to, whose project holds commit:
-    /// starts the run, or resumes the one an earlier call started under the same mode, filter, kind and commit, checks that the
-    /// editor took the request and began the run, and prints the result of that run alone; an editor that did not take or begin it
-    /// is said so in one line and the call ends 1, an earlier run's counts never printed. exec sends one server command and returns
-    /// its reply, null when none came.</summary>
+    /// starts the run, or resumes the one an earlier call started under the same mode, filter, kind and commit, and prints the
+    /// result of that run alone. A 'test run' the editor answered with success is taken as started, whatever the editor does with
+    /// its status file then; an editor that gave no answer or answered success false is said so in one line and the call ends 1 at
+    /// once, an earlier run's counts never printed. exec sends one server command and returns its reply, null when none came;
+    /// resumeWithin is how long after its start the run is waited on and resumed, ResumeWithin when left out.</summary>
     public static int TestRun(TextWriter output, string project, string testMode, string serverMode, string filter, string filterType, string commit, DateTime deadline,
-        Func<string, JsonObject, JsonNode?> exec, TimeSpan? startWait = null, Action<int>? sleep = null)
+        Func<string, JsonObject, JsonNode?> exec, TimeSpan? resumeWithin = null, Action<int>? sleep = null)
     {
         var what = filter.Length == 0 ? $"every {testMode} test" : $"the {testMode} tests whose {filterType} names {filter}";
-        var wait = startWait ?? StartWait;
+        var within = resumeWithin ?? ResumeWithin;
         sleep ??= Thread.Sleep;
         var key = RunKey(testMode, filter, filterType, commit);
         TestRunRecord run;
-        if (Resumed(project, key, testMode, filter, filterType, exec) is { } going)
+        if (Resumed(project, key, testMode, filter, filterType, within, exec) is { } going)
         {
             run = going;
             output.WriteLine($"the run of {what} on {CommitName(commit)} that an earlier call started at {Local(run.Started)} is read, not started again");
@@ -103,22 +120,17 @@ public static partial class UnityActions
             var parameters = new JsonObject { ["mode"] = serverMode, ["async-tests"] = true };
             if (filter.Length > 0) { parameters["filter"] = filter; parameters["filter-type"] = filterType; }
             var reply = exec("test run", parameters);
-            if (reply is not null && reply["success"]?.GetValue<bool>() != true)
+            if (reply is null)
+            {
+                output.WriteLine($"the editor gave no answer to 'test run', so no run of {what} on {CommitName(commit)} is taken as started; no result is read, since it would be an earlier run's");
+                return 1;
+            }
+            if (reply["success"]?.GetValue<bool>() != true)
             {
                 output.WriteLine($"the editor did not start the run of {what}: {Said(reply)}");
                 return 1;
             }
-            // The editor deletes the status file when it takes the run, so one still as it was before the request is an earlier run's.
-            var until = DateTime.UtcNow + wait;
-            while (!Begun(project, run, reply is not null, testMode, filter, filterType))
-            {
-                if (DateTime.UtcNow > until)
-                {
-                    output.WriteLine($"the editor {(reply is null ? "gave no answer to 'test run'" : "answered 'test run'")} and began no run of {what} on {CommitName(commit)} within {wait.TotalSeconds:0} s: {Earlier(project, testMode, filter, filterType)}; no result is read, since it would be an earlier run's");
-                    return 1;
-                }
-                sleep(500);
-            }
+            // The editor answered success, so the run is taken as started: nothing is asked of its status file here.
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(RunFile(project))!);
@@ -128,63 +140,57 @@ public static partial class UnityActions
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             output.WriteLine($"started the run of {what} on {CommitName(commit)} in {project} at {Local(run.Started)}");
         }
-        return AwaitRun(output, project, testMode, filter, filterType, commit, what, run, wait, sleep, deadline, exec);
+        return AwaitRun(output, project, testMode, serverMode, filter, filterType, commit, what, run, within, sleep, deadline, exec);
     }
 
-    /// <summary>Whether the editor began the run asked for: its status file is gone or written anew, and its request file, when it
-    /// keeps one, names this run. With no status file and no answer to 'test run', only a request file of this run tells it.</summary>
-    static bool Begun(string project, TestRunRecord run, bool answered, string testMode, string filter, string filterType)
+    /// <summary>What the editor's status file holds, for the line that says a run wrote no result.</summary>
+    static string Earlier(string project, TestRunRecord run)
     {
-        var request = RequestIs(project, testMode, filter, filterType);
-        if (request == false) return false;
-        if (WrittenAt(StatusFile(project)) is null) return answered || request == true;
-        return Fresh(project, run);
-    }
-
-    /// <summary>What the editor's files still hold of an earlier run, for the line that says a run did not begin.</summary>
-    static string Earlier(string project, string testMode, string filter, string filterType)
-    {
-        var status = WrittenAt(StatusFile(project)) is { } written ? $"{StatusFile(project)} is still the earlier run's, written {Local(written)}" : $"there is no {StatusFile(project)}";
-        return RequestIs(project, testMode, filter, filterType) == false ? $"{status}, and its request file names another run" : status;
+        if (WrittenAt(StatusFile(project)) is not { } written) return $"there is no {StatusFile(project)}";
+        return Fresh(project, run) ? $"{StatusFile(project)}, written {Local(written)}, names another run" : $"{StatusFile(project)} is still the earlier run's, written {Local(written)}";
     }
 
     /// <summary>Polls the status of the run this call started or resumed until it ends or the deadline comes, then prints its counts
-    /// and each failed test; a finished status that is an earlier run's is not read, and when the editor shows nothing else for
-    /// wait, the run did not begin and the call ends 1.</summary>
-    static int AwaitRun(TextWriter output, string project, string testMode, string filter, string filterType, string commit, string what, TestRunRecord run,
-        TimeSpan wait, Action<int> sleep, DateTime deadline, Func<string, JsonObject, JsonNode?> exec)
+    /// and each failed test. A finished status is this run's only when it was written after the request and neither it nor the
+    /// request file names another mode, filter or kind; any other is passed over and the call goes on waiting, as on a running
+    /// test, and at the deadline says the run goes on. Once within has passed since the run's start and the editor answers with no
+    /// running test and no such status, the call ends 1 with one line: the editor took the run and wrote no result.</summary>
+    static int AwaitRun(TextWriter output, string project, string testMode, string serverMode, string filter, string filterType, string commit, string what, TestRunRecord run,
+        TimeSpan within, Action<int> sleep, DateTime deadline, Func<string, JsonObject, JsonNode?> exec)
     {
-        DateTime? stale = null;
         while (true)
         {
+            // No answer, as while a PlayMode run reloads the domain, tells nothing: only an answer without a running test counts as idle.
+            var idle = false;
             if (exec("test status", new JsonObject { ["detail"] = "failures" })?["result"] is JsonObject status)
             {
                 var state = Text(status["status"]);
-                if (state.Length > 0 && !NotEnded.Contains(state))
+                if (state.Length > 0 && !NotEnded.Contains(state) && Fresh(project, run) && !NamesAnother(status, testMode, serverMode, filter, filterType)
+                    && RequestIs(project, testMode, filter, filterType) != false)
                 {
-                    if (Fresh(project, run))
-                    {
-                        Drop(RunFile(project));
-                        return Report(output, project, testMode, filter, filterType, commit, run.Started, state, status);
-                    }
-                    stale ??= DateTime.UtcNow;
-                    if (DateTime.UtcNow - stale > wait)
-                    {
-                        Drop(RunFile(project));
-                        output.WriteLine($"the editor shows no run of {what} on {CommitName(commit)} started at {Local(run.Started)}: its status ({state}) is an earlier run's, {Earlier(project, testMode, filter, filterType)}; no result is read from it");
-                        return 1;
-                    }
+                    Drop(RunFile(project));
+                    return Report(output, project, testMode, filter, filterType, commit, run.Started, state, status);
                 }
-                else stale = null;
+                idle = state != "running";
+            }
+            if (idle && DateTime.UtcNow - run.Started > within)
+            {
+                Drop(RunFile(project));
+                output.WriteLine($"the editor took the run of {what} on {CommitName(commit)} at {Local(run.Started)} and wrote no result within {WaitSpan(within)}: {Earlier(project, run)}; no result is read, since it would be an earlier run's");
+                return 1;
             }
             if (DateTime.UtcNow > deadline)
             {
-                output.WriteLine($"the {testMode} run is still going in the editor; call unity-test again with the same checkout, mode, filter and kind to read it");
+                output.WriteLine(idle
+                    ? $"the editor took the run of {what} on {CommitName(commit)} at {Local(run.Started)} and has written no result of it yet, so the run goes on; call unity-test again with the same checkout, mode, filter and kind to go on waiting for it, until {Local(run.Started + within)}"
+                    : $"the {testMode} run is still going in the editor; call unity-test again with the same checkout, mode, filter and kind to read it");
                 return Going;
             }
             sleep(3000);
         }
     }
+
+    static string WaitSpan(TimeSpan span) => span.TotalMinutes >= 1 ? $"{span.TotalMinutes:0} min" : $"{span.TotalSeconds:0.###} s";
 
     /// <summary>Prints an ended run: its commit, its start, the tests run under its filter and kind with their counts, and each failed
     /// test's name and message, or why it ended without counts.</summary>
