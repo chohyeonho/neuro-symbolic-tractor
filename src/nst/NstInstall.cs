@@ -49,7 +49,7 @@ public sealed class NstInstall(string bin, Func<string> readPath, Action<string>
             // at its first line, reads it from its own extraction and not from the exe's path, which a later install fills with
             // another nst: read from there, every recall of that session failed to load Microsoft.ML.OnnxRuntime.
             var (code, o, e) = Proc.Run("dotnet", ["publish", project, "-c", "Release", "-r", RuntimeInformation.RuntimeIdentifier,
-                "--self-contained", "false", "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-o", built], Path.GetDirectoryName(Path.GetFullPath(project)));
+                "--self-contained", "false", "-p:PublishSingleFile=true", "-p:IncludeAllContentForSelfExtract=true", "-o", built], Path.GetDirectoryName(Path.GetFullPath(project)));
             if (code != 0)
             {
                 output.WriteLine($"dotnet publish {project} failed with exit {code}: {string.Join('\n', (o + e).Trim().Split('\n').TakeLast(5))}");
