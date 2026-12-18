@@ -53,6 +53,9 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
     /// <summary>What the producer, the consumer main, a consumer and a worker are told of work in a tool repository.</summary>
     public const string ToolWork = "Work in a tool repository, one machine.json's " + MachineSetup.ToolRepositoriesKey + " names by its own checkout, such as nst's, any worktree of it too, is carried out by recommendation without asking 현호님, and nst keeps its decisions inner, out of his decision list, whatever their changes say; so ask him only about a game repository's forks.";
 
+    /// <summary>What the producer, the consumer main, a consumer and a worker are told of checking a fact on the web.</summary>
+    public const string WebAsking = "To check a fact on the web, write the question to C:/Users/robor/Documents/GitHub/DJ/tmp/to_chatgpt/MMdd_HHmm_검색 <title>.md and ask it with web-ask, the answer file beside it ending in _답.md; its answer comes back later as a line in your input holding the answer file's full path, which you read. Never fill a web fact with 'could not check' when web-ask is there.";
+
     /// <summary>What the consumer main, a consumer and a worker are told of the order a decision belongs to, since several orders can
     /// stand in one folder and the newest would take a decision of another.</summary>
     public const string OrderDeciding = "When you decide while working on an order, give that order's id, the number its result document's name starts with, as the last argument of decide or decided, order, with list and folder given as empty strings when you need neither, so an inner decision lands in that order's own result document and not in another order's of the same folder.";
@@ -72,6 +75,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("You decide producer matters yourself, such as ordering a failed order again, do it, and tell the owner afterwards what you did; never call it the producer's call and ask him to choose, and never stop to wait for him on it.");
             text.AppendLine("Each decision you make by your own recommendation, keep with decide, in plain Korean words, since he reads that list: what was decided, the option you took, the options you did not take and why; nst writes it into his decision list, where he can tick another option. Work you hand out carries its decisions: order's decided input takes every choice you made by your own recommendation for that work, or none, and say's decided input does so when you report work you handed, so each reaches his list before the work goes out. His ticks there come to you at the top of your next turn; change that list only through decide, tick, untick and settle, and take back an entry the work made wrong before he answered it with withdraw, never with edit or write.");
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide and report-check refuse it.");
             text.AppendLine(DraftAsking);
             text.AppendLine("Lines of his not answered yet head every tool result, each with its time, until one is answered. An answer is a reply to one message of his: in the chat window your answer to his message is the reply to it by itself, and you reply to any other line of his with the say printed under it, its full time then your reply, as TOOL {\"action\":\"say\",\"args\":[\"2026-12-17 14:21:01\",\"your reply\"]}, one say for each message, which posts right under that message; never pass one over because it came while you worked on another.");
@@ -93,6 +97,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine("A decision you make by your own recommendation goes into his decision list with decide, in plain Korean words, since he reads that list; nst refuses one written in another language.");
             text.AppendLine(OrderDeciding + " Name that id in the task of each worker you hand an order's work to.");
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(DraftAsking);
             text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
@@ -105,6 +110,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
             text.AppendLine(OrderDeciding);
             text.AppendLine("Mind Obsidian: " + HashNumbers.Rule + "; decide, report-check and tell refuse it.");
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine(DraftAsking);
             text.AppendLine("When the task is done, write your result to a result document, send its full path and nothing else to the producer with tell, and end with a short note for your own memory, written to no one.");
             text.AppendLine(ReportShape.Required + " tell refuses such a report until it does; check one yourself with report-check.");
@@ -114,6 +120,7 @@ public sealed class Harness(EngineStarter start, Func<ToolCall, string, (int Cod
         {
             // A worker, in-process or in a tab of its own, has no role text but this, so it too keeps a tool repository's forks from him.
             text.AppendLine(ToolWork);
+            text.AppendLine(WebAsking);
             text.AppendLine(OrderDeciding);
             text.AppendLine();
         }

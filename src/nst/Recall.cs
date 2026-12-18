@@ -71,9 +71,18 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         return 0;
     }
 
-    /// <summary>The embedder a session's recalls share, loaded at its first recall; a load that fails is tried again at the next
-    /// recall, so a session started before nst model-install recalls once the model is there.</summary>
-    static readonly Lazy<Embedder> Shared = new(() => new Embedder(), LazyThreadSafetyMode.PublicationOnly);
+    /// <summary>Gives the memory a long session's recall or search used back to the system once it is done: the GC compacts every
+    /// heap, the large object heap too, so the pages the corpus index and the embedding's buffers took are released, and an idle
+    /// producer holds only what it keeps between his lines.</summary>
+    public static T Released<T>(Func<T> work)
+    {
+        try { return work(); }
+        finally
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        }
+    }
 
     /// <summary>What nst hands the engine with his line, under the theory: each episode his line, my last act and my feeling recall,
     /// with its date, what I wrote, his line, the principle line it broke, the cause and what I should have done; empty when the
@@ -86,7 +95,10 @@ public sealed partial class Recall(EpisodeStore store, ITextEmbedder embedder, G
         try
         {
             if (store.All().Count == 0) return "";
-            var recalled = new Recall(store, Shared.Value, Gpu.Shared, Settings.Positive("RecallLimit")).For(new(line, act, feeling), new Store().Strategy());
+            // The model is opened for this recall and closed after it, as nst recall does: a session kept for a producer's whole life
+            // kept the DirectML buffers of every batch shape it had run, which grew it to gigabytes.
+            using var embedder = new Embedder();
+            var recalled = new Recall(store, embedder, Gpu.Shared, Settings.Positive("RecallLimit")).For(new(line, act, feeling), new Store().Strategy());
             if (recalled.Count == 0) return "";
             var text = new System.Text.StringBuilder("nst recalled these episodes for the line below; each is a slip of mine he pointed out, a means dated as it was remembered, which may have gone stale where theory seldom does:\n");
             foreach (var (e, _, byCause) in recalled)

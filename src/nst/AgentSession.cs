@@ -213,8 +213,8 @@ public static partial class AgentSession
         // The producer's engine gets, with each line of the owner's, the wiki's theory sections the line touches first, then the
         // episodes that line and its last answer recall.
         if (role == AgentPanes.ProducerTab)
-            harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Handed(line, act, Feeling.None, new EpisodeStore()) : "",
-                line => FromOwner(line) ? Recall.Grounds(line) : "", Recall.DecisionList());
+            harness = harness.Remembering((line, act) => FromOwner(line) ? Recall.Released(() => Recall.Handed(line, act, Feeling.None, new EpisodeStore())) : "",
+                line => FromOwner(line) ? Recall.Released(() => Recall.Grounds(line)) : "", Recall.DecisionList());
         // and the first pass of an episode for that line, so keeping one is a single remember call with only what needs judgment.
         if (role == AgentPanes.ProducerTab) harness = harness.Drafting((line, act, at) => new EpisodeStore().FirstPass(line, act, at));
         // and, first of all, his ticks in the decision list that changed since its last turn, read by nst from the file itself.

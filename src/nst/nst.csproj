@@ -3,6 +3,12 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>nst</AssemblyName>
     <RootNamespace>Nst</RootNamespace>
+    <!-- Many nst processes stay up idle for hours, an agent session or a wait each, and most actions end in a second: the
+         workstation GC without a background GC thread keeps each one's heap small, and the GC adapts its heap to what the
+         process uses (DATAS) instead of holding what a busy moment took. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Nst.Generators/Nst.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
