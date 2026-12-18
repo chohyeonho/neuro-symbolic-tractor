@@ -42,11 +42,10 @@ public static class Decide
         return 0;
     }
 
-    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it: what is the question, recommended the option you recommend, others the other options, one per line, at least one, why what the choice is for; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
+    [NstAction("ask", "put a question of yours that waits on the owner's choice in his decision list, under 체크해야 진행되는 것, so he picks one of its options by ticking it: what is the question, recommended the option you recommend, others the other options, one per line, or none, why what the choice is for; give plain Korean words only, since he reads that list, and no bare # and a number, which Obsidian shows as a tag; nst writes the entry's form, a fresh key per option, the (추천) mark and the time, and prints the keys; whichever option he ticks, settle and settle-ticked drop the entry and print the ticked option, so carry that option out as his choice" + OtherList)]
     public static int AskAction(TextWriter output, string what, string recommended, string others, string why, string list = "")
     {
         var options = others.ReplaceLineEndings("\n").Split('\n').Where(o => o.Trim().Length > 0).ToList();
-        if (options.Count == 0) { output.WriteLine("nst: others is empty: a question he chooses by ticking needs at least one option besides the recommended one; nothing was written"); return 1; }
         if (Unfit(new(what, recommended, options, why)) is { } refused) { output.WriteLine($"nst: {refused}; nothing was written"); return 1; }
         list = List(list);
         IReadOnlyList<string> entry;
