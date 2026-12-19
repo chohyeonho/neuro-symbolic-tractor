@@ -90,7 +90,7 @@ public static partial class WorkerStop
             var ended = r.Session.Length > 0 ? OrcaWorkerRecords.EndAgent(r.Session) : 0;
             // Its calls in the check queue leave it now, and a batch its own call ran lets go of the turn, so no call behind waits on
             // calls no one makes again; this runs before its worktree is cleared, while the worktree still names its repository.
-            if (r.Worktree is { } own && Directory.Exists(own)) released.AddRange(UnityActions.ReleaseWorker(own, $"its worker {r.Label} was stopped"));
+            if (r.Worktree is { } own && Directory.Exists(own) && OperatingSystem.IsWindows()) released.AddRange(UnityActions.ReleaseWorker(own, $"its worker {r.Label} was stopped"));
             return ended;
         }
         string Files(WorkerRecord r, string? folder)
