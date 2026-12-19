@@ -180,7 +180,8 @@ public static partial class UnityActions
             if (command == "test run") { output.WriteLine($"no editor of {project} has its pipeline server up for 'test run'"); LogTail(output, project, logFrom); }
             return null;
         }
-        if (command == "test run") { WaitQuiet(output, http, project, QuietLimit); up = Up(project) ?? up; }
+        // The editor is muted once more right before each run, so a domain reload or play mode entry since it was muted leaves no sound, in UnityMute.cs.
+        if (command == "test run") { WaitQuiet(output, http, project, QuietLimit); up = Up(project) ?? up; Mute(output, http, project, quiet: true); }
         var asked = LogLength(project);
         // A JsonObject takes one parent, so each ask sends a copy.
         var reply = Exec(http, up, command, (JsonObject)parameters.DeepClone());
@@ -189,7 +190,7 @@ public static partial class UnityActions
             // The editor cancels a run it took when it takes the next one, so asking again after a reload starts no second run.
             output.WriteLine($"the editor reloaded its domain while it was asked for 'test run', so its answer was lost; nst asks again once it is quiet");
             WaitQuiet(output, http, project, QuietLimit);
-            if (Up(project) is { } back) { up = back; reply = Exec(http, up, command, (JsonObject)parameters.DeepClone()); }
+            if (Up(project) is { } back) { up = back; Mute(output, http, project, quiet: true); reply = Exec(http, up, command, (JsonObject)parameters.DeepClone()); }
         }
         if (reply is null && command == "test run") { output.WriteLine($"the pipeline server, pid {up.Pid} port {up.Port}, gave no answer to 'test run' within {RequestTimeout.TotalSeconds:0}s"); LogTail(output, project, logFrom); }
         if (command != "test run" || !IsCheckProject(project) || !RefusedForUnsaved(reply)) return reply;
@@ -198,6 +199,7 @@ public static partial class UnityActions
         var until = DateTime.UtcNow + SceneDropLimit;
         while (DateTime.UtcNow < until && !AnswersReady(http, project)) Thread.Sleep(2000);
         Thread.Sleep(2000);
+        Mute(output, http, project, quiet: true);
         return Up(project) is { } again ? Exec(http, again, command, parameters) : null;
     }
 }
