@@ -76,6 +76,38 @@ public static partial class UnityActions
         return reply["success"]?.GetValue<bool>() == true ? (EvalText(reply), "") : (null, $"the script eval failed: {Said(reply)}");
     }
 
+    /// <summary>Prints busy while the editor compiles or imports, else idle.</summary>
+    const string QuietCode = "return UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating ? \"busy\" : \"idle\";";
+
+    /// <summary>How long nst waits for the editor to be quiet before a request a domain reload would cut.</summary>
+    static readonly TimeSpan QuietLimit = TimeSpan.FromMinutes(5);
+
+    /// <summary>Waits until project's editor is quiet: its server answers ready and says idle, neither compiling nor importing, twice
+    /// two seconds apart, so a request does not land in a domain reload, which disposes the server's answer; returns whether it was by
+    /// limit, printing the wait when it took longer than one look.</summary>
+    static bool WaitQuiet(TextWriter output, HttpClient http, string project, TimeSpan limit)
+    {
+        var began = DateTime.UtcNow;
+        var calm = 0;
+        var looks = 0;
+        while (DateTime.UtcNow - began < limit)
+        {
+            looks++;
+            if (AnswersReady(http, project) && EvalWhy(http, project, QuietCode).Text == "idle") { if (++calm >= 2) break; }
+            else calm = 0;
+            Thread.Sleep(2000);
+        }
+        var quiet = calm >= 2;
+        if (looks > 2) output.WriteLine(quiet
+            ? $"waited {(DateTime.UtcNow - began).TotalSeconds:0}s for the editor to finish compiling, importing or reloading its domain before asking it"
+            : $"the editor was still compiling, importing or reloading its domain {limit.TotalSeconds:0}s later; nst asks it anyway");
+        return quiet;
+    }
+
+    /// <summary>Whether the editor log gained a domain reload since logFrom, which disposes an answer the server was writing.</summary>
+    static bool ReloadedSince(string project, long logFrom) =>
+        File.Exists(LogFile(project)) && LogSince(LogFile(project), logFrom).Any(l => l.Contains("ReloadAssembly", StringComparison.Ordinal) || l.Contains("Reloading assemblies", StringComparison.Ordinal));
+
     /// <summary>Whether project's pipeline server answers ready now.</summary>
     static bool AnswersReady(HttpClient http, string project) =>
         Up(project) is { } server && Get(http, server, "/api/status") is { } status && Text(status["status"]) == "ready";
@@ -84,7 +116,16 @@ public static partial class UnityActions
     /// logFrom is the editor log's length when the call began, whose later lines are printed when the editor does not answer.</summary>
     static void DropUnsavedScenes(TextWriter output, HttpClient http, string project, long logFrom)
     {
+        WaitQuiet(output, http, project, QuietLimit);
+        var asked = LogLength(project);
         var (text, why) = EvalWhy(http, project, DropUnsavedCode);
+        if (text is null && ReloadedSince(project, asked))
+        {
+            // A domain reload cut the answer; the eval is asked again once the editor is quiet, since it only reads and schedules.
+            output.WriteLine($"the editor reloaded its domain while it was asked which scenes are unsaved, so its answer was lost ({why}); nst asks again once it is quiet");
+            WaitQuiet(output, http, project, QuietLimit);
+            (text, why) = EvalWhy(http, project, DropUnsavedCode);
+        }
         if (text is null) { output.WriteLine(DroppedScenesLine(null, why)); LogTail(output, project, logFrom); return; }
         if (!text.StartsWith("dropping", StringComparison.Ordinal)) { if (DroppedScenesLine(text) is { } line) output.WriteLine(line); return; }
         var until = DateTime.UtcNow + SceneDropLimit;
@@ -111,8 +152,15 @@ public static partial class UnityActions
         var log = LogFile(project);
         var since = File.Exists(log) ? LogSince(log, logFrom) : [];
         if (since.Count == 0) { output.WriteLine($"the editor log {log} gained no line since this call began"); return; }
-        output.WriteLine($"the editor log {log} gained {since.Count} lines since this call began{(since.Count > LogTailLines ? $", the last {LogTailLines}" : "")}:");
-        foreach (var line in since.TakeLast(LogTailLines)) output.WriteLine($"  {line.TrimEnd('\r')}");
+        var plain = since.Where(l => !l.Contains("##utp", StringComparison.Ordinal)).Select(l => l.TrimEnd('\r')).ToList();
+        var why = plain.Where(l => new[] { "because", "Refresh", "ReloadAssembly", "Reloading assemblies", "compil", "[Pipeline]" }.Any(w => l.Contains(w, StringComparison.OrdinalIgnoreCase))).Distinct().Take(LogTailLines).ToList();
+        if (why.Count > 0)
+        {
+            output.WriteLine($"the lines of {log} since this call began that tell of a refresh, a compile, a domain reload or the pipeline server ({why.Count}):");
+            foreach (var line in why) output.WriteLine($"  {line.Trim()}");
+        }
+        output.WriteLine($"the editor log {log} gained {since.Count} lines since this call began, the last {Math.Min(10, plain.Count)} of them:");
+        foreach (var line in plain.TakeLast(10)) output.WriteLine($"  {line}");
     }
 
     /// <summary>The editor log's length now, where a call's own lines begin.</summary>
@@ -132,8 +180,17 @@ public static partial class UnityActions
             if (command == "test run") { output.WriteLine($"no editor of {project} has its pipeline server up for 'test run'"); LogTail(output, project, logFrom); }
             return null;
         }
-        // A JsonObject takes one parent, so the first ask sends a copy and the second may send parameters itself.
+        if (command == "test run") { WaitQuiet(output, http, project, QuietLimit); up = Up(project) ?? up; }
+        var asked = LogLength(project);
+        // A JsonObject takes one parent, so each ask sends a copy.
         var reply = Exec(http, up, command, (JsonObject)parameters.DeepClone());
+        if (reply is null && command == "test run" && ReloadedSince(project, asked))
+        {
+            // The editor cancels a run it took when it takes the next one, so asking again after a reload starts no second run.
+            output.WriteLine($"the editor reloaded its domain while it was asked for 'test run', so its answer was lost; nst asks again once it is quiet");
+            WaitQuiet(output, http, project, QuietLimit);
+            if (Up(project) is { } back) { up = back; reply = Exec(http, up, command, (JsonObject)parameters.DeepClone()); }
+        }
         if (reply is null && command == "test run") { output.WriteLine($"the pipeline server, pid {up.Pid} port {up.Port}, gave no answer to 'test run' within {RequestTimeout.TotalSeconds:0}s"); LogTail(output, project, logFrom); }
         if (command != "test run" || !IsCheckProject(project) || !RefusedForUnsaved(reply)) return reply;
         output.WriteLine($"the check editor refused the test run for unsaved scene changes ({Said(reply!)}), so nst opened an empty scene without saving and asks once more");
