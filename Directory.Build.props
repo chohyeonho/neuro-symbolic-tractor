@@ -142,6 +142,11 @@
          same minute. Answers posted before this time named only HH:MM and keep counting for every line of that minute, as the
          ledger has them. -->
     <NstSetting Include="MinuteAnswersUntil" Value="2026-12-16 03:50:00" />
+    <!-- A game fix of his opened with game-work-open stays in front of the producer, under his lines in lines, wait and each tool
+         result, until its commit is on origin/develop and his checkout holds it; one open past GameWorkStaleMinutes, fifteen
+         minutes, is shown again at the top of them (order 312); the machine file's GameWorkStaleMinutes, one number in a list, is
+         used in its place when set. -->
+    <NstSetting Include="GameWorkStaleMinutes" Value="15" />
     <!-- The branch nst is installed from: install-build merges its origin copy before building when the current branch follows no
          origin branch of its own, as a worktree's job branch or a detached HEAD does (order 2123). -->
     <NstSetting Include="InstallBranch" Value="v4/4-retrieval-3" />
