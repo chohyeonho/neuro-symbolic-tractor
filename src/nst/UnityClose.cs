@@ -82,6 +82,67 @@ public static partial class UnityActions
         }
     }
 
+    /// <summary>Lets go at once of what a worker's worktree holds in its repository's check queue, as worker-stop and order-cancel end
+    /// its worker, so no call behind waits on a call no one will make again: every ticket of tree leaves the queue, each with a line in
+    /// the queue's log saying why, and the running batch leaves too when none of its calls is left, or when one of tree's tickets was in
+    /// it and no live process runs it and none holds its lease, as when the stopped worker's own call ran it; its other calls then wait
+    /// again and are gathered anew by the next call. A batch another live call runs goes on without tree's calls. Returns the lines
+    /// said, none when tree held nothing there; tree must still stand, so call it before the worktree is removed.</summary>
+    public static IReadOnlyList<string> ReleaseWorker(string tree, string why)
+    {
+        try
+        {
+            var folder = Norm(tree);
+            if (!Directory.Exists(folder) || MainOf(folder) is not { } main) return [];
+            var queue = Path.Combine(StateDir(), "unity-check", Key(main));
+            if (!Directory.Exists(queue)) return [];
+            using (Hold(main))
+                return ReleaseWorkerIn(queue, folder, DateTimeOffset.Now, why, (pid, started) => OrcaSeat.Runs(pid, started), () => DriveLease.Held(main));
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return [$"the check queue's share of {tree} was not let go: {ChatWindow.Line(e.Message)}"];
+        }
+    }
+
+    /// <summary>ReleaseWorker on the queue folder queue, the caller holding the queue's lock: runs says whether a process of that id
+    /// started then still runs, and leased whether a process holds the running batch's lease now.</summary>
+    public static List<string> ReleaseWorkerIn(string queue, string tree, DateTimeOffset now, string why, Func<int, DateTimeOffset, bool> runs, Func<bool> leased)
+    {
+        var said = new List<string>();
+        var tickets = Tickets(queue);
+        var batchFile = BatchFile(queue);
+        var running = ReadObject(batchFile);
+        var id = running is null ? null : Text(running["id"]);
+        var wasIn = false;
+        bool Same(string worker) => worker.Length > 0 && string.Equals(Norm(worker), Norm(tree), StringComparison.OrdinalIgnoreCase);
+        foreach (var (file, t) in tickets)
+        {
+            if (!Same(Text(t["worker"]))) continue;
+            if (id is not null && Text(t["phase"]) == "batched" && Text(t["batch"]) == id) wasIn = true;
+            File.Delete(file);
+            var line = $"the queued {Text(t["what"])} of {Text(t["worker"])} left the check queue: {why}";
+            said.Add(line);
+            Logged(queue, now, line);
+        }
+        if (running is null || id is null) return said;
+        var rest = tickets.Where(t => File.Exists(t.File) && Text(t.Ticket["phase"]) == "batched" && Text(t.Ticket["batch"]) == id).ToList();
+        var driven = Int(running["runner"]) is > 0 and var pid && DateTimeOffset.TryParse(Text(running["runnerStarted"]), out var born) && runs(pid, born);
+        if (rest.Count > 0 && !(wasIn && !driven && !leased())) return said;
+        foreach (var (file, t) in rest)
+        {
+            Reset(t);
+            File.WriteAllText(file, t.ToJsonString());
+        }
+        File.Delete(batchFile);
+        var left = rest.Count == 0
+            ? $"the batch {Short(id)} on the check editor left the check queue: none of its calls is left in the queue, since {why}"
+            : $"the batch {Short(id)} on the check editor left the check queue: no live process runs it once {why}, so its {rest.Count} other call{(rest.Count == 1 ? "" : "s")} wait{(rest.Count == 1 ? "s" : "")} again";
+        said.Add(left);
+        Logged(queue, now, left);
+        return said;
+    }
+
     /// <summary>Closes every hidden editor nst started on folder or on a Unity project inside it, as unity-close does, before the
     /// worktree folder is cleared; writes nothing when there is none.</summary>
     public static void CloseIn(TextWriter output, string folder)

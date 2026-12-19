@@ -99,6 +99,8 @@ public static class OrcaWorkerRecords
                 catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { }
             }
             var ended = r.Session.Length > 0 ? EndAgent(r.Session) : 0;
+            // Its calls in the check queue leave it now, and a batch its own call ran lets go of the turn, before its worktree is cleared.
+            if (tree is not null) notes.AddRange(UnityActions.ReleaseWorker(tree, $"its worker {r.Label} ended with order {order}"));
             try { Close(orca, r); }
             catch (Exception e) when (e is InvalidOperationException or IOException) { }
             // The order ended, so its worker's worktree is cleared even when it holds uncommitted files: the editor's own rewrites are

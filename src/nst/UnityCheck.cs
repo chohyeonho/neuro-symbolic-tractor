@@ -271,15 +271,27 @@ public static partial class UnityActions
             var running = ReadObject(batchFile);
             // A batch a call runs now is kept however long: its runner process alive, or its lease held, which every nst holds while
             // it runs a batch, one from before batches kept their runner too, so a batch whose file keeps no runner is told by the
-            // lease alone. One no process runs waits for a call of its members as a ticket whose turn came does, whatever its phase
-            // and whether or not its file keeps a runner; a member's call takes it over, in DriveBatch.
+            // lease alone. One a call left in order, marked idle, waits for a call of its members as a ticket whose turn came does,
+            // whatever its phase; one cut, its process gone with no idle mark, leaves at once.
             var driven = running is null ? null : Alive(running, "runner");
             var held = unread;
             // This call, when it is one of the batch's own, is the call that came for it.
             var member = running is not null && ReadObject(mine) is { } self0 && Text(self0["phase"]) == "batched" && Text(self0["batch"]) == Text(running["id"]);
             var ran = DateTimeOffset.MinValue;
-            if (running is not null && driven != true && !member && (!DateTimeOffset.TryParse(Text(running["touched"]), out ran) || now - ran > held)
-                && !(hooks.Leased ?? (() => DriveLease.Held(spot.Main)))())
+            var leased = running is not null && driven != true && (hooks.Leased ?? (() => DriveLease.Held(spot.Main)))();
+            // A batch no process runs that no call left in order, with no idle mark, was cut: the process that ran it ended, as a
+            // stopped worker's or one ended at its tool's limit, so no one goes on with it, and it leaves at once with the next call of
+            // any, its own calls too, which wait again and are gathered anew; a call takes it over only while it holds its lease.
+            if (running is not null && driven != true && !leased && running["idle"] is null)
+            {
+                var runner = Int(running["runner"]) is > 0 and var gone ? $"the process that ran it, pid {gone}, ended" : "no process runs it and none holds its lease";
+                var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: {runner} before it left the turn, so its calls wait again";
+                output.WriteLine(line);
+                Logged(queue, now, line);
+                File.Delete(batchFile);
+                running = null;
+            }
+            else if (running is not null && driven != true && !member && !leased && (!DateTimeOffset.TryParse(Text(running["touched"]), out ran) || now - ran > held))
             {
                 var line = $"the batch {Short(Text(running["id"]))} on the check editor left the check queue: no process runs it and no call of its members came within {Minutes(held)}, since {ran:HH:mm:ss}, so its calls wait again";
                 output.WriteLine(line);
